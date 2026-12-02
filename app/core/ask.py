@@ -633,11 +633,90 @@ def _tools(erp, on_event=None, images=None, previous_draft=None, attachments=Non
                       "args_hint": '{"table":"表名，如 jsh_supplier"}',
                       "internal": True,
                       "run": lambda a: dbmod.db_schema(a)},
-        "draft_order": {"desc": "用户要录单/新建单据/生成草稿时直接调用（已内置多单拆分、历史进价核价与库存校验，无需先查历史或库存）；有附件时按编号/文件名选择对应文件（只出预览绝不写库）",
+        "draft_order": {"desc": "用户要录单/新建单据/生成草稿时直接调用（已内置多单拆分、历史进价核价与库存校验，无需先查历史或库存；多笔业务请一次传入完整原话，无需分次调用，也不要为同一笔业务重复调用）；有附件时按编号/文件名选择对应文件（只出预览绝不写库）",
                         "args_hint": '{"text":"用户的业务原话（结合会话补全代词）","attachment":"有附件时传编号或文件名；无附件留空"}',
                         "run": lambda a: _draft_order(a, erp, on_event, images,
                                                        previous_draft, attachments)},
     }
+
+
+def _consolidate_drafts(draft_events):
+    """同轮多次调用 draft_order 时收口为唯一草稿卡（同单覆盖、不同单合并并重映射 patch 索引）。"""
+    events = [p for p in (draft_events or []) if isinstance(p, dict) and (p.get("bills") or [])]
+    if len(events) <= 1:
+        return draft_events or []
+    entries = []
+    for p in events:
+        ck = p.get("check") if isinstance(p.get("check"), dict) else {}
+        sug_by_i, app_by_i = {}, {}
+        for pt in (ck.get("patches_suggested") or []):
+            if isinstance(pt, dict):
+                sug_by_i.setdefault(int(pt.get("bill_index") or 0), []).append(dict(pt))
+        for pt in (ck.get("patches_applied") or []):
+            if isinstance(pt, dict):
+                app_by_i.setdefault(int(pt.get("bill_index") or 0), []).append(dict(pt))
+        for bi, b in enumerate(p.get("bills") or []):
+            d = (b.get("draft") or {}) if isinstance(b, dict) else {}
+            biz = str(d.get("biz") or "").strip()
+            party = str(d.get("party") or "").strip()
+            item_names = {str(it.get("name") or "").strip() for it in (d.get("items") or []) if isinstance(it, dict) and str(it.get("name") or "").strip()}
+            entry = {
+                "bill": b,
+                "biz": biz,
+                "party": party,
+                "item_names": item_names,
+                "sug": sug_by_i.get(bi, []),
+                "app": app_by_i.get(bi, []),
+            }
+            hit = None
+            for idx, ex in enumerate(entries):
+                if ex["biz"] == biz and ex["party"] == party and (
+                    not item_names or not ex["item_names"] or (item_names & ex["item_names"])
+                ):
+                    hit = idx
+                    break
+            if hit is not None:
+                entries[hit] = entry
+            else:
+                entries.append(entry)
+    merged_bills, patches_sug, patches_app = [], [], []
+    for new_i, ent in enumerate(entries):
+        merged_bills.append(ent["bill"])
+        for pt in ent["sug"]:
+            patches_sug.append(dict(pt, bill_index=new_i))
+        for pt in ent["app"]:
+            patches_app.append(dict(pt, bill_index=new_i))
+    risks = "；".join(dict.fromkeys(
+        str((p.get("check") or {}).get("risks") or "").strip()
+        for p in events if str((p.get("check") or {}).get("risks") or "").strip()
+    ))
+    raw_text = "；".join(dict.fromkeys(
+        str(p.get("raw_text") or "").strip()
+        for p in events if str(p.get("raw_text") or "").strip()
+    ))
+    attachments = []
+    seen_att = set()
+    for p in events:
+        for a in (p.get("attachments") or []):
+            k = (a.get("path") or a.get("name")) if isinstance(a, dict) else str(a)
+            if k not in seen_att:
+                seen_att.add(k)
+                attachments.append(a)
+    clarify = None
+    for p in events:
+        if p.get("clarify"):
+            clarify = p.get("clarify")
+    last = events[-1]
+    last_ck = last.get("check") if isinstance(last.get("check"), dict) else {}
+    return [{
+        "batch_id": last.get("batch_id") or "",
+        "bills": merged_bills,
+        "meta": last.get("meta") or {},
+        "raw_text": raw_text,
+        "check": dict(last_ck, patches_suggested=patches_sug, patches_applied=patches_app, risks=risks),
+        "clarify": clarify,
+        "attachments": attachments,
+    }]
 
 
 # --------------------------------------------------------------------------
@@ -710,5 +789,5 @@ def ask(text, erp=None, on_event=None, history=None, images=None, previous_draft
         "steps": out.get("steps", []),
         "tokens": out.get("tokens", {}),
         "meta": dict(out.get("meta") or {}, **meta),
-        "drafts": draft_events,
+        "drafts": _consolidate_drafts(draft_events),
     }

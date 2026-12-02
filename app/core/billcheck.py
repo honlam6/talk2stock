@@ -283,8 +283,8 @@ def _tools(erp, operator, drafts):
                 "校验结论已收到。")
 
     return {
-        "stock_check": {"desc": "查某商品库存够不够（卖单出货前必看）",
-                        "args_hint": '{"material":"商品名","depot":"仓库名，没说就空字符串"}',
+        "stock_check": {"desc": "查某商品库存够不够（卖单出货前必看，支持按箱/托等副单位自动折算基本单位）",
+                        "args_hint": '{"material":"商品名","depot":"仓库名，没说就空字符串","qty":出库数量,"unit":"单据单位（如箱/托/卷），可空"}',
                         "run": bind(_TOOLS["stock_check"])},
         "last_price": {"desc": "查某往来单位某商品最近成交单价（补缺失价格用，带单位一致性核对）",
                        "args_hint": '{"party":"往来单位","material":"商品名","direction":"out=卖价/in=进价","unit":"本单单位，可空"}',

@@ -206,6 +206,63 @@ class TestDraftOrder(unittest.TestCase):
         data, note = askmod._draft_order({"text": "x" * 1001}, _StubErp())
         self.assertIn("过长", data["error"])
 
+    def test_consolidate_drafts_merges_distinct_and_dedupes_repeat(self):
+        p_buy = {
+            "batch_id": "b1", "raw_text": "向广塑买BOPP膜", "meta": {"count": 1},
+            "bills": [{"draft": {"biz": "purchase_in", "party": "广塑", "items": [{"name": "BOPP膜", "qty": 10, "unit": "卷", "price": 0}]},
+                       "preview": {"total": 0}, "confirm_token": "T1"}],
+            "check": {"patches_suggested": [{"bill_index": 0, "item_index": 0, "field": "price", "value": 320}], "patches_applied": [], "risks": "单价为0"},
+            "attachments": [], "clarify": None,
+        }
+        p_buy_v2 = {
+            "batch_id": "b2", "raw_text": "向广塑买BOPP膜补价", "meta": {"count": 1},
+            "bills": [{"draft": {"biz": "purchase_in", "party": "广塑", "items": [{"name": "BOPP膜", "qty": 10, "unit": "卷", "price": 320}]},
+                       "preview": {"total": 3200}, "confirm_token": "T2"}],
+            "check": {"patches_suggested": [], "patches_applied": [{"bill_index": 0, "field": "depot", "value": "成品仓"}], "risks": ""},
+            "attachments": [], "clarify": None,
+        }
+        p_sell = {
+            "batch_id": "b3", "raw_text": "卖给美的保护膜", "meta": {"count": 1},
+            "bills": [{"draft": {"biz": "sale_out", "party": "美的", "items": [{"name": "保护膜", "qty": 2, "unit": "箱", "price": 756}]},
+                       "preview": {"total": 1512}, "confirm_token": "T3"}],
+            "check": {"patches_suggested": [{"bill_index": 0, "field": "depot", "value": "成品仓"}], "patches_applied": [], "risks": "美的应收较高"},
+            "attachments": [], "clarify": None,
+        }
+        merged = askmod._consolidate_drafts([p_buy, p_buy_v2, p_sell])
+        self.assertEqual(len(merged), 1)
+        bills = merged[0]["bills"]
+        self.assertEqual(len(bills), 2)
+        self.assertEqual(bills[0]["confirm_token"], "T2")
+        self.assertEqual(bills[1]["confirm_token"], "T3")
+        self.assertEqual(merged[0]["check"]["patches_applied"][0]["bill_index"], 0)
+        self.assertEqual(merged[0]["check"]["patches_suggested"][0]["bill_index"], 1)
+        self.assertIn("美的应收较高", merged[0]["check"]["risks"])
+
+    def test_ask_consolidates_two_draft_calls_into_one_card(self):
+        d1 = {"biz": "purchase_in", "party": "广塑", "depot": "", "items": [{"name": "BOPP膜", "qty": 10, "unit": "卷", "price": 320}], "oper_time": "2026-12-02 10:00:00", "pay_type": "现付"}
+        d2 = {"biz": "sale_out", "party": "美的", "depot": "", "items": [{"name": "保护膜", "qty": 2, "unit": "箱", "price": 756}], "oper_time": "2026-12-02 10:00:00", "pay_type": "现付"}
+        parse_seq = [
+            {"drafts": [d1], "meta": dict(META), "check": {"ok": True, "patches_suggested": [], "patches_applied": [], "risks": ""}, "clarify": None, "clarify_all": None},
+            {"drafts": [d2], "meta": dict(META), "check": {"ok": True, "patches_suggested": [{"bill_index": 0, "field": "depot", "value": "成品仓"}], "patches_applied": [], "risks": ""}, "clarify": None, "clarify_all": None},
+        ]
+        replies = [
+            _resp({"thought": "先起草采购", "tool": "draft_order", "args": {"text": "向广塑买10卷BOPP膜"}}),
+            _resp({"thought": "再起草销售", "tool": "draft_order", "args": {"text": "卖给美的2箱保护膜"}}),
+            _resp({"thought": "合并完成", "final": "已起草 2 张草稿（采购 1 张 + 销售 1 张），请在草稿卡核对"}),
+        ]
+        with _patch_profile(), \
+             mock.patch.object(llmmod, "_chat", side_effect=replies), \
+             mock.patch("core.billcheck.parse_and_check", side_effect=parse_seq), \
+             mock.patch.object(draftmod, "resolve", side_effect=lambda d, erp: dict(PREVIEW, items=[dict(x) for x in PREVIEW["items"]])), \
+             mock.patch.object(gatemod, "issue", side_effect=["TOK1", "TOK2"]), \
+             mock.patch.object(gatemod, "prompt_fingerprint", return_value={}), \
+             mock.patch.object(askmod.dbmod, "schema_brief", return_value=""):
+            out = askmod.ask("买10卷BOPP膜同时卖2箱保护膜", erp=_StubErp())
+        self.assertTrue(out["ok"])
+        self.assertEqual(len(out["drafts"]), 1)
+        self.assertEqual(len(out["drafts"][0]["bills"]), 2)
+        self.assertEqual(out["drafts"][0]["check"]["patches_suggested"][0]["bill_index"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
