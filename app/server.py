@@ -49,6 +49,7 @@
 {"ok": false, "message": "中文提示"}，不会向客户端抛栈。
 """
 import base64
+import gzip
 import json
 import os
 import re
@@ -1388,6 +1389,35 @@ ROUTES = {
 MULTIPART_ROUTES = {"/api/upload", "/api/parse/image", "/api/sheet/inspect", "/api/ask/files"}
 
 
+# 静态文件内存缓存：key=(abs_path, mtime_ns, size) -> (raw_bytes, gzip_bytes, etag)
+# 避免每次请求重复读盘与重复 gzip 压缩；文件一改 mtime/size 即自动失效。
+_STATIC_CACHE = {}
+_COMPRESSIBLE_PREFIXES = ("text/", "application/javascript", "application/json", "image/svg+xml")
+
+
+def _is_compressible(ctype):
+    c = (ctype or "").lower()
+    return any(c.startswith(p) for p in _COMPRESSIBLE_PREFIXES)
+
+
+def _load_static_cached(full, ctype):
+    st = os.stat(full)
+    key = (full, st.st_mtime_ns, st.st_size)
+    hit = _STATIC_CACHE.get(key)
+    if hit is not None:
+        return hit
+    # 清理同路径的旧版本缓存，防止长期运行内存增长
+    for k in [k for k in _STATIC_CACHE if k[0] == full]:
+        _STATIC_CACHE.pop(k, None)
+    with open(full, "rb") as f:
+        raw = f.read()
+    gz = gzip.compress(raw, compresslevel=6) if (len(raw) >= 512 and _is_compressible(ctype)) else None
+    etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+    val = (raw, gz, etag)
+    _STATIC_CACHE[key] = val
+    return val
+
+
 # --------------------------------------------------------------------------
 # HTTP Handler
 # --------------------------------------------------------------------------
@@ -1395,21 +1425,41 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "jshERP-AI/1.0"
     protocol_version = "HTTP/1.1"
 
+    def _accepts_gzip(self):
+        ae = (self.headers.get("Accept-Encoding") or "").lower()
+        return "gzip" in ae
+
     # ---- 输出 ----
-    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None,
+              cache_control="no-store", precompressed=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
+        headers = dict(extra or {})
+        use_gzip = False
+        if code not in (204, 304) and self._accepts_gzip():
+            if precompressed is not None:
+                body = precompressed
+                use_gzip = True
+            elif len(body) >= 512 and _is_compressible(ctype):
+                body = gzip.compress(body, compresslevel=6)
+                use_gzip = True
         self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if code != 304:
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        if _is_compressible(ctype) or use_gzip:
+            self.send_header("Vary", "Accept-Encoding")
+        if cache_control:
+            self.send_header("Cache-Control", cache_control)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-T2S-Pass, X-Operator")
         self.send_header("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
-        for k, v in (extra or {}).items():
+        for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and code != 304:
             self.wfile.write(body)
 
     def _json(self, obj, code=200):
@@ -1463,9 +1513,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "404 页面不存在", "text/plain; charset=utf-8")
             return
         ext = os.path.splitext(full)[1].lower()
-        with open(full, "rb") as f:
-            data = f.read()
-        self._send(200, data, MIME.get(ext, "application/octet-stream"))
+        ctype = MIME.get(ext, "application/octet-stream")
+        raw, gz, etag = _load_static_cached(full, ctype)
+        # HTML 每次协商校验（304 零正文）；CSS/JS/图片允许短缓存 60s 减少跨页 RTT，过期后走 304
+        cc = "public, max-age=0, must-revalidate" if ext == ".html" else "public, max-age=60, must-revalidate"
+        inm = self.headers.get("If-None-Match") or ""
+        if inm:
+            tags = [t.strip().removeprefix("W/") for t in inm.split(",")]
+            if "*" in tags or etag in tags:
+                self._send(304, b"", ctype, extra={"ETag": etag}, cache_control=cc)
+                return
+        self._send(200, raw, ctype, extra={"ETag": etag}, cache_control=cc, precompressed=gz)
 
     # ---- 流式问答（SSE）----
     def _ask_stream(self, body):
