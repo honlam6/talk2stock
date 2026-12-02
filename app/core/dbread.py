@@ -324,7 +324,7 @@ def schema_brief(max_cols=18):
     lines.append("# 业务关键规范（必守）：")
     lines.append("#   1) 业务日期一律用 jsh_depot_head.oper_time（绝不用 create_time 过滤今天/本月/区间，create_time 常为批量导入同日时间戳）；")
     lines.append("#   2) 已审核有效单据加 delete_flag='0' AND status IN ('1','2','3')（待审核单据为 status='0'）；")
-    lines.append("#   3) 采购/销售退货在库内 total_price/change_amount 常存负数，计算金额请用 ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) 并结合 sub_type 区分采购/销售/退货；")
+    lines.append("#   3) 采购/销售退货在库内 total_price/change_amount 常存负数，计算金额请用 ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) 并结合 sub_type 区分采购/销售/退货；统计某月或某段期间的销售额/采购额时，默认按扣除退货后的净额计算（销售/零售计正、销售退货/零售退货计负；采购计正、采购退货计负），并与看板统计口径一致；")
     lines.append("#   4) 实时库存查 jsh_material_current_stock.current_number（已含 jsh_material_initial_stock.number 期初）；单据数量用 IFNULL(basic_number, oper_number)；")
     lines.append("#   5) 资金账户余额优先调用 account_balance 工具；若写 SQL，不可读 jsh_account.current_amount（静态旧列），须由 jsh_account.initial_amount 加上 jsh_depot_head.change_amount（单账户按 account_id、多账户按 account_id_list/account_money_list，绝不重复计）及 jsh_account_head/jsh_account_item 流水；")
     lines.append("#   6) 待审核/待收款/待付款张数优先调用 ops_summary 工具；若写 SQL，未结清不是 pay_type='月结'，而是单据 ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) - ABS(IFNULL(change_amount,0)) 减去 jsh_account_item 已核销金额 > 0.01。")
