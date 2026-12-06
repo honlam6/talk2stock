@@ -1,20 +1,21 @@
 # Talk2Stock · Final deliverables
 
-Updated 25 November 2026 from `main` (stabilized full-chain release, ADR-16).
+Updated 1 December 2026 from `main` (`8a9f527` + refreshed UI evidence in `assets/v3/`).
 
-## 2026-11-25 v3 (stabilized benchmarks & verified reports)
+## 2026-12-01 v4 (stabilized benchmarks, 2026-11-26 audit, demo credentials & refreshed UI evidence)
 
 | File | Language | Pages | Use |
 |---|---|---:|---|
-| `Talk2Stock_Final_Report_EN_v3.docx` | English | editable | Submission source; six chapters + Appendices A–C (6 embedded figures) |
-| `Talk2Stock_Final_Report_EN_v3.pdf` | English | 22 (15 body + 7 appendix) | Submission copy (Chrome-printed, CJK-safe, numbered pages) |
-| `Talk2Stock_Final_Report_ZH_v3.docx` | 中文 | editable | 组内沟通 / 答辩口径（含 6 张实拍与架构图） |
-| `Talk2Stock_Final_Report_ZH_v3.pdf` | 中文 | 19 (12 body + 7 appendix) | 预览（Chrome 渲染，中文安全，含页码） |
+| `Talk2Stock_Final_Report_EN_v4.docx` | English | editable | Submission source (`report_EN_v4.md`); six chapters + Appendices A–C (6 embedded figures) |
+| `Talk2Stock_Final_Report_EN_v4.pdf` | English | 23 (16 body + 7 appendix) | Submission copy (Chrome-printed, CJK-safe, numbered pages) |
+| `Talk2Stock_Final_Report_ZH_v4.docx` | 中文 | editable | 组内沟通 / 答辩口径（`report_ZH_v4.md`，含 6 张实拍与架构图） |
+| `Talk2Stock_Final_Report_ZH_v4.pdf` | 中文 | 20 (14 body + 6 appendix) | 预览（Chrome 渲染，中文安全，含页码） |
 
-All UI figures come from the deployed instance (`docs/final/assets/v2/`, see `manifest.md`); Appendix A includes both `Figure A1` (390 px mobile) and `Figure A2` (conversation sidebar). Final submission should fill teammate names/student IDs in Section 6.1 and be renamed `L0X_Group10_final.pdf`.
+All UI figures come from the latest unified UI (`docs/final/assets/v3/`, see `manifest.md`; `docs/final/assets/v2/` kept as the 2026-11-24 archive); Appendix A includes both `Figure A1` (390 px mobile) and `Figure A2` (persisted conversation sidebar + grounded Q&A). Final submission should fill teammate names/student IDs in Section 6.1 and be renamed `L03_Group10_final.pdf`.
 
-**Measurement status (2026-11-25, post-ADR-16 stabilization).**
-- **Offline regression**: **236/236** passing across **25** modules (`python3 -m unittest discover -s tests`).
+**Measurement status (2026-11-25 LLM benchmarks + 2026-11-26 release-head audit).**
+- **Offline regression**: **265/265** passing across **26** modules (`python3 -I -m unittest discover -s tests`).
+- **Release-head dual-end audit (2026-11-26)**: **9/9** `app/selfcheck.py`, **12/12** `verify-local.sh`, **20/20** `eval/defense_redteam.py`, demo data reconciliation (`20,130.80` inventory value, `88,180.60` cash balance, 0 negative stock).
 - **Bill entry full chain** (`eval/run.py --full-chain --tag v8-stabilized-20261125`, OpenRouter `deepseek/deepseek-v4.1-flash-1017`, prompt `v8-20261125`): **71/71 = 100.0%** whole-bill accuracy across all 9 fields, **0 hallucinations**, **0 errors**, mean **4.92 s** (-56% vs 11.19 s pre-stabilization) / p95 **16.19 s** (`eval/results/run_20261125-143514-v8-stabilized-20261125.md`).
 - **Validation agent** (`eval/run_billcheck.py`): **4/4 = 100.0%**, mean **12.5 s** (`eval/results/billcheck_20261125-142924-v2-20261125-fix.md`).
 - **Grounded Q&A** (`eval/run_ask.py`, v2 contract): **33/34 = 97.1%** (`agent` 100%, `compound` **3/3 = 100%**, `boundary` 100%, `rule` 88.9%), mean **5.39 s** / p95 **9.22 s** (`eval/results/ask_20261125-143817-v2-20261125.md`).
@@ -83,7 +84,7 @@ Each outline gives the page purpose, the content on the slide, the live action, 
 
 ## Evidence boundaries used in the documents
 
-- 236/236 offline tests pass locally across 25 modules.
+- 265/265 offline tests pass locally across 26 modules (`20/20` defense red-team, `9/9` selfcheck, `12/12` `verify-local.sh`).
 - Full-chain bill entry: 71/71 = 100.0% (0 hallucinations, 4.92 s mean); billcheck 4/4 = 100%; Q&A 33/34 = 97.1% (compound 3/3 = 100%); unified smoke 5/5 (draft 10.24 s).
 - Real attachment test: CSV + text → two separate drafts; receipt image → purchase draft with attachment path.
 - Browser acceptance at 1440 px and 390 px; zero console errors and zero page-level horizontal overflow.

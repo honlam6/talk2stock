@@ -56,7 +56,7 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 | 主数据候选点选 | 名字没对上时给 top3 相似候选，确认卡上点一下即重新预览，不用重新解析 |
 | 可复现评测 | `eval/` 60 条冻结语料 + 打分脚本（整单全对率 / 字段级准确率 / 幻觉字段数 / 延迟 / token 均值），一条命令跑分 |
 | 多模型档案 | 任意 OpenAI 兼容接口都能配（OpenAI / DeepSeek / 通义 / Kimi / 本地 Ollama…），页面即可配置、切换、测试；支持自签证书网关（`insecure`）与丢弃 system 角色的网关（`merge_system`） |
-| **ERP 账号联动登录 + 两级权限** | 成员用 **ERP 账号密码**登录（服务端转发 ERP 校验，密码不落盘），会话为 HMAC 无状态签名（默认 30 天）；管理员 = ERP `ismanager=1` 或 `T2S_ADMINS` 名单。共享模型档案 / ERP 连接仅管理员可见可改（接口层 403，非前端隐藏）；每人可另配**私有模型档案**（密钥存服务端本人档案，录单/问答优先用它），设置页成员只见共享模型只读状态行 |
+| **ERP 账号联动登录 + 两级权限** | 成员用 **ERP 账号密码**登录（服务端转发 ERP 校验，密码不落盘），会话为 HMAC 无状态签名（默认 30 天）；管理员 = ERP 角色名含「管理员」或 `T2S_ADMINS` 名单。共享模型档案 / ERP 连接仅管理员可见可改（接口层 403，非前端隐藏）；每人可另配**私有模型档案**（密钥存服务端本人档案，录单/问答优先用它），设置页成员只见共享模型只读状态行 |
 | **双端留痕** | Agent 侧：每次写入落 `audit.jsonl`（operator=登录名）；ERP 侧：录单成功自动往 ERP 自带日志模块写一条「操作人 X 通过 Talk2Stock 录单」（按 userId 归因，原 ERP「日志」页按人可查）；token 用量按登录者分账（usage.jsonl `user` 字段） |
 | **列表全量拉取（自适应翻页）** | 两个列表端点认不同分页参数（`/material/list` 认 `currentPage`、`/depotHead/list` 认 `pageNo`），客户端按「空页 / 整页重复」自动换参续翻：主数据超过 500 条不再静默截断（规模基准 812 条商品计数 = SQL 真实值，三次复测一致）；单据侧超 200 张的边界见[已知边界](#已知边界与未解问题) |
 | **推理强度与厂商参数可配** | 模型档案新增 `reasoning_effort`（minimal/low/medium/high）、`extra_body`（原样透传厂商私有参数，如 Qwen 的 `enable_thinking`）与 `extra_headers`（网关分流头）；agent 决策步建议 `low` + 2000 token 输出封顶，避免推理模型把预算烧在思考上（F10/F12 失败案例） |
@@ -68,7 +68,7 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 | **导入修复 agent** | Excel/图片导入的「需处理」行：agent 只读取证（商品档案/往来单位/历史原话）给修复建议——高置信自动改、低置信点采纳；白名单只有商品名与往来单位，数量单价永远是 agent 不可触碰字段（ADR-12） |
 | **老板日报 agent** | 全项目唯一「无人触发」的 agent：当日懒触发自主分析（自主挑最值得说的 3~5 个点，逐点数字接地），附一键生成采购草稿（走确认卡）；LLM 失败降级规则模板，数字全真（ADR-12） |
 | **智能采购建议** | 看板独立卡片 + 对话 `procurement_suggest` 工具：按「近 30 天净销量 / 当前库存 / 安全库存（`low_safe_stock`）/ 采购间隔中位数」确定性计算建议采购量（公式可复算，LLM 不参与算数），按供应商分组生成采购入库单草稿（逐单令牌 + 人工确认）；日报补货建议的数量同步改为算法值 |
-| **AI 经营诊断** | 看板「深度诊断」多步调查：模型自主决定查什么、追到商品/客户/单据层；每条结论必须声明 `evidence_steps` 且证据数字只能来自这些步骤的观察（比全观察池更窄），全被丢弃则降级规则洞察；SSE 实时展示调查轨迹，仅管理员 |
+| **AI 经营诊断** | 看板「深度诊断」多步调查：模型自主决定查什么、追到商品/客户/单据层；每条结论必须声明 `evidence_steps` 且证据数字只能来自这些步骤的观察（比全观察池更窄），全被丢弃则降级规则洞察；SSE 实时展示调查轨迹，全员可用 |
 | **欠款聚合 SQL 直查** | 欠款合计与 top 归因直查 DB（只读事务 + SELECT 白名单，与表头真值同公式），规模下分毫不差——修掉「单类 >200 张漏老账 23%」的规模缺陷；两轮失败尝试（时间窗二分/递归塌缩）的完整证据链在 ADR-13，聚合走 SQL、明细走 REST 的架构分界由此确立 |
 | 语音输入 | 对话输入框语音转写（浏览器 Web Speech API，zh-CN，中间结果实时上屏）；非安全上下文（HTTP 部署）自动置灰并指路部署文档，HTTPS 部署见 `docs/语音输入HTTPS部署.md` |
 
@@ -94,6 +94,18 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 
 分层职责切开，写入闸门由我们自己的代码把关；问答侧是手写 agent loop（不依赖
 OpenAI function-calling 协议，任意兼容端点行为一致）：
+
+### System Architecture（五层分层架构）
+
+![Talk2Stock System Architecture](docs/system-architecture-en.png)
+
+> 矢量版：[SVG](docs/system-architecture-en.svg) · 答辩 PPT 同色系版（米白/深绿/暖金）：[PNG](docs/system-architecture-slide8-en.png) / [SVG](docs/system-architecture-slide8-en.svg)
+
+### System Design（统一入口与写入闸门端到端流程）
+
+![Talk2Stock System Design](docs/system-design-en.png)
+
+> 矢量版：[SVG](docs/system-design-en.svg)
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -364,7 +376,7 @@ cp app/.env.example app/.env
 | `T2S_BASE_<档案名大写>` | 覆盖某档案的网关地址（config.json 不入库，真实地址写这里） | 空 |
 | `T2S_REQUIRE_AUTH` | 设为 `1` 后所有 `/api` 接口需登录（ERP 账号，或管理员口令） | `0`（关闭） |
 | `T2S_DEMO_PASS` | 访问口令（开启鉴权后作为**管理员后备通道**，ERP 挂了也能进） | `talk2stock` |
-| `T2S_ADMINS` | 额外管理员名单（逗号分隔 ERP 登录名）；ERP `ismanager=1` 本来就算管理员 | 空 |
+| `T2S_ADMINS` | 额外管理员名单（逗号分隔 ERP 登录名）；ERP 角色名含「管理员」本来就算管理员 | 空 |
 | `T2S_SESSION_TTL_DAYS` | 登录会话有效期（天） | `30` |
 | `PORT` / `HOST` | Talk2Stock 监听端口 / 地址 | `8090` / `0.0.0.0` |
 
@@ -538,7 +550,7 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 - ~~token 用量台账~~：usage.jsonl 精确计量 + 设置页成本条 + /api/usage。
 - ~~主数据候选匹配~~：匹配失败时给 top3 相似候选，确认卡上点选后自动重新预览。
 - ~~单位换算与含税口径~~：商品建档带 `unitId`，`unit` 传用户单位，后端 `DepotItemService` 按单位组 ratio 自动折算 `basicNumber`；行级 `tax_rate` 落 `taxRate / taxMoney / taxLastMoney`，含税/未税口径跟随 ERP 的 `materialPriceTaxFlag`。
-- ~~CI / 离线回归~~：Python 编译检查、`unittest` 当前 26 模块 **265 项全绿**、前端内联 JS `node --check`；统一 Agent 冒烟 `eval/run_unified.py` **5/5**，完整链路录单 **71/71 = 100.0%**，校验 `billcheck` **4/4 = 100%**，问一问 **33/34 = 97.1%**（2026-11-25），答辩级对抗红队 `eval/defense_redteam.py` 本地与线上双端 **20/20 = 100%**（2026-11-26 实测）。
+- ~~CI / 离线回归~~：Python 编译检查、`unittest` 当前 26 模块 **268 项全绿**、前端内联 JS `node --check`；统一 Agent 冒烟 `eval/run_unified.py` **5/5**，完整链路录单 **71/71 = 100.0%**，校验 `billcheck` **4/4 = 100%**，问一问 **33/34 = 97.1%**（2026-11-25），答辩级对抗红队 `eval/defense_redteam.py` 本地与线上双端 **20/20 = 100%**（2026-11-26 实测）。
 - ~~业务闭环补齐（2026-11-25 ~ 11-26）~~：采购建议扣减在途订单（`procurement._SQL_PENDING`）与多单位采购价基本单位折算；多单位商品双条码保护（防止副单位建单覆写基本单位成本价导致库存货值失真）；表单「记账」默认实付归零；近 30 分钟相似单据防重提示（`core/dedupe.py`）；会话令牌可吊销（登出/管理员踢人，`session_epoch.json`）；批量失败单重试（自动换新令牌）；已写入单据一键生成反向草稿（`core/reverse.py`，原单不动）；看板单据总数改 DB 精确计数；ADR-16 事实与建议分离、终结型工具立即退出与确定性预检快路径。
 - ~~公网部署~~：云服务器实例 <http://111.91.30.23:8090/>，systemd 守护 + 鉴权开启，见[生产部署与运维](#生产部署与运维)。
 
@@ -559,11 +571,13 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 
 完整索引见 [`docs/final/README.md`](docs/final/README.md)。
 
+- 最终报告（2026-12-01 v4 最新版，英文 23 页 = 正文 16 + 附录 7 / 中文 20 页 = 正文 14 + 附录 6，含 `assets/v3/` 新版截图）：[English DOCX](docs/final/Talk2Stock_Final_Report_EN_v4.docx) / [PDF](docs/final/Talk2Stock_Final_Report_EN_v4.pdf) · [中文 DOCX](docs/final/Talk2Stock_Final_Report_ZH_v4.docx) / [PDF](docs/final/Talk2Stock_Final_Report_ZH_v4.pdf)
 - 最终报告（2026-11-25 v3 稳定化更新，英文 22 页 = 正文 15 + 附录 7 / 中文 19 页 = 正文 12 + 附录 7，含 6 图）：[English DOCX](docs/final/Talk2Stock_Final_Report_EN_v3.docx) / [PDF](docs/final/Talk2Stock_Final_Report_EN_v3.pdf) · [中文 DOCX](docs/final/Talk2Stock_Final_Report_ZH_v3.docx) / [PDF](docs/final/Talk2Stock_Final_Report_ZH_v3.pdf)
 - 最终报告（2026-11-24 课程模板版，英文 12 页 / 中文 9 页）：[English DOCX](docs/final/Talk2Stock_Final_Report_EN_20261124.docx) / [PDF](docs/final/Talk2Stock_Final_Report_EN_20261124.pdf) · [中文 DOCX](docs/final/Talk2Stock_Final_Report_ZH_20261124.docx) / [PDF](docs/final/Talk2Stock_Final_Report_ZH_20261124.pdf)
 - 最终报告（2026-11-22 档案版）：[English DOCX](docs/final/Talk2Stock_Final_Report_EN.docx) / [PDF](docs/final/Talk2Stock_Final_Report_EN.pdf) · [中文 DOCX](docs/final/Talk2Stock_Final_Report_ZH.docx) / [PDF](docs/final/Talk2Stock_Final_Report_ZH.pdf)
 - 10 分钟演示：[English PPTX](docs/final/Talk2Stock_Presentation_EN.pptx) / [PDF](docs/final/Talk2Stock_Presentation_EN.pdf) · [中文 PPTX](docs/final/Talk2Stock_Presentation_ZH.pptx) / [PDF](docs/final/Talk2Stock_Presentation_ZH.pdf)
 - 逐页大纲：[EN](docs/final/Presentation_Outline_EN.md) · [ZH](docs/final/Presentation_Outline_ZH.md)
+- 英文系统架构与系统设计图：System Architecture（[标准版 PNG](docs/system-architecture-en.png) / [SVG](docs/system-architecture-en.svg) · [PPT 同色系 PNG](docs/system-architecture-slide8-en.png) / [SVG](docs/system-architecture-slide8-en.svg)）· System Design（[PNG](docs/system-design-en.png) / [SVG](docs/system-design-en.svg)）
 - 共用图表与界面素材：`docs/final/assets/`
 
 ---
