@@ -42,7 +42,7 @@
     POST   /api/upload            → 附件上传代理
     GET    /api/procurement/suggest → 智能采购建议（确定性算法，只读、零 LLM）
     POST   /api/procurement/draft   → 采购建议 → 采购入库单草稿（逐单令牌，不写库）
-    POST   /api/diagnose          → AI 经营诊断（多步调查 + 调查链接地；仅管理员）
+    POST   /api/diagnose          → AI 经营诊断（多步调查 + 调查链接地）
     POST   /api/diagnose/stream   → 诊断 SSE：调查步骤逐推，done 带完整结论
 
 所有 /api 响应均为 UTF-8 JSON；任何异常都被捕获成
@@ -1141,7 +1141,7 @@ def api_procurement_draft(_q, body):
 
 
 def api_diagnose(_q, _body):
-    """AI 经营诊断（同步版）：多步调查 + 调查链校验；管理员门禁在 _handle 层。"""
+    """AI 经营诊断（同步版）：多步调查 + 调查链校验。"""
     from core import diagnosis as dmod
     return dmod.diagnose(_erp(), operator=cfgmod.current_username() or "")
 
@@ -1689,10 +1689,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # 管理员门禁：/api/config/* 是共享配置（ERP 连接 + 共享模型档案），
             # 成员在接口层就被拒绝，而不是前端藏一下
-            if (path.startswith("/api/daily/") or path.startswith("/api/diagnose")) and role != "admin":
-                # 老板日报与经营诊断都是老板视角（admin）：成员在接口层被拒，前端据此隐藏入口
+            if path.startswith("/api/daily/") and role != "admin":
+                # 老板日报是老板视角（admin）：成员在接口层被拒，前端据此隐藏入口
                 self._json({"ok": False, "need_admin": True,
-                            "message": "该接口仅管理员可用（经营诊断/老板日报）"}, 403)
+                            "message": "该接口仅管理员可用（老板日报）"}, 403)
                 return
             if path.startswith("/api/config") and role != "admin":
                 self._json({"ok": False, "need_admin": True,

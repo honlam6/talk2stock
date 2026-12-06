@@ -24,6 +24,7 @@ import server as srvmod                    # noqa: E402
 from core import auth as authmod           # noqa: E402
 from core import config as cfgmod          # noqa: E402
 from core import daily as dailymod         # noqa: E402
+from core import diagnosis as diagmod      # noqa: E402
 from core import dedupe as dedupemod       # noqa: E402
 from core import draft as draftmod         # noqa: E402
 from core import gate as gatemod           # noqa: E402
@@ -36,13 +37,15 @@ from core import sheet as sheetmod         # noqa: E402
 
 
 class _FakeHandler(srvmod.Handler):
-    """用于测试 Handler.do_GET（/api/health 免鉴权直返）。"""
+    """用于测试 Handler.do_GET / do_POST。"""
 
-    def __init__(self, path="/"):
-        self.command = "GET"
+    def __init__(self, path="/", method="GET", body=b"", headers=None):
+        self.command = method
         self.path = path
-        self.headers = {}
-        self.rfile = io.BytesIO(b"")
+        self.headers = dict(headers or {})
+        if body and "Content-Length" not in self.headers:
+            self.headers["Content-Length"] = str(len(body))
+        self.rfile = io.BytesIO(body)
         self.wfile = io.BytesIO()
         self.status_code = None
         self.resp_headers = {}
@@ -185,6 +188,34 @@ class TestServerFixes(unittest.TestCase):
             self.assertEqual(len(res["items"]), 100)
             nums = [x["number"] for x in res["items"]]
             self.assertEqual(nums, [f"CG{i:04d}" for i in range(149, 49, -1)])
+
+    def test_diagnose_allowed_for_member_while_daily_agent_remains_admin_only(self):
+        """member（如 test2）可调用 /api/diagnose 与 /api/diagnose/stream，不再报 403；
+        /api/daily/agent（老板日报）仍仅管理员可用。"""
+        tok = authmod.issue_session("test2", "测试二号", "member", uid=202)
+        hdrs = {"X-T2S-Pass": tok}
+        fake_diag = {"ok": True, "date": "2026-12-06", "overview": "正常", "issues": [], "steps": []}
+
+        with mock.patch.object(cfgmod, "require_auth", return_value=True), \
+             mock.patch.object(srvmod, "_erp", return_value=object()), \
+             mock.patch.object(llmmod, "is_configured", return_value=True), \
+             mock.patch.object(diagmod, "diagnose", return_value=fake_diag) as m_diag:
+            h_sync = _FakeHandler("/api/diagnose", method="POST", body=b"{}", headers=hdrs)
+            h_sync.do_POST()
+            self.assertEqual(h_sync.status_code, 200)
+            self.assertTrue(h_sync.json_body()["ok"])
+
+            h_stream = _FakeHandler("/api/diagnose/stream", method="POST", body=b"{}", headers=hdrs)
+            h_stream.do_POST()
+            self.assertEqual(h_stream.status_code, 200)
+            raw_sse = h_stream.wfile.getvalue().decode("utf-8")
+            self.assertIn('"type": "done"', raw_sse)
+            self.assertEqual(m_diag.call_count, 2)
+
+            h_daily = _FakeHandler("/api/daily/agent", method="GET", headers=hdrs)
+            h_daily.do_GET()
+            self.assertEqual(h_daily.status_code, 403)
+            self.assertTrue(h_daily.json_body().get("need_admin"))
 
 
 if __name__ == "__main__":

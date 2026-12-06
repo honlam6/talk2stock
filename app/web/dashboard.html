@@ -942,7 +942,6 @@ async function genDiag() {
       if (typeof askLogin === 'function') await askLogin();
       throw new Error('请重新登录后再试');
     }
-    if (resp.status === 403) throw new Error('该功能仅管理员可用');
     const ctype = (resp.headers.get('content-type') || '').toLowerCase();
     if (ctype.includes('application/json')) {
       const j = await resp.json();
