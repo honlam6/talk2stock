@@ -389,6 +389,25 @@ class TestActionsV2(unittest.TestCase):
         act51 = actmod.resolve_action("bill.audit", {"numbers": [f"BATCH{i:03d}" for i in range(1, 52)], "reason": "批量审核51条"}, erp=self.erp, omni_cfg=cfg)
         self.assertTrue(any("最多批量处理 50 条" in e for e in act51["errors"]))
 
+    def test_reverse_hint_present_for_all_kinds_and_logged_in_audit(self):
+        from core.actions.base import ACTION_KINDS, make_action_draft
+        for kind in ACTION_KINDS:
+            risk = "L3" if kind.endswith(".void") else ("L1" if kind.endswith(".create") else "L2")
+            d = make_action_draft(kind, "workflow", risk, kind, {})
+            self.assertTrue(d.get("reverse_hint"), f"{kind} missing reverse_hint")
+        act = actmod.resolve_action("bill.void", {"number": "XSCK001", "reason": "误录"}, erp=self.erp)
+        self.assertIn("数据层面恢复", act["reverse_hint"])
+        prep = actmod.prepare_action(act, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                    confirm_code="XSCK001", role="admin",
+                                    perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(res["ok"])
+        audit_path = os.path.join(cfgmod.data_dir(), "audit.jsonl")
+        with open(audit_path, encoding="utf-8") as f:
+            recs = [json.loads(ln) for ln in f if ln.strip()]
+        ok_recs = [r for r in recs if r.get("event") == "action_commit_ok"]
+        self.assertTrue(ok_recs and "数据层面恢复" in ok_recs[-1].get("reverse_hint", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

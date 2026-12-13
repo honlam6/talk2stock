@@ -449,6 +449,12 @@ function actionCardView(payload, turn) {
     wrap.appendChild(dbox);
   }
   if ((a.warnings || []).length) wrap.appendChild(node('agent-risk-note', '⚠ ' + a.warnings.join('；')));
+  if (a.reverse_hint) {
+    const rh = node('agent-sugg-note', '回退说明：' + a.reverse_hint);
+    rh.style.fontSize = '12px';
+    rh.style.color = risk === 'L3' ? '#b91c1c' : '#6b7280';
+    wrap.appendChild(rh);
+  }
   const foot = node('agent-draft-foot');
   let codeInput = null;
   if (risk === 'L3' && a.confirm_code) {

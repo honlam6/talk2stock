@@ -97,6 +97,13 @@ function renderTasks(tasks) {
       d.innerHTML = renderDiff(a.diff);
       card.appendChild(d);
     }
+    if (a.reverse_hint) {
+      const rh = document.createElement('div');
+      rh.style.fontSize = '12px';
+      rh.style.color = risk === 'L3' ? '#b91c1c' : '#6b7280';
+      rh.textContent = '回退说明：' + a.reverse_hint;
+      card.appendChild(rh);
+    }
     if (t.status === 'pending') {
       const bar = document.createElement('div');
       bar.className = 'row-btns';

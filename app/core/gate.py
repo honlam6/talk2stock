@@ -410,6 +410,7 @@ def log_action_write(meta, action_draft, result, source="", raw_text="", operato
         "raw_text": raw_text if raw_text is not None else meta.get("raw_text", ""),
         "diff": (action_draft or {}).get("diff") or [],
         "reason": (action_draft or {}).get("reason", ""),
+        "reverse_hint": (action_draft or {}).get("reverse_hint", ""),
         "result": result,
         "action": action_draft,
     }

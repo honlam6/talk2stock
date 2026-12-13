@@ -94,6 +94,10 @@
 - `POST /log/add`：写入操作日志（已由 `server._erp_operator_log` 使用，不传 `tenantId`）。
 - `POST /msg/add`：发送站内消息 `{"msgTitle": ..., "msgContent": ..., "type": "系统消息", "userId": ...}`。
 
+### L3 删除/作废调研结论（A7）
+- 核对 `jshERP-latest` 源码：`DepotHeadService.batchDeleteDepotHeadByIds`（`DepotHeadMapperEx.xml:1104`）与 `AccountHeadService.batchDeleteAccountHeadByIds`（`AccountHeadMapperEx.xml:89`）均执行**逻辑删除**（`update ... set delete_flag='1'`，主表与明细子表同步置 `delete_flag='1'`），且仅允许删除未审核单据（`status='0'`）。
+- 核对全部 `controller/*.java`：**jshERP 未提供任何恢复已删除单据的 REST 接口**。遵循「所有写操作只走 jshERP REST、绝不用直写 SQL 绕过」不变量，不实现自动化撤销窗口；改为在 `ActionDraft.reverse_hint`、确认卡片（L3 红字）与审计日志中明确提示「作废后需要由管理员在 jshERP 数据层面恢复」。
+
 ---
 
 ## 5. 权限模型与系统配置

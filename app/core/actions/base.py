@@ -21,6 +21,23 @@ ACTION_KINDS = (
     "master.toggle",
 )
 
+REVERSE_HINTS = {
+    "bill.create": "未审核：可作废删除；已审核：先反审核，或用红冲单冲销（reverse.py）",
+    "finance.create": "未审核：可删除；已审核：先反审核再删除",
+    "master.create": "可以停用（toggle），不支持物理删除",
+    "bill.update": "再改一次，把 diff 里的 before 值改回去",
+    "finance.update": "再改一次，把 diff 里的 before 值改回去",
+    "master.update": "再改一次，把 diff 里的 before 值改回去",
+    "master.toggle": "再执行一次反向启停",
+    "bill.audit": "执行对应的 bill.unaudit",
+    "finance.audit": "执行对应的 finance.unaudit",
+    "bill.unaudit": "执行对应的 bill.audit",
+    "finance.unaudit": "执行对应的 finance.audit",
+    "order.close": "jshERP 不支持撤销强制结案，请谨慎操作",
+    "bill.void": "jshERP 为逻辑删除（delete_flag='1'）且无 REST 恢复接口：作废后需要由管理员在 jshERP 数据层面恢复",
+    "finance.void": "jshERP 为逻辑删除（delete_flag='1'）且无 REST 恢复接口：作废后需要由管理员在 jshERP 数据层面恢复",
+}
+
 RISK_LEVELS = ("L1", "L2", "L3")
 
 BATCH_KINDS = {
@@ -125,12 +142,13 @@ def compute_diff(before, after, fields=None):
 
 def make_action_draft(kind, domain, risk, title, payload, target=None,
                       before=None, diff=None, reason="", summary="",
-                      warnings=None, errors=None, confirm_code=""):
+                      warnings=None, errors=None, confirm_code="", reverse_hint=""):
     if kind not in ACTION_KINDS:
         raise ValueError(f"未知 ActionDraft kind：{kind}")
     r = str(risk or "L1").upper()
     if r == "L4" or r not in RISK_LEVELS:
         raise ValueError(f"非法或禁止的风险等级：{r}")
+    hint = str(reverse_hint or REVERSE_HINTS.get(kind) or "")
     return {
         "id": uuid.uuid4().hex[:12],
         "kind": kind,
@@ -146,6 +164,7 @@ def make_action_draft(kind, domain, risk, title, payload, target=None,
         "warnings": list(warnings or []),
         "errors": list(errors or []),
         "confirm_code": str(confirm_code or ""),
+        "reverse_hint": hint,
     }
 
 
