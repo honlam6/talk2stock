@@ -367,6 +367,28 @@ class TestActionsV2(unittest.TestCase):
                 f"{kind} snapshot digest mismatch: {act['before']} vs {live}",
             )
 
+    def test_batch_escalation_threshold_and_hard_cap(self):
+        for i in range(1, 55):
+            no = f"BATCH{i:03d}"
+            self.erp.bills_by_no[no] = {"id": 1000 + i, "number": no, "status": "0", "totalPrice": 10, "remark": ""}
+        cfg = dict(self.omni_cfg, l3_batch_threshold=5)
+
+        # 4 条 <= 阈值 5 -> 保持 L2
+        act4 = actmod.resolve_action("bill.audit", {"numbers": [f"BATCH{i:03d}" for i in range(1, 5)], "reason": "批量审核4条"}, erp=self.erp, omni_cfg=cfg)
+        self.assertEqual(act4["risk"], "L2")
+        self.assertEqual(act4["errors"], [])
+
+        # 6 条 > 阈值 5 -> 升级为 L3，confirm_code = 批量6条
+        act6 = actmod.resolve_action("bill.audit", {"numbers": [f"BATCH{i:03d}" for i in range(1, 7)], "reason": "批量审核6条"}, erp=self.erp, omni_cfg=cfg)
+        self.assertEqual(act6["risk"], "L3")
+        self.assertEqual(act6["confirm_code"], "批量6条")
+        self.assertTrue(any("L3" in w for w in act6["warnings"]))
+        self.assertEqual(act6["errors"], [])
+
+        # 51 条 > 50 硬上限 -> 直接报错
+        act51 = actmod.resolve_action("bill.audit", {"numbers": [f"BATCH{i:03d}" for i in range(1, 52)], "reason": "批量审核51条"}, erp=self.erp, omni_cfg=cfg)
+        self.assertTrue(any("最多批量处理 50 条" in e for e in act51["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

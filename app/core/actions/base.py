@@ -23,6 +23,64 @@ ACTION_KINDS = (
 
 RISK_LEVELS = ("L1", "L2", "L3")
 
+BATCH_KINDS = {
+    "bill.audit", "bill.unaudit",
+    "finance.audit", "finance.unaudit",
+    "order.close",
+    "bill.void", "finance.void",
+}
+BATCH_MAX_LIMIT = 50
+
+
+def normalize_id_list(val):
+    """把 int / 逗号串 / list 统一规整为去空字符串列表。"""
+    if val is None or val == "":
+        return []
+    if isinstance(val, (list, tuple, set)):
+        out = []
+        for x in val:
+            out.extend(normalize_id_list(x))
+        return out
+    s = str(val).strip()
+    if not s:
+        return []
+    return [p.strip() for p in s.split(",") if p.strip()]
+
+
+def target_count(action):
+    """规整 payload.id / payload.ids / payload.numbers，返回批量操作影响的记录数。"""
+    if not isinstance(action, dict):
+        return 0
+    kind = str(action.get("kind") or "")
+    if kind not in BATCH_KINDS:
+        return 1
+    p = action.get("payload") or {}
+    t = action.get("target") or {}
+    for src in (p.get("ids"), p.get("id"), p.get("numbers"), p.get("number"), t.get("ids"), t.get("numbers")):
+        items = normalize_id_list(src)
+        if items:
+            return len(items)
+    return 1
+
+
+def apply_batch_escalation(action, threshold=5):
+    """批量操作超阈值自动升级为 L3；超过硬上限 50 条直接报错。"""
+    if not isinstance(action, dict):
+        return action
+    kind = str(action.get("kind") or "")
+    if kind not in BATCH_KINDS:
+        return action
+    n = target_count(action)
+    if n > BATCH_MAX_LIMIT:
+        action.setdefault("errors", []).append(f"单次最多批量处理 {BATCH_MAX_LIMIT} 条")
+    if n > int(threshold) and action.get("risk") in ("L1", "L2"):
+        action["risk"] = "L3"
+        action["confirm_code"] = f"批量{n}条"
+        action.setdefault("warnings", []).append(f"一次影响 {n} 条记录，已按 L3 高危处理")
+    elif n > int(threshold) and action.get("risk") == "L3" and not str(action.get("confirm_code") or "").strip():
+        action["confirm_code"] = f"批量{n}条"
+    return action
+
 
 def snapshot_hash(before):
     if not before:
