@@ -537,6 +537,94 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
     return text
 
 
+class NativeToolsUnsupportedError(RuntimeError):
+    """模型或网关端点不支持 OpenAI 原生 tools/tool_calls 协议，需回落手写 JSON 循环。"""
+    pass
+
+
+def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    for k, v in (extra_headers or {}).items():
+        if k and v:
+            headers[str(k)] = str(v)
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    kw = {"timeout": TIMEOUT}
+    if ssl_context is not None:
+        kw["context"] = ssl_context
+    with urllib.request.urlopen(req, **kw) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None,
+                     reasoning_effort=None, decision_max_tokens=None):
+    """发送 OpenAI 原生 tools 请求，返回标准化 message dict：
+    {"content": str, "tool_calls": [{"id": str, "name": str, "arguments": dict}]}。
+    端点不认 tools 时记录 no_native_tools quirk 并抛 NativeToolsUnsupportedError。
+    """
+    if _has_quirk(prof, "no_native_tools"):
+        raise NativeToolsUnsupportedError("该模型档案已记录不支持原生 tools")
+    started = time.time()
+    msgs = _merge_system(messages) if prof.get("merge_system") else list(messages)
+    payload = _base_payload(
+        prof, msgs, force_json=False, purpose=purpose,
+        extra_effort=reasoning_effort, decision_max_tokens=decision_max_tokens,
+    )
+    payload["tools"] = list(openai_tools or [])
+    payload["tool_choice"] = "auto"
+    url = prof["base_url"].rstrip("/") + "/chat/completions"
+    ctx = _insecure_context() if prof.get("insecure") else None
+    extra_headers = prof.get("extra_headers") or None
+    try:
+        j = _post_raw_json(url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers)
+    except urllib.error.HTTPError as e:
+        raw_err = e.read()
+        detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
+        low = detail.lower()
+        if e.code in (400, 404, 422) and ("tool" in low or "function" in low or "unsupported" in low):
+            _add_quirk(prof, "no_native_tools")
+            raise NativeToolsUnsupportedError(detail)
+        raise RuntimeError(f"AI 接口报错 {e.code}：{detail}")
+    except Exception as e:
+        raise RuntimeError(f"AI 原生 tools 请求失败：{e}")
+
+    choices = j.get("choices") or []
+    if not choices:
+        raise NativeToolsUnsupportedError("AI 响应缺少 choices")
+    msg = (choices[0] or {}).get("message") or {}
+    tcs = []
+    for i, tc in enumerate(msg.get("tool_calls") or []):
+        fn = (tc or {}).get("function") or {}
+        raw_args = fn.get("arguments")
+        if isinstance(raw_args, dict):
+            parsed_args = raw_args
+        else:
+            try:
+                parsed_args = json.loads(raw_args or "{}")
+            except Exception:
+                parsed_args = {}
+        tcs.append({
+            "id": str(tc.get("id") or f"call_{i}"),
+            "name": str(fn.get("name") or ""),
+            "arguments": parsed_args if isinstance(parsed_args, dict) else {},
+        })
+
+    usage = _norm_usage(j.get("usage")) or {
+        "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
+        "completion_tokens": _estimate_tokens(json.dumps(msg, ensure_ascii=False)),
+        "estimated": True,
+    }
+    _record_usage(prof, purpose, usage, int((time.time() - started) * 1000))
+    if collect is not None:
+        collect.clear()
+        collect.update(usage)
+    return {"content": str(msg.get("content") or ""), "tool_calls": tcs}
+
+
 def _extract_json(text):
     text = (text or "").strip()
     text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.M).strip()

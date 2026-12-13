@@ -20,6 +20,7 @@ import re
 import time
 
 from . import config as cfgmod
+from . import erp as erpmod
 from . import llm as llmmod
 
 OBS_MAX_CHARS = 3000   # 单步观察喂回 prompt 的上限（token 预算；trace 里存全量）
@@ -182,7 +183,8 @@ def _hist(i, thought, name, args, obs):
 
 def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_TOKENS,
               context_block="", on_event=None, prompt_template=None,
-              decision_max_tokens=None, sticky_context=""):
+              decision_max_tokens=None, sticky_context="",
+              native_tools="off", parallel_readonly=True):
     """执行一个 agent 会话。返回 {ok, answer, steps, tokens, meta}。
 
     tools: {name: {"desc": str, "args_hint": str, "run": callable(args) -> (data, note[, extra])}}
@@ -196,11 +198,29 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
     prompt_template: 可选自定义循环提示词（占位符与 LOOP_PROMPT 一致：
         {tool_catalog}/{history}/{max_steps}/{goal}）——录单校验/导入修复/日报
         等专用 agent 复用同一个循环引擎，只换提示词与工具箱。
+    native_tools: "off" | "auto" | "on"。auto 模式下先尝试原生 OpenAI tools 协议，
+        端点不支持时自动回落手写 JSON 动作循环（ADR-22）。
     """
     prof = cfgmod.agent_profile()
     if not prof:
         return {"ok": False, "message": "尚未配置 AI 模型，请先在「设置」里添加。",
                 "steps": [], "tokens": {}}
+
+    # ADR-22：双协议决策（原生 tools 优先，失败自动无缝回落手写 JSON 循环）
+    nt_mode = str(native_tools or "off").lower()
+    has_schemas = bool(tools) and all(isinstance(t.get("args_schema"), dict) for t in tools.values())
+    if nt_mode in ("auto", "on") and has_schemas and prompt_template is None:
+        try:
+            return _run_agent_native(
+                goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+                context_block=context_block, on_event=on_event,
+                decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
+                parallel_readonly=parallel_readonly,
+            )
+        except llmmod.NativeToolsUnsupportedError:
+            if nt_mode == "on":
+                raise
+            # auto 模式静默回落手写 JSON 循环
 
     catalog = "\n".join(
         "- %s：%s args: %s" % (name, t.get("desc", ""), t.get("args_hint", "{}"))
@@ -306,7 +326,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 if note and not tool.get("internal"):
                     notes.append(str(note))
             if isinstance(extra, dict):
-                _emit(on_event, {"type": "draft", "tool": name, "payload": extra})
+                _emit_extra(on_event, name, extra)
         except Exception as e:
             data, note, ok = {"error": str(e)[:200]}, None, False
         lat = int((time.time() - t0) * 1000)
@@ -379,3 +399,154 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof, forc
             "terminal": terminal,
         },
     }
+
+
+def _emit_extra(on_event, name, extra):
+    if not isinstance(extra, dict):
+        return
+    if "action_draft" in extra:
+        _emit(on_event, {"type": "action_draft", "tool": name, "payload": extra})
+    if "bills" in extra or ("action_draft" not in extra):
+        _emit(on_event, {"type": "draft", "tool": name, "payload": extra})
+
+
+def _exec_single_tool(name, args, tool, on_event):
+    _emit(on_event, {"type": "action", "tool": name, "args": args})
+    t0 = time.time()
+    extra = None
+    try:
+        res = tool["run"](args)
+        if isinstance(res, tuple) and len(res) == 3:
+            data, note, extra = res
+        else:
+            data, note = res
+        ok = not (isinstance(data, dict) and data.get("error"))
+    except Exception as e:
+        data, note, ok = {"error": str(e)[:200]}, None, False
+    lat = int((time.time() - t0) * 1000)
+    return data, note, extra, ok, lat
+
+
+def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
+                      max_tokens=DEFAULT_MAX_TOKENS, context_block="",
+                      on_event=None, decision_max_tokens=None,
+                      sticky_context="", parallel_readonly=True):
+    """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 数字接地校验。"""
+    openai_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": t.get("desc", ""),
+                "parameters": t.get("args_schema") or {"type": "object", "properties": {}},
+            },
+        }
+        for name, t in tools.items()
+    ]
+    sys_msg = (
+        "你是 Talk2Stock Omni ERP Agent。必须依据工具观察事实作答，禁止编造数字或名称；"
+        "写操作只生成待确认草稿，绝不直接改库。最终回答直接给出结论和关键数字（带单位），不超过四句话。"
+    )
+    user_first = (context_block + "\n\n# 用户需求\n" + str(goal)).strip() if context_block else str(goal)
+    messages = [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": user_first},
+    ]
+    steps, notes, observations = [], [], []
+    tokens = {"prompt": 0, "completion": 0, "estimated": False}
+    started = time.time()
+
+    for round_idx in range(1, max_steps + 1):
+        if tokens["prompt"] + tokens["completion"] >= max_tokens:
+            break
+        u = {}
+        resp = llmmod._chat_with_tools(
+            prof, messages, openai_tools, purpose="agent", collect=u,
+            reasoning_effort="low", decision_max_tokens=decision_max_tokens,
+        )
+        tokens["prompt"] += u.get("prompt_tokens", 0)
+        tokens["completion"] += u.get("completion_tokens", 0)
+        tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
+
+        tcs = resp.get("tool_calls") or []
+        content = str(resp.get("content") or "").strip()
+        if not tcs:
+            if observations and not numeric_grounded(content, observations) and round_idx < max_steps:
+                missing = sorted(_numbers_in(content) - _allow_numbers(observations))[:10]
+                obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
+                rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
+                       "ok": False, "observation": obs, "correction": "grounding"}
+                steps.append(rec)
+                _emit(on_event, {"type": "step", "step": rec})
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user", "content": f"拦截：数字 {missing} 不在观察中，请仅引用工具返回数字重答。"})
+                continue
+            steps.append({"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
+            res_fin = _finish(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
+                              observations, notes, prof)
+            res_fin["meta"]["protocol"] = "native_tools"
+            return res_fin
+
+        # 构造 assistant tool_calls 消息
+        assistant_tcs = [
+            {
+                "id": tc["id"], "type": "function",
+                "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"], ensure_ascii=False)},
+            }
+            for tc in tcs
+        ]
+        messages.append({"role": "assistant", "content": content, "tool_calls": assistant_tcs})
+
+        all_ro = (
+            parallel_readonly and len(tcs) > 1
+            and all((tools.get(tc["name"]) or {}).get("read_only") for tc in tcs)
+        )
+        if all_ro:
+            for tc in tcs:
+                _emit(on_event, {"type": "action", "tool": tc["name"], "args": tc["arguments"]})
+            exec_res = erpmod.parallel([
+                (lambda tc=tc: _exec_single_tool(tc["name"], tc["arguments"], tools[tc["name"]], None))
+                for tc in tcs
+            ], workers=4)
+        else:
+            exec_res = []
+            for tc in tcs:
+                tool = tools.get(tc["name"])
+                if not tool:
+                    exec_res.append(({"error": f"未知工具：{tc['name']}"}, None, None, False, 0))
+                else:
+                    exec_res.append(_exec_single_tool(tc["name"], tc["arguments"], tool, on_event))
+
+        terminal_hit = None
+        for tc, item in zip(tcs, exec_res):
+            data, note, extra, ok, lat = item
+            name = tc["name"]
+            tool = tools.get(name) or {}
+            if ok:
+                observations.append(data)
+                if note and not tool.get("internal"):
+                    notes.append(str(note))
+            _emit_extra(on_event, name, extra)
+            rec = {"step": len(steps) + 1, "thought": "", "tool": name, "args": tc["arguments"],
+                   "ok": ok, "latency_ms": lat, "observation": data}
+            steps.append(rec)
+            _emit(on_event, {"type": "step", "step": rec})
+            obs_text = json.dumps(data, ensure_ascii=False)
+            if len(obs_text) > OBS_MAX_CHARS:
+                obs_text = obs_text[:OBS_MAX_CHARS] + "…（截断）"
+            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": obs_text})
+            if ok and tool.get("terminal"):
+                terminal_hit = str(note or "")
+
+        if sticky_context and round_idx == 1:
+            messages.append({"role": "user", "content": sticky_context})
+        if terminal_hit is not None:
+            res_fin = _finish(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True)
+            res_fin["meta"]["protocol"] = "native_tools"
+            return res_fin
+
+    answer = _fallback_answer(notes, steps)
+    steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
+    res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True)
+    res_fin["meta"]["protocol"] = "native_tools"
+    return res_fin

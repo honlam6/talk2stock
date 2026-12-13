@@ -742,6 +742,12 @@ def ask(text, erp=None, on_event=None, history=None, images=None, previous_draft
     所有业务请求都经过同一个循环，不再由正则表达式抢占主入口。
     确定性统计仍作为工具复用；草稿与真实写入之间保留人工确认闸门。
     """
+    if cfgmod.omni_enabled():
+        from . import agents as agentsmod
+        return agentsmod.run_omni_ask(
+            text, erp=erp, on_event=on_event, history=history,
+            images=images, previous_draft=previous_draft, attachments=attachments,
+        )
     erp = erp or get_client()
     prof = cfgmod.agent_profile()
     if not prof:
