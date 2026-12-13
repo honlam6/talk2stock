@@ -81,6 +81,31 @@ class TestPerms(unittest.TestCase):
         self.assertFalse(perms.check_tool_allowed(sp_l4, ctx, cfg)[0])
         self.assertFalse(perms.check_action_allowed({"risk": "L4"}, ctx, cfg)[0])
 
+    def test_action_btn_permissions_for_member_unknown_and_admin(self):
+        cfg = {"domains": ["workflow", "master"], "write_levels": ["L1", "L2"], "allow_l3_admin": True}
+        mem_edit = perms.PermissionContext(login="m1", role="member", btn_codes={"1"}, degraded=False)
+        mem_audit = perms.PermissionContext(login="m2", role="member", btn_codes={"1", "2"}, degraded=False)
+        mem_deg = perms.PermissionContext(login="m3", role="member", btn_codes={"1", "2"}, degraded=True)
+        adm = perms.PermissionContext(login="admin", role="admin")
+
+        # 仅有 btn=1 的成员不能审核（需 btn=2）
+        ok1, msg1 = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_edit, cfg)
+        self.assertFalse(ok1)
+        self.assertIn("按钮 2", msg1)
+        # 有 btn=1,2 的成员可审核
+        ok2, _ = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_audit, cfg)
+        self.assertTrue(ok2)
+        # 未知 kind 一律白名单拒绝
+        ok_unk, msg_unk = perms.check_action_allowed({"kind": "bill.unknown", "risk": "L1"}, adm, cfg)
+        self.assertFalse(ok_unk)
+        self.assertIn("未登记", msg_unk)
+        # 管理员全部已知 kind 通过
+        for k, r in (("bill.create", "L1"), ("bill.audit", "L2"), ("bill.unaudit", "L2"), ("bill.void", "L3")):
+            self.assertTrue(perms.check_action_allowed({"kind": k, "risk": r}, adm, cfg)[0], k)
+        # degraded 成员做 L2 拒绝
+        ok_deg, _ = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_deg, cfg)
+        self.assertFalse(ok_deg)
+
 
 if __name__ == "__main__":
     unittest.main()

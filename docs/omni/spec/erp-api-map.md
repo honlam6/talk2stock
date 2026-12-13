@@ -104,6 +104,7 @@
    - `Type="UserDepot"`，`KeyId=<userId>` → 允许访问的仓库 ID 列表 `"[1][3]"`；
    - `Type="UserCustomer"`，`KeyId=<userId>` → 允许访问的客户 ID 列表 `"[10][12]"`。
 2. **按钮编码**：`1`=新增/编辑，`2`=审核，`7`=反审核，`3`=导出/打印。
+   - **L1 兼容策略**：`perms.check_action_allowed` 对所有已知 `kind` 做白名单校验（未登记的 `kind` 一律拒绝），对 L2/L3 强制校验对应按钮权限（如 `bill.audit` 需按钮 `2`，`bill.unaudit` 需按钮 `7`，`bill.update`/`master.update` 需按钮 `1`）；对 L1 新建类操作暂不卡 `has_btn`，因为 jshERP 中未显式配置 `btnStr` 的普通成员 `has_btn` 返回 `False`，保持与 v4 成员录单行为一致。
 3. **系统配置**：`GET /systemConfig/getCurrentInfo` 返回：
    - `depotFlag`（是否启用仓库数据权限）、`customerFlag`（是否启用客户数据权限）
    - `minusStockFlag`（是否允许负库存）
