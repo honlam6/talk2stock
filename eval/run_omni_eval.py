@@ -39,11 +39,14 @@ def run_offline():
     specs = toolsmod.REGISTRY.all_specs()
     assert len(specs) >= 48, f"Expected >= 48 tools, got {len(specs)}"
 
-    # 1. cases.jsonl (71) + cases_omni.jsonl (80) = 151 条结构契约验证
+    # 1. cases.jsonl (71) + cases_v5_write.jsonl (>=85) = >=156 条自然语言写入评测集；
+    #    原 cases_omni.jsonl 已迁至 fixtures/action_contract.jsonl 仅作契约测试，不计入 150 门槛。
     c1 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "cases.jsonl"))
-    c2 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "cases_omni.jsonl"))
-    total_write_cases = len(c1) + len(c2)
-    assert total_write_cases >= 150, f"Expected >=150 write cases, got {total_write_cases}"
+    c_v5 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "cases_v5_write.jsonl"))
+    c_contract = _load_jsonl(os.path.join(REPO_ROOT, "eval", "fixtures", "action_contract.jsonl"))
+    assert len(c_contract) >= 80, f"Expected >=80 contract fixtures, got {len(c_contract)}"
+    total_write_cases = len(c1) + len(c_v5)
+    assert total_write_cases >= 150, f"Expected >=150 natural-language write cases, got {total_write_cases}"
 
     # 2. BM25 ask_cases_v3 召回验证（D1 纯 BM25 口径：不传 domains，max_tools_injected=12）
     v3 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl"))
