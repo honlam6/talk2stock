@@ -1,8 +1,8 @@
 # Omni v5 总评测报告（E7）
 
 ## 1. 评测环境与元信息
-- **评测日期**：2026-12-14 02:30:28
-- **代码提交**：`29f59c5`（分支 `feature/omni-erp-agent` / `omni/wp-e-eval`）
+- **评测日期**：2026-12-14 02:33:17
+- **代码提交**：`06d8ead`（分支 `feature/omni-erp-agent` / `omni/wp-e-eval`）
 - **基线提交**：`cea835d`（冻结在 `eval/results/baseline-omni/`）
 - **测试机器**：heonleumdeMacBook-Air-4.local (Darwin arm64)
 - **评测模型**：`hy4flash-free`（本地 OpenAI 兼容网关 `http://127.0.0.1:3065/v1`，`temperature=0`, `reasoning_effort=low`）
@@ -31,6 +31,16 @@
 - **`run_omni_eval.py --live-erp`**（见 `eval/results/omni-live-erp.md`）：L0 只读工具 **19/19 OK**；实时权限拉取 OK（`uid=63, role_ids=[10]`）；8 类单据（含两段式盘点 `stocktake`）新建→审核→反审核→删除 **8/8 OK**；6 类财务单据往返 **6/6 OK**；主数据新建/修改/启停 **1/1 OK**。
 - **`run_action_eval.py --live-erp`**（见 `eval/results/omni-write-20261214.md`）：实盘写回读清理 `bill.create` / `finance.create` / `master.create` 3/3 全通过，无残留脏数据。
 - **`run_omni_eval.py --live-llm`**（见 `eval/results/omni-live-eval.md`）：抽样 19 条（7 域 + 2 跨域 + L4 拦截）**19/19 OK，19/19 grounded**，P50 12.0s，含 `tools_injected` / `llm_calls` / `planner_ms` / `steps_ms` 全量观测列。
+
+## 4. Omni v2 API 并发压测（`eval/results/omni-api-stress.md`）
+
+- 日期：2026-12-14 02:33:09 · 并发度：8 · 每接口请求数：120
+- 模式：本地临时端口 `ThreadingHTTPServer` + Mock ERP（零真实库写入）
+| 接口 | 成功/总数 | QPS | P50 (ms) | P95 (ms) | P99 (ms) |
+|---|---|---|---|---|---|
+| `GET /api/v2/tools` | 120/120 | 1420.8 | 4.12 | 21.63 | 22.94 |
+| `POST /api/v2/action/resolve` | 120/120 | 2037.4 | 3.82 | 4.87 | 5.97 |
+| `GET /api/v2/tasks` | 120/120 | 2848.8 | 2.72 | 3.62 | 4.19 |
 
 ## 5. 未达标项如实归因与后续改进计划（遵循规则 R5 / R9，未调低任何门槛）
 

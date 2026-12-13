@@ -20,11 +20,14 @@
     python3 eval/stress_scale.py --mats 900 --bills 3000
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 from datetime import date, timedelta
 
 APP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app")
@@ -198,6 +201,141 @@ def probe(llm, n_bills=0):
     return out
 
 
+def run_omni_api_stress(concurrency=8, total_per_ep=80):
+    """WP-F 并发压测：对 /api/v2/tools、/api/v2/action/resolve、/api/v2/tasks 进行只读/Mock写入压测。
+    使用本地临时端口 + Mock ERP，不污染真实 ERP 数据库，零第三方依赖。"""
+    import http.server
+    from unittest import mock
+    import server as srvmod
+    from core import config as cfgmod, erp as erpmod, perms as permsmod, scheduler as schedmod, tools as toolsmod
+
+    toolsmod.ensure_loaded()
+
+    class _MockERP(object):
+        def materials(self):
+            return [{"id": 10, "name": "可口可乐 500ml", "unit": "瓶", "mBarCode": "BC10", "purchaseDecimal": 2.0}]
+
+        def depots(self):
+            return [{"id": 1, "name": "总仓"}, {"id": 2, "name": "门店仓"}]
+
+        def suppliers(self, ptype="供应商"):
+            if ptype == "客户":
+                return [{"id": 20, "supplier": "永辉超市", "type": "客户"}]
+            return [{"id": 30, "supplier": "美宜佳商贸", "type": "供应商"}]
+
+        def accounts(self):
+            return [{"id": 5, "name": "基本户", "enabled": 1, "isDefault": True}]
+
+        def find_material(self, name):
+            return self.materials()[0], "exact"
+
+        def find_depot(self, name):
+            return self.depots()[0], "exact"
+
+        def find_party(self, name, ptype):
+            return self.suppliers(ptype)[0], "exact"
+
+        def default_depot_name(self, direction="in"):
+            return "总仓"
+
+        def default_account_id(self, preferred=None):
+            return 5
+
+        def stock(self, mid, did=None):
+            return 61.0
+
+    mock_erp = _MockERP()
+    mock_omni = dict(cfgmod.DEFAULTS["omni"], enabled=True, write_levels=["L1", "L2"], allow_l3_admin=False)
+    mock_pctx = permsmod.PermissionContext(uid=1, login="admin", role="admin")
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), srvmod.Handler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+
+    resolve_body = json.dumps({
+        "kind": "bill.create",
+        "payload": {
+            "biz": "purchase_order",
+            "party": "美宜佳商贸",
+            "depot": "总仓",
+            "items": [{"name": "可口可乐 500ml", "qty": 20, "unit": "瓶", "price": 2.0}],
+        },
+    }).encode("utf-8")
+
+    def _hit(method, path, body=None):
+        t0 = time.perf_counter()
+        req = urllib.request.Request(
+            base + path,
+            data=body,
+            method=method,
+            headers={"Content-Type": "application/json"} if body else {},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read()
+                data = json.loads(raw.decode("utf-8"))
+                ok = (resp.status == 200) and bool(data.get("ok"))
+        except Exception:
+            ok = False
+        return ok, (time.perf_counter() - t0) * 1000.0
+
+    endpoints = [
+        ("GET /api/v2/tools", "GET", "/api/v2/tools", None),
+        ("POST /api/v2/action/resolve", "POST", "/api/v2/action/resolve", resolve_body),
+        ("GET /api/v2/tasks", "GET", "/api/v2/tasks", None),
+    ]
+    summary = []
+    try:
+        with mock.patch.dict(os.environ, {"T2S_REQUIRE_AUTH": "0"}), \
+             mock.patch.object(erpmod, "get_client", return_value=mock_erp), \
+             mock.patch.object(cfgmod, "omni_config", return_value=mock_omni), \
+             mock.patch.object(permsmod, "resolve_permissions", return_value=mock_pctx):
+            for label, method, path, body in endpoints:
+                t_start = time.perf_counter()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+                    futs = [pool.submit(_hit, method, path, body) for _ in range(total_per_ep)]
+                    res_list = [f.result() for f in futs]
+                wall = max(time.perf_counter() - t_start, 1e-6)
+                oks = sum(1 for ok, _ in res_list if ok)
+                lats = sorted(ms for _, ms in res_list)
+                p50 = lats[len(lats) // 2]
+                p95 = lats[min(len(lats) - 1, int(len(lats) * 0.95))]
+                p99 = lats[min(len(lats) - 1, int(len(lats) * 0.99))]
+                qps = total_per_ep / wall
+                summary.append({
+                    "endpoint": label, "total": total_per_ep, "ok": oks,
+                    "concurrency": concurrency, "qps": round(qps, 1),
+                    "p50_ms": round(p50, 2), "p95_ms": round(p95, 2), "p99_ms": round(p99, 2),
+                })
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    os.makedirs(os.path.join(ROOT, "eval", "results"), exist_ok=True)
+    out_md = os.path.join(ROOT, "eval", "results", "omni-api-stress.md")
+    lines = [
+        "# Omni v2 API 并发压测报告（WP-F）",
+        "",
+        f"- 日期：{time.strftime('%Y-%m-%d %H:%M:%S')} · 并发度：{concurrency} · 每接口请求数：{total_per_ep}",
+        "- 模式：本地临时端口 `ThreadingHTTPServer` + Mock ERP（零真实库写入）",
+        "",
+        "| 接口 | 成功/总数 | QPS | P50 (ms) | P95 (ms) | P99 (ms) |",
+        "|---|---|---|---|---|---|",
+    ]
+    for s in summary:
+        lines.append(
+            f"| `{s['endpoint']}` | {s['ok']}/{s['total']} | {s['qps']} | {s['p50_ms']} | {s['p95_ms']} | {s['p99_ms']} |"
+        )
+    with open(out_md, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"[Omni API Stress] wrote {out_md}")
+    for s in summary:
+        print(" ", s)
+    return 0 if all(s["ok"] == s["total"] for s in summary) else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mats", type=int, default=800)
@@ -206,7 +344,13 @@ def main():
     ap.add_argument("--llm", action="store_true", help="含一次真实 LLM 端到端 ask")
     ap.add_argument("--skip-restore", action="store_true")
     ap.add_argument("--skip-insert", action="store_true", help="数据已在库里（上次中断），只补探测")
+    ap.add_argument("--omni-api", action="store_true", help="仅运行 /api/v2/* 并发压测（Mock ERP）")
+    ap.add_argument("--concurrency", type=int, default=8)
+    ap.add_argument("--requests", type=int, default=80)
     args = ap.parse_args()
+
+    if args.omni_api:
+        return run_omni_api_stress(concurrency=args.concurrency, total_per_ep=args.requests)
 
     print("① 备份当前库（还原保证）+ 还原 seed 基线（自愈上轮中断残留）")
     bk = backup("pre-stress")

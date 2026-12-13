@@ -326,21 +326,25 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 
 **决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / desc / args_schema / risk / permission / read_only / core / examples`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。
 
-## ADR-18 · BM25 动态工具检索路由（2026-12，Omni v5）
+## ADR-18 · BM25 动态工具检索路由（2026-12，Omni v5，WP-D 修订）
 
-**背景**：全量工具超过 35 个后，全部塞进单次系统提示词会导致上下文膨胀、选工具准确率下降。
+**背景**：全量工具扩展至 53 个后，若全量塞入或按域整域倾倒/低分补位，会导致无关工具挤占提示词上下文、升高 token 成本并拉低首选工具准确率。
 
-**决策**：沿用纯标准库 `retrieve.BM25`（与 ADR-3 同一零依赖路线）对工具元数据（`name + desc + examples`）建立索引：每轮固定注入 `core=True` 核心工具（8 个）加上按用户问句与权限过滤后检索出的 Top-K 工具，总注入数受 `omni.max_tools_injected` 控制。
+**决策**：沿用纯标准库 `retrieve.BM25`（与 ADR-3 同一零依赖路线）对工具元数据（`name + domain + desc + examples`，每个工具不少于 3 条示例）建立索引：
+1. **固定核心 + 分数阈值截断**：每轮注入权限允许的 `core=True` 核心工具，其余仅纳入 BM25 命中且得分 `>= 0.35 × 最高分` 的工具，**不整域全塞、不补位填充**（无关问句只返回核心工具）；
+2. **写意图门控**：风险等级为 `L1/L2/L3` 的写工具仅在问句命中写意图正则且 BM25 命中时注入，纯查询问句不注入写工具；
+3. **单域快路径全表检索 + 上限收敛**：单域快路径跨全量权限内工具走纯 BM25（避免关键词误判单域漏工具），多域子 Agent 按域白名单过滤；默认注入上限 `omni.max_tools_injected = 12`（实测 94 条问答纯 BM25 召回 100.0%、平均注入 9.38 个）。
 
-## ADR-19 · L0–L4 风险分级写入边界（2026-12，Omni v5，修订 ADR-10）
+## ADR-19 · L0–L4 风险分级写入边界（2026-12，Omni v5，修订 ADR-10，WP-A 加固）
 
-**背景**：ADR-10 将写权限冻结在「仅新建 6 类出入库草稿」，无法覆盖请购/订单/调拨/组装拆卸/财务收付款/核销/主数据维护/审核与作废等 ERP 全场景。
+**背景**：ADR-10 将写权限冻结在「仅新建 6 类出入库草稿」，无法覆盖请购/订单/调拨/组装拆卸/盘点/财务收付款/核销/主数据维护/审核与作废等 ERP 全场景；同时放开变更/作废必须堵住 TOCTOU 乐观锁绕过、批量放大、无鉴权越权等缺口。
 
-**决策**：引入 5 级写风险边界：
-- **L0 只读**：查询、报表、导出、诊断（数字接地校验）；
-- **L1 新建**：14 类出入库单、6 类财务单、新建主数据（延续人工确认卡 + 一次性令牌）；
-- **L2 变更**：审核/反审核、强制结案、修改未审核单、改主数据（强制附带 `before` 快照、`diff`、原因，并在提交时验证 `before_hash` 乐观锁与 jshERP 功能权限）；
-- **L3 高危**：删除/作废未审核单据、大批量写入（仅 `admin` 角色 + 逐字确认码 `confirm_code` + `before_hash` 乐观锁）；
+**决策**：引入 5 级写风险边界与默认最小权限：
+- **默认最小权限**：`omni.write_levels` 默认仅开放 `["L1"]`，`omni.allow_l3_admin` 默认 `False`；L2/L3 须由管理员在设置页明确开启；
+- **L0 只读**：查询、报表、导出、诊断（数字接地校验，含已执行工具错误观察）；
+- **L1 新建**：15 类出入库/盘点单、6 类财务单、新建主数据（人工确认卡 + 一次性令牌）；
+- **L2 变更**：审核/反审核、强制结案、修改未审核单、改/启停主数据——强制附带非空 `before` 快照、`diff`、原因与**动作级按钮权限白名单**（`ACTION_BTN_REQUIRED`，如审核验按钮 `2`、反审核验按钮 `7`、改单验按钮 `1`，未登记 `kind` 一律拒绝）；提交时执行 **fail-closed 乐观锁**：现查 ERP 异常（`live_before is None`）或 `before_hash` 为空/不一致时**在消费 nonce 前直接拒绝**；
+- **L3 高危与批量升级**：删除/作废未审核单据，或批量操作（审核/反审核/结案/作废）影响记录数超过 `batch_confirm_threshold`（默认 5，硬上限 50）时自动升级为 L3（确认码 `"批量{n}条"`）；L3 必须满足**已登录且经鉴权的管理员**（无鉴权模式默认使用 `login="__noauth__"` 并拒绝 L3，除非服务端配置文件显式 `allow_l3_without_auth=True`，且不暴露在 `/api/config/omni` 白名单中）+ 逐字 `confirm_code` + fail-closed 乐观锁；附带 `reverse_hint` 明确告知 jshERP 逻辑删除无 REST 恢复接口；
 - **L4 禁止**：用户/角色/租户/密码/系统配置写入、物理删表、绕过审核，工具层禁止注册并在入口正则硬拒绝。
 
 ## ADR-20 · 通用 ActionDraft 与 Gate v2 契约（2026-12，Omni v5）
@@ -349,12 +353,25 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 
 **决策**：抽象通用 `ActionDraft` 结构（`{id, kind, domain, risk, title, target, payload, before, diff, reason, summary, warnings, errors, confirm_code}`），放入 `app/core/actions/`；`gate.py` 新增 `issue_v2` / `check_v2` 对完整 `ActionDraft` 规范化哈希并叠加 `risk / required_role / before_hash / confirm_code` 校验，原 `issue` / `check` 保持 100% 向后兼容。
 
-## ADR-21 · Supervisor + 领域子 Agent 编排与快慢路径（2026-12，Omni v5）
+## ADR-21 · Supervisor + 领域子 Agent 编排与可编辑计划（2026-12，Omni v5，WP-B 升级）
 
-**决策**：在 `app/core/agents/` 实现域识别与规划器：单域请求走快路径（`ToolRegistry.route` + 单次 `run_agent`），不额外增加规划延迟；跨域复合任务（如「下采购订单并付定金」「查欠款后核销」）由 Supervisor 生成显式 `plan` 推送前端，再依次调度对应领域子 Agent 并将上一步观察摘要注入下一步，最后聚合输出与 `ActionDraft`。
+**决策**：在 `app/core/agents/` 实现「模型规划 + 规则校验 + 关键词兜底」编排：
+1. **快慢路径**：单域且无复合连接词的请求不调规划器，直接走快路径（纯 BM25 + 单次 `run_agent`，`max_steps=6`）；多域或含连接词的请求调用 `planner.plan_with_llm`（20s 超时 + `validate_plan` 严格校验，失败自动回落 `keyword_fallback`）；
+2. **领域档案与写工具边界**：`profiles.py` 为每个业务域定义专属业务规则（摘自 `erp-api-map.md`）、`max_steps`（3–4 步）与 `write_tools` 白名单，`_filter_domain_specs` 在子 Agent 启动前剔除越界写工具，每步使用改写后的 `step.goal`；
+3. **结构化前序事实与去重聚合**：按 `depends_on` 传递结构化事实（单条 ≤ 300 字、总长 ≤ 1500 字），每步用 `prior_obs + sub_obs`（含工具错误观察）重算接地；汇总时执行句子级去重与按内容哈希（忽略 `id`/`oper_time`/`bill_time`）的草稿/Action 去重；
+4. **计划可编辑**：当 `omni.plan_confirm=True` 时，跨域任务先返回 `need_plan_confirm=True` 而不触发子 Agent，前端可增删改步骤后携带 `plan_override`（服务端再过 `validate_plan`）触发执行。
 
 ## ADR-22 · 双协议工具决策（原生 `tools` 优先 + 手写 JSON 自动回落）（2026-12，Omni v5）
 
 **背景**：ADR-1 因网关参差采用手写 JSON 动作循环；当现代模型档案支持标准 OpenAI `tools` 协议时，原生协议能显著降低 JSON 畸形率并支持单轮并发多个只读工具调用。
 
-**决策**：`llm.py` 新增 `_chat_with_tools` 与 `NativeToolsUnsupportedError`；`agent.run_agent` 新增 `native_tools="auto"|"on"|"off"` 与 `parallel_readonly=True`。`"auto"` 模式下先尝试原生 `tools` 协议，遇网关报错或首轮返回 HTTP 200 但静默忽略 `tools`（如输出 `<answer>`/JSON/未接地数字）时自动记录 `no_native_tools` quirk 并无缝回落至 ADR-1 手写 JSON 循环；单轮多个只读工具通过 `erp.parallel` 并发执行，写草稿工具始终串行；两种协议统一过 `numeric_grounded` 校验。
+**决策**：`llm.py` 新增 `_chat_with_tools`（SSE 流式解析工具调用增量以规避思考模型长阻塞）与 `NativeToolsUnsupportedError`；`agent.run_agent` 新增 `native_tools="auto"|"on"|"off"` 与 `parallel_readonly=True`。`"auto"` 模式下先尝试原生 `tools` 协议，遇网关报错或首轮返回 HTTP 200 但静默忽略 `tools`（如输出 `<answer>`/JSON/未接地数字）时自动记录 `no_native_tools` quirk 并无缝回落至 ADR-1 手写 JSON 循环；单轮多个只读工具通过 `erp.parallel` 并发执行，写草稿工具始终串行；连续同参重复调用直接复用缓存观察并提醒模型收尾；两种协议统一过 `numeric_grounded` 校验。
+
+## ADR-23 · 待确认队列的延迟签发令牌（2026-12，Omni v5，WP-A6）
+
+**背景**：定时巡检任务（库存补货、逾期催收、月结对账、日报）在无人值守时生成草稿并写入待确认队列 `pending_tasks.json`，管理员可能在数小时甚至数天后才到任务中心审批。若在入队时即签发 `confirm_token` 并落盘：一方面令牌默认 30 分钟过期，审批时必然失效；另一方面草稿中的 `before` 快照可能已陈旧，落盘令牌还扩大了凭证暴露面。
+
+**决策**：
+1. **入队不存令牌**：`scheduler.enqueue()` 仅保存 `action_draft` 元数据，强制置 `confirm_token=""`，绝不落盘有效写入令牌；
+2. **审批前实时刷新再签发**：管理员点击确认前，前端调用 `POST /api/v2/tasks/refresh`，服务端按当前最新 ERP 状态重新 `resolve` / 拉取 `live_before`、与入队快照做 diff 对比，并仅在此时签发新鲜的短期一次性 `confirm_token`；若关键字段与入队时有变化，前端先展示变更 diff 要求二次确认；
+3. **7 天自动过期与按周期执行**：超过 7 天未处理的队列项自动转入 `expired` 状态（不再允许直接提交）；四个巡检任务按 `JOB_SCHEDULE` 各自独立周期（库存预警 6h、逾期催收 24h、日报每日一次、月结对账每月 1 日）运行并记录 `scheduler_state.json` 与 `job_run` 事件审计。
