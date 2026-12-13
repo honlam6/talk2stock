@@ -736,7 +736,7 @@ def _conversation_context(history):
 
 
 def ask(text, erp=None, on_event=None, history=None, images=None, previous_draft=None,
-        attachments=None):
+        attachments=None, plan_override=None):
     """统一 Agent 入口：模型识别意图、选工具、根据观察继续或修正。
 
     所有业务请求都经过同一个循环，不再由正则表达式抢占主入口。
@@ -747,6 +747,7 @@ def ask(text, erp=None, on_event=None, history=None, images=None, previous_draft
         return agentsmod.run_omni_ask(
             text, erp=erp, on_event=on_event, history=history,
             images=images, previous_draft=previous_draft, attachments=attachments,
+            plan_override=plan_override,
         )
     erp = erp or get_client()
     prof = cfgmod.agent_profile()

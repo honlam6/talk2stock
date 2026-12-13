@@ -130,7 +130,7 @@ class TestOmniAgentAndDualProtocol(unittest.TestCase):
              mock.patch.object(cfgmod, "omni_config", lambda: {
                  "enabled": True, "write_levels": ["L1", "L2"], "allow_l3_admin": True,
                  "domains": ["purchase", "sales", "inventory", "finance", "core"], "native_tools": "off",
-                 "max_tools_injected": 16,
+                 "planner": "keyword", "max_tools_injected": 16,
              }), \
              mock.patch.object(llmmod, "_chat", side_effect=[
                  json.dumps({"thought": "查库存", "tool": "stock_query", "args": {"material": "可乐"}}),
