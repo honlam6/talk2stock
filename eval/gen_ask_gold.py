@@ -9,6 +9,7 @@ APP_DIR = os.path.join(REPO_ROOT, "app")
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+from core import ask as askmod  # noqa: E402
 from core import dbread as dbmod  # noqa: E402
 from core import erp as erpmod  # noqa: E402
 from core import ledger as ledgermod  # noqa: E402
@@ -20,7 +21,8 @@ def main():
 
     erp = erpmod.get_client(force=True)
     # 确定性计算关键指标
-    ops = ledgermod.ops_summary() or {}
+    ops_data, _ = askmod._ops_summary({}, erp)
+    ops = ops_data if isinstance(ops_data, dict) else {}
     acc = ledgermod.account_summary() or {}
     st_period = ledgermod.period_stats() or {}
     unpaid = ledgermod._unpaid_rows() or []

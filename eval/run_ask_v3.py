@@ -65,6 +65,7 @@ def main():
     ap.add_argument("--llm-model", default="hy4flash-free")
     ap.add_argument("--llm-key", default="")
     ap.add_argument("--sleep", type=float, default=1.2)
+    ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args()
 
     v3_path = os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl")
@@ -91,17 +92,18 @@ def main():
     cfgmod.omni_config = lambda cfg=None: dict(eval_omni_cfg)
     os.environ["T2S_OMNI_ENABLED"] = "1"
 
-    results = []
+    results = [None] * len(cases)
     try:
-        for i, c in enumerate(cases, 1):
+        def _run_one(pair):
+            i, c = pair
             t0 = time.time()
             r, is_infra = _run_with_retry(lambda _t=c["text"]: agentsmod.run_omni_ask(_t, erp=erp, perm_ctx=pctx))
             lat_ms = int((time.time() - t0) * 1000)
             tk = r.get("tokens") or {}
             tot_tok = int(tk.get("prompt") or 0) + int(tk.get("completion") or 0)
             if is_infra:
-                results.append({"id": c["id"], "domain": c["domain"], "ok": False, "infra_error": True,
-                                "first_tool_ok": False, "latency_ms": lat_ms, "tokens": tot_tok, "error": r.get("message")})
+                rec = {"id": c["id"], "domain": c["domain"], "ok": False, "infra_error": True,
+                       "first_tool_ok": False, "latency_ms": lat_ms, "tokens": tot_tok, "error": r.get("message")}
                 print(f"[{i:>2}/{len(cases)}] {c['id']} INFRA {lat_ms}ms", flush=True)
             else:
                 tools_used = [s.get("tool") for s in (r.get("steps") or []) if s.get("tool")]
@@ -121,17 +123,29 @@ def main():
                 elif c.get("expect_contains_any"):
                     kw_ok = any(k in ans for k in c["expect_contains_any"])
                 ok = bool(r.get("ok")) and tool_hit and grounded and num_ok and kw_ok
-                results.append({
+                rec = {
                     "id": c["id"], "domain": c["domain"], "ok": ok, "infra_error": False,
                     "tool_hit": tool_hit, "first_tool_ok": first_tool_ok, "grounded": grounded,
                     "num_ok": num_ok, "kw_ok": kw_ok, "expect_tool": exp_tool, "tools_used": tools_used,
                     "latency_ms": lat_ms, "tokens": tot_tok, "answer": ans[:120],
                     "meta": r.get("meta") or {},
-                })
+                }
                 mark = "✓" if ok else "✗"
                 print(f"[{i:>2}/{len(cases)}] {c['id']} ({c['domain']}) {mark} first={first_tool_ok} {lat_ms}ms {tot_tok}tok tools={tools_used[:3]}", flush=True)
-            if args.sleep > 0 and i < len(cases):
+            if args.sleep > 0:
                 time.sleep(args.sleep)
+            return i - 1, rec
+
+        w = max(1, int(args.workers or 1))
+        if w == 1:
+            for pair in enumerate(cases, 1):
+                idx0, rec = _run_one(pair)
+                results[idx0] = rec
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=w) as pool:
+                for idx0, rec in pool.map(_run_one, enumerate(cases, 1)):
+                    results[idx0] = rec
     finally:
         cfgmod.active_profile = orig_active
         cfgmod.agent_profile = orig_agent

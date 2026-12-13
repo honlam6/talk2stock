@@ -39,7 +39,7 @@
 {"id": "v3_39", "domain": "inventory", "text": "查序列号 SN001 去向", "expect_tool": "stock_trace", "alt_tools": ["query_bills", "search_history", "sql_query"], "expect_contains_any": ["流水", "可口可乐", "可乐", "SN001", "0", "没有", "无", "条"]}
 {"id": "v3_40", "domain": "inventory", "text": "仓库里的货总共值多少钱", "expect_tool": "stock_value", "alt_tools": ["stock_query", "sql_query"], "expect_contains_any": ["货值", "库存", "元"]}
 {"id": "v3_41", "domain": "finance", "text": "谁欠我钱我欠谁钱", "expect_tool": "debts", "alt_tools": ["unpaid_bills", "ops_summary"], "expect_contains_any": ["应收", "应付", "欠款", "永辉", "玖龙", "元"]}
-{"id": "v3_42", "domain": "finance", "text": "各资金账户实时余额多少", "expect_tool": "account_balance", "alt_tools": ["report_official"], "expect_contains_any": ["余额", "账户", "元"]}
+{"id": "v3_42", "domain": "finance", "text": "各资金账户实时余额多少", "expect_tool": "account_balance", "alt_tools": ["report_official"], "expect_contains_any": ["余额", "账户", "元"], "expect_numbers": [8904.0]}
 {"id": "v3_43", "domain": "finance", "text": "最近有哪些收款单", "expect_tool": "financial_bills", "alt_tools": ["sql_query"], "expect_contains_any": ["收款", "付款", "财务", "张", "0", "无", "元"]}
 {"id": "v3_44", "domain": "finance", "text": "拉一份永辉超市的对账单", "expect_tool": "party_statement", "alt_tools": ["debts", "unpaid_bills", "master_search"], "expect_contains_any": ["永辉", "预付款", "对账", "欠款", "0", "元", "未找到", "无"]}
 {"id": "v3_45", "domain": "finance", "text": "收永辉超市货款 500 元", "expect_tool": "draft_finance", "alt_tools": [], "expect_contains_any": ["草稿", "确认", "收款", "付款", "转账", "支出", "预付款", "账户", "缺少", "请提供"]}
@@ -48,7 +48,7 @@
 {"id": "v3_48", "domain": "finance", "text": "记一笔水电费支出 300 元", "expect_tool": "draft_finance", "alt_tools": [], "expect_contains_any": ["草稿", "确认", "收款", "付款", "转账", "支出", "预付款", "账户", "缺少", "请提供"]}
 {"id": "v3_49", "domain": "finance", "text": "有哪些未结清欠款明细", "expect_tool": "unpaid_bills", "alt_tools": ["debts", "party_statement"], "expect_contains_any": ["欠款", "未结", "0", "元", "没有", "无", "永辉", "玖龙"]}
 {"id": "v3_50", "domain": "finance", "text": "查一下最近的付款单", "expect_tool": "financial_bills", "alt_tools": ["sql_query"], "expect_contains_any": ["收款", "付款", "财务", "张", "0", "无", "元"]}
-{"id": "v3_51", "domain": "master", "text": "系统里有多少个供应商和商品", "expect_tool": "master_count", "alt_tools": ["master_search", "sql_query"], "expect_contains_any": ["供应商", "商品", "个", "种"]}
+{"id": "v3_51", "domain": "master", "text": "系统里有多少个供应商和商品", "expect_tool": "master_count", "alt_tools": ["master_search", "sql_query"], "expect_contains_any": ["供应商", "商品", "个", "种"], "expect_numbers": [2, 5]}
 {"id": "v3_52", "domain": "master", "text": "查所有仓库列表", "expect_tool": "master_search", "alt_tools": ["master_count", "sql_query"], "expect_contains_any": ["仓库", "总仓", "永辉", "会员", "经手人", "收支", "单位", "0", "条", "无", "未找到"]}
 {"id": "v3_53", "domain": "master", "text": "有哪些经手人", "expect_tool": "master_search", "alt_tools": ["master_count", "sql_query"], "expect_contains_any": ["仓库", "总仓", "永辉", "会员", "经手人", "收支", "单位", "0", "条", "无", "未找到"]}
 {"id": "v3_54", "domain": "master", "text": "查找客户永辉超市", "expect_tool": "master_search", "alt_tools": ["master_count", "sql_query"], "expect_contains_any": ["仓库", "总仓", "永辉", "会员", "经手人", "收支", "单位", "0", "条", "无", "未找到"]}
@@ -68,7 +68,7 @@
 {"id": "v3_68", "domain": "report", "text": "今日采购销售汇总", "expect_tool": "today_stats", "alt_tools": ["month_stats", "query_bills"], "expect_contains_any": ["今天", "今日", "采购", "销售", "0", "元"]}
 {"id": "v3_69", "domain": "report", "text": "按仓安全库存对比表", "expect_tool": "stock_warning_detail", "alt_tools": ["low_stock", "report_official"], "expect_contains_any": ["预警", "安全库存", "维达", "总仓", "可口可乐", "牛肉面"]}
 {"id": "v3_70", "domain": "report", "text": "本月零售汇总报表", "expect_tool": "retail_summary", "alt_tools": ["report_official", "month_stats", "sql_query"], "expect_contains_any": ["零售", "0", "元", "没有", "无"]}
-{"id": "v3_71", "domain": "workflow", "text": "还有几张待审核单据", "expect_tool": "ops_summary", "alt_tools": ["debts", "recent_bills", "query_bills"], "expect_contains_any": ["待审核", "待收", "待付", "2", "张"]}
+{"id": "v3_71", "domain": "workflow", "text": "还有几张待审核单据", "expect_tool": "ops_summary", "alt_tools": ["debts", "recent_bills", "query_bills"], "expect_contains_any": ["待审核", "待收", "待付", "2", "张"], "expect_numbers": [2]}
 {"id": "v3_72", "domain": "workflow", "text": "查看单号 XSCK001 的明细", "expect_tool": "bill_detail", "alt_tools": ["query_bills", "sql_query"], "expect_contains_any": ["XSCK001", "未找到", "不存在", "单据", "没有", "无"]}
 {"id": "v3_73", "domain": "workflow", "text": "查最近系统操作日志", "expect_tool": "system_logs", "alt_tools": ["sql_query"], "expect_contains_any": ["日志", "条", "操作"]}
 {"id": "v3_74", "domain": "workflow", "text": "把单据 XSCK001 审核通过", "expect_tool": "draft_bill_audit", "alt_tools": [], "expect_contains_any": ["草稿", "审核", "反审核", "未找到", "不存在", "XSCK001", "CGRK002", "确认"]}

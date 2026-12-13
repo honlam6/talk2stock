@@ -8,7 +8,7 @@ DOMAIN_PROFILES = {
         "max_steps": 3,
         "write_tools": {"draft_purchase_order", "draft_order", "draft_order_to_bill"},
         "rules": [
-            "请购单（purchase_apply）不传供应商与结算账户；采购订单（purchase_order）必须指定供应商。",
+            "请购单（purchase_apply）不传供应商与结算账户；采购订单（purchase_order）需要供应商，若用户未点名具体供应商，可先选用上下文「系统主数据参考」里的默认/首个供应商直接调用 draft_purchase_order 生成待确认草稿并在备注提醒用户核对更换，绝不直接拒绝起草。",
             "采购入库（purchase_in）与采购退货（purchase_return）需指定供应商与仓库；表头采购金额为负、退货为正。",
             "关联上游单据时，linkNumber（关联订单）与 linkApply（关联请购单）二选一，不可同时传入。",
             "不要越界起草财务收付款单、主数据修改或审核作废操作；拿到采购查询或草稿结果后立即总结。",
@@ -62,7 +62,7 @@ DOMAIN_PROFILES = {
         "rules": [
             "付款单（money_out）表头金额为负，但明细行 eachAmount 必须传正数（jshERP 后端自动取负）。",
             "转账单（giro）必须指定转出与转入两个不同的结算账户，转出转入账户不能相同。",
-            "收款/付款核销欠款单时，需在明细指定源单号（billNumber/source_number），且核销金额不超过未结欠款。",
+            "收款/付款核销指定欠款单时，在明细指定源单号（source_number）且不超过未结欠款；若用户仅要求按给定金额生成收款/付款草稿（未指定单号，如「生成 400 元收款单」），应第一步直接调用 draft_finance 生成草稿（若金额大于当前欠款在备注提示），不要因欠款不足而跳过起草。",
             "收预付款（advance_in）面向会员，收入单/支出单需指定收支项目（inOutItemId）。",
             "财务单修改（draft_finance_update）仅允许修改未审核（status='0'）单据；不越界起草出入库单。",
         ],

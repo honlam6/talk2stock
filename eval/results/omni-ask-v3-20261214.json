@@ -1,0 +1,3405 @@
+{
+  "summary": {
+    "model": "hy4flash-free",
+    "base_url": "http://127.0.0.1:3065/v1",
+    "date": "2026-12-14 02:04:06",
+    "machine": "heonleumdeMacBook-Air-4.local (Darwin arm64)",
+    "commit": "29f59c5",
+    "total": 94,
+    "valid": 94,
+    "infra_errors": 0,
+    "invalidated_by_infra": false,
+    "passed": 91,
+    "pass_rate": 0.9681,
+    "first_tool_ok": 89,
+    "first_tool_acc": 0.9468,
+    "p50_ms": 12077,
+    "p95_ms": 213298,
+    "avg_tokens": 13622
+  },
+  "results": [
+    {
+      "id": "v3_01",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "purchase_orders",
+      "tools_used": [
+        "purchase_orders",
+        "purchase_orders",
+        "purchase_orders",
+        "sql_query",
+        "db_schema",
+        "purchase_orders",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 393236,
+      "tokens": 28596,
+      "answer": "查到 0 张采购订单/请购单。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 8,
+        "llm_calls": 6,
+        "latency_ms": 392932,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          392932
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_02",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "purchase_orders",
+      "tools_used": [
+        "purchase_orders",
+        "purchase_orders",
+        "sql_query",
+        "order_fulfillment"
+      ],
+      "latency_ms": 13439,
+      "tokens": 17107,
+      "answer": "当前未查到任何请购单记录（请购单数量 0 张），因此暂无到货进度可统计。系统中仅查到采购入库单 4 张、采购退货单 1 张等出入库单据，但没有对应的请购单/采购订单数据。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 4,
+        "llm_calls": 4,
+        "latency_ms": 13136,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          13137
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_03",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "order_fulfillment",
+      "tools_used": [
+        "order_fulfillment",
+        "purchase_orders",
+        "sql_query",
+        "db_schema",
+        "sql_query",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 16263,
+      "tokens": 29335,
+      "answer": "查到 0 张采购订单的履约进度；查到 0 张采购订单/请购单。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 7,
+        "llm_calls": 6,
+        "latency_ms": 15959,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          15960
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_04",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "procurement_suggest",
+      "tools_used": [
+        "procurement_suggest"
+      ],
+      "latency_ms": 6644,
+      "tokens": 9004,
+      "answer": "按近30天销量与当前库存测算，共有3类商品需要补货：\n- **农夫山泉 550ml**：库存116瓶，仅够约8.2天，建议紧急补货 **611瓶**；\n- **可口可乐 500ml**：库存61瓶，约够4.7天，建议紧急补货 **546瓶*",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6341,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          6341
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_05",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_purchase_order",
+      "tools_used": [
+        "draft_purchase_order"
+      ],
+      "latency_ms": 8102,
+      "tokens": 9440,
+      "answer": "请问向哪家供应商采购？系统里有「玖龙纸业」和「美宜佳商贸」，另外确认按“瓶”计量共 200 瓶吗？确认后我再生成采购订单草稿。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 8099,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          8099
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_06",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_purchase_order",
+      "tools_used": [
+        "draft_purchase_order"
+      ],
+      "latency_ms": 10012,
+      "tokens": 13737,
+      "answer": "抱歉，刚才不应引用工具结果外的数字。  \n工具结果显示：请购单草稿已生成，1 行，合计 0.0 元，需用户确认。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 10011,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          10011
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_07",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_party_rank",
+      "tools_used": [
+        "report_party_rank"
+      ],
+      "latency_ms": 5501,
+      "tokens": 11576,
+      "answer": "供应商采购净额排行（仅列工具返回数据）：\n\n- 玖龙纸业：1574.0元\n- 美宜佳商贸：830.0元",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5500,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5500
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_08",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "search_history",
+      "tools_used": [
+        "search_history",
+        "sql_query"
+      ],
+      "latency_ms": 10877,
+      "tokens": 14199,
+      "answer": "上次可乐是跟**美宜佳商贸**买的。采购单号 00000001170，日期 2026-11-25，买的是可口可乐 500ml 共 120 箱，金额 240 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 10875,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          10875
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_09",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "unpaid_bills",
+      "tools_used": [
+        "unpaid_bills",
+        "party_statement",
+        "sql_query"
+      ],
+      "latency_ms": 34941,
+      "tokens": 17388,
+      "answer": "系统中未找到“华南原料厂”这个往来单位，按名称模糊查询也无匹配记录。  \n对该名称查询未结清采购款结果为 0 条，合计 0 元。  \n请确认供应商名称是否有误，提供准确名称后可重新查询。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 34938,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          34938
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_10",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "query_bills",
+      "tools_used": [
+        "recent_bills"
+      ],
+      "latency_ms": 12703,
+      "tokens": 10891,
+      "answer": "最近 6 张单据中采购单 1 张：单号 00000001205，供应商美宜佳商贸，商品牛皮纸 80g 1.2m*100m，数量 5，金额 590 元。  \n业务日期 2026-12-14，状态为草稿，现付已付 590 元，欠款 0 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 12701,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          12701
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_11",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "sales_orders",
+      "tools_used": [
+        "order_fulfillment",
+        "sales_orders",
+        "sales_orders",
+        "sales_orders",
+        "sql_query"
+      ],
+      "latency_ms": 22501,
+      "tokens": 18079,
+      "answer": "未查询到未发货的销售订单：销售订单履约工具返回 0 条，销售订单列表（全部状态）也返回 0 张。按未删除单据看，系统里有 30 张销售出库单，但没有销售订单记录，因此无未发货订单可列。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 5,
+        "llm_calls": 4,
+        "latency_ms": 22498,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          22498
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_12",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "order_fulfillment",
+      "tools_used": [
+        "order_fulfillment",
+        "sales_orders"
+      ],
+      "latency_ms": 8523,
+      "tokens": 12801,
+      "answer": "未查询到销售订单：销售订单 0 张、履约记录 0 条，因此没有可统计的已发货数量或未发货差额。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 8521,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          8521
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_13",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 13967,
+      "tokens": 15105,
+      "answer": "已生成销售订单草稿：客户永辉超市，商品「可口可乐 500ml 500ml*24」1 行、数量 100.0，合计 0.0 元。\n工具提示：该商品当前库存 61.0，本次出 100.0 将产生负库存，请在 ERP 中确认后再提交。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 13964,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          13964
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_14",
+      "domain": "sales",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_order_to_bill",
+        "sql_query",
+        "sql_query",
+        "draft_order_to_bill"
+      ],
+      "latency_ms": 17339,
+      "tokens": 24656,
+      "answer": "未找到销售订单 **XSDD001**，无法生成转销售出库草稿。库内唯一相关订单是 **OMNITEST-XSDD01**（销售订单，status=0 待审核、delete_flag=1 已软删除），尝试按它转出库也返回“未找到订单”。请确",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 4,
+        "llm_calls": 5,
+        "latency_ms": 17336,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          17336
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_15",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_party_rank",
+      "tools_used": [
+        "report_party_rank"
+      ],
+      "latency_ms": 5804,
+      "tokens": 7945,
+      "answer": "客户销售净额排行榜：张记便利店以 2,310 元居首，永辉超市 183 元排第二。该榜为累计销售净额口径（已扣除退货）。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5802,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5802
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_16",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "today_stats",
+      "tools_used": [
+        "today_stats"
+      ],
+      "latency_ms": 5857,
+      "tokens": 7988,
+      "answer": "今天销售额 93 元，共 26 张销售单；销售退货 0 元，净销售额也是 93 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5856,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5856
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_17",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "month_stats",
+      "tools_used": [
+        "month_stats",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 38473,
+      "tokens": 26646,
+      "answer": "按本月统计结果，本月销售额为 **1443.0 元**。  \n销售 **29 张**，销售退货 **1 张**、退货金额 **30.0 元**。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 5,
+        "latency_ms": 38358,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          38359
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_18",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "query_bills",
+      "tools_used": [
+        "query_bills"
+      ],
+      "latency_ms": 6078,
+      "tokens": 9581,
+      "answer": "永辉超市累计购买 27 张销售单，金额 213 元；另有 1 张销售退货 30 元。按扣除退货口径，净购买额为 **183 元**。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6077,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          6077
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_19",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "unpaid_bills",
+      "tools_used": [
+        "unpaid_bills"
+      ],
+      "latency_ms": 4948,
+      "tokens": 9228,
+      "answer": "永辉超市有 1 张单未收款，未收金额为 5 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4946,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          4946
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_20",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 18407,
+      "tokens": 15956,
+      "answer": "已重新核对工具返回：零售出库草稿已生成，显示 1 行、合计 0.0 元，且 needs_user_confirm=true（待确认）。工具未回显商品名称或具体数量，因此不重述这些字段；请在确认环节核对后由 ERP 审核生效。草稿尚未写入系统",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 18405,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          18406
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_21",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary",
+        "sql_query"
+      ],
+      "latency_ms": 7171,
+      "tokens": 12340,
+      "answer": "本月（2026-12）零售净额为 **0 元**：零售出库 0 张、0 元，零售退货 0 张、0 元，无有效零售单据。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7168,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          7168
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_22",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 11330,
+      "tokens": 17999,
+      "answer": "当前系统没有零售退货单据，零售退货金额为 0 元（0 张）。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 11327,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          11327
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_23",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary",
+        "sql_query",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 12077,
+      "tokens": 21079,
+      "answer": "当前系统中没有任何零售出库或零售退货单据，因此也没有会员消费零售记录：零售出库0单/￥0、零售退货0单/￥0、净额￥0。现有单据仅为采购、销售及其退货（销售出库29单、采购入库3单等）。如需查询某会员，请提供会员名称，但目前库内无零售数据可",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 4,
+        "llm_calls": 5,
+        "latency_ms": 12074,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          12074
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_24",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 12501,
+      "tokens": 14067,
+      "answer": "已生成零售出库草稿，共 1 行，合计 0.0 元。草稿仅为待确认预览，尚未写库；请确认后在 ERP 中正式开单生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 12498,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          12498
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_25",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 8244,
+      "tokens": 9269,
+      "answer": "已生成零售退货草稿：可乐 1 瓶，合计 0.0 元（未录入单价/金额）。该草稿待你确认，尚未写入 ERP；确认后才正式生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 8241,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          8241
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_26",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search",
+        "master_search",
+        "sql_query"
+      ],
+      "latency_ms": 7107,
+      "tokens": 11943,
+      "answer": "系统中暂无会员档案记录（会员档案列表为空）。目前仅有 2 家客户档案：张记便利店、永辉超市，均为启用状态。如需查询供应商或其他档案，请告诉我。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 3,
+        "latency_ms": 7106,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          7106
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_27",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "party_statement",
+      "tools_used": [
+        "financial_bills",
+        "debts",
+        "retail_summary",
+        "financial_bills",
+        "sql_query",
+        "sql_query",
+        "db_schema",
+        "sql_query"
+      ],
+      "latency_ms": 20353,
+      "tokens": 29823,
+      "answer": "查到 0 张财务单据；客户共欠我 1,015.00 元（张记便利店 1,010.00；永辉超市 5.00）；我欠供应商 330.00 元（玖龙纸业 330.00）；零售出库 0 张（0 元），退货 0 张（0 元），净额 0 元；查到 1 ",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 8,
+        "llm_calls": 6,
+        "latency_ms": 20351,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          20351
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_28",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 12909,
+      "tokens": 10507,
+      "answer": "收会员预付款 500 元的草稿暂时无法生成：系统提示缺少**会员名称**和**收款账户**。请补充会员名称，并从对公基本户、微信对公收款、支付宝商户号中指定收款账户；补齐后我立即生成待确认草稿，目前未写入 ERP。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 12906,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          12906
+        ],
+        "tools_injected": [
+          11
+        ]
+      }
+    },
+    {
+      "id": "v3_29",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary",
+        "sql_query"
+      ],
+      "latency_ms": 7254,
+      "tokens": 13070,
+      "answer": "2026年12月本月零售销售为0元：零售出库0笔、金额0元，零售退货0笔、金额0元，净销售额0元。复核本月按业务日期（oper_time）统计的零售及零售退货单据也是0笔。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7252,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          7252
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_30",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 6100,
+      "tokens": 8169,
+      "answer": "系统客户档案共 **2 家**：**张记便利店**（ID 259，启用）和 **永辉超市**（ID 258，启用）。两者类型均为“客户”。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6099,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          6099
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_31",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_query",
+      "tools_used": [
+        "stock_query",
+        "stock_query"
+      ],
+      "latency_ms": 13168,
+      "tokens": 12215,
+      "answer": "系统中没有“成品仓”，可用仓库仅有总仓、门店仓、退货仓。若您指总仓，“可口可乐 500ml”当前库存为 **61 瓶**。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 13057,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          13057
+        ],
+        "tools_injected": [
+          7
+        ]
+      }
+    },
+    {
+      "id": "v3_32",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "low_stock",
+      "tools_used": [
+        "low_stock"
+      ],
+      "latency_ms": 7268,
+      "tokens": 8742,
+      "answer": "按仓对照安全库存，共4项低于下限：可口可乐 500ml（总仓61瓶，下限126瓶）、农夫山泉 550ml（总仓116瓶，下限204瓶）、维达抽纸 3层*24包（总仓15箱，下限20箱）、康师傅红烧牛肉面（总仓55箱，下限60箱；汇总库存64",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 7265,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          7265
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_33",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_warning_detail",
+      "tools_used": [
+        "stock_warning_detail"
+      ],
+      "latency_ms": 11668,
+      "tokens": 13439,
+      "answer": "共5条预警明细，仓库均为总仓。库存低于安全下限：农夫山泉 550ml 库存116.000000（下限204.000000、上限612.000000）、可口可乐 500ml 库存61.000000（下限126.000000、上限378.000",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 11665,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          11666
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_34",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "allocation_records",
+      "tools_used": [
+        "allocation_records",
+        "sql_query",
+        "sql_query",
+        "sql_query",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 17456,
+      "tokens": 27067,
+      "answer": "查到 0 条调拨记录。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 6,
+        "llm_calls": 6,
+        "latency_ms": 17453,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          17453
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_35",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_transfer",
+      "tools_used": [
+        "draft_transfer"
+      ],
+      "latency_ms": 213298,
+      "tokens": 13528,
+      "answer": "更正：已生成调拨出库草稿，1行、合计 0.0 元、风险 L1。系统提示将新建调入仓库：成品仓；草稿需确认，未写库。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 213290,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          213290
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_36",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "assemble_records",
+      "tools_used": [
+        "assemble_records",
+        "assemble_records"
+      ],
+      "latency_ms": 143164,
+      "tokens": 12327,
+      "answer": "最近没有组装单记录（查询结果为 0 条），拆卸单也是 0 条。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 143161,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          143162
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_37",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_assemble",
+      "tools_used": [
+        "draft_assemble"
+      ],
+      "latency_ms": 10161,
+      "tokens": 9034,
+      "answer": "组装单草稿未生成：系统要求至少 1 行组合件（礼盒）和 1 行普通子件（零件）。请提供礼盒名称/数量/单位/单价，以及各零件名称/数量/单位/单价和仓库。收到后我会生成待确认预览草稿，不会直接写库。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 10159,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          10159
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_38",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_trace",
+      "tools_used": [
+        "stock_trace",
+        "stock_trace"
+      ],
+      "latency_ms": 6161,
+      "tokens": 12754,
+      "answer": "共查到 6 条可乐出入库流水（均在总仓）：\n- 2026-11-25 采购入库 120（单价 24，美宜佳商贸，单号 00000001170）\n- 2026-11-27 销售出库 350（单价 3，张记便利店，00000001171）\n- ",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 6158,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          6159
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_39",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_trace",
+      "tools_used": [
+        "stock_trace",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 10906,
+      "tokens": 15856,
+      "answer": "系统中未查到序列号 **SN001** 的任何记录：序列号表（jsh_serial_number）精确及模糊查询均为 0 条，出入库流水追溯也返回 0 条。因此无法确认该序列号的入库/出库单据及当前去向，建议核对序列号是否准确或是否尚未录入",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 10903,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          10903
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_40",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_value",
+      "tools_used": [
+        "stock_value"
+      ],
+      "latency_ms": 6010,
+      "tokens": 7574,
+      "answer": "仓库里的货值合计 **10708.0 元**；当前库存数量合计 **329**。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6006,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          6007
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_41",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "debts",
+      "tools_used": [
+        "debts"
+      ],
+      "latency_ms": 15167,
+      "tokens": 7837,
+      "answer": "别人欠你（应收）合计1015元：张记便利店1010元、永辉超市5元，共3笔。  \n你欠别人（应付）合计330元：玖龙纸业330元，共1笔。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 15051,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          15052
+        ],
+        "tools_injected": [
+          7
+        ]
+      }
+    },
+    {
+      "id": "v3_42",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "account_balance",
+      "tools_used": [
+        "account_balance"
+      ],
+      "latency_ms": 3338,
+      "tokens": 7604,
+      "answer": "各资金账户实时余额：支付宝商户号 8000 元、微信对公收款 700 元、对公基本户 204 元。合计 8904 元（本月变动 -856 元）。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3337,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          3337
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_43",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "financial_bills",
+      "tools_used": [
+        "financial_bills"
+      ],
+      "latency_ms": 4136,
+      "tokens": 8167,
+      "answer": "最近只有 1 张收款单：单号 SK20261214012626625，2026-12-14 01:26，往来单位永辉超市，收款账户对公基本户，金额 15.00 元（备注：部分回款核销），状态为已审核。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4133,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          4133
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_44",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "party_statement",
+      "tools_used": [
+        "party_statement"
+      ],
+      "latency_ms": 6516,
+      "tokens": 9282,
+      "answer": "永辉超市（客户）对账单：期初应收 0 元、预收 0 元，期间共 28 张单据（明细多为 2026-12-14 的销售单，金额多为 2 元/单，另有一张 15 元，且所列单据均已结算）。当前应收欠款为 5 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6513,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          6513
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_45",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 5526,
+      "tokens": 8590,
+      "answer": "已生成收款单草稿：永辉超市，金额 500 元。该草稿待确认，确认后生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5523,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5523
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_46",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 5766,
+      "tokens": 9503,
+      "answer": "已生成付款单草稿：付华南原料厂货款 1000 元，结算方式为现金/银行付款。注意系统将新建供应商\"华南原料厂\"（主数据中暂无此单位），请在确认前核对名称是否准确。该草稿待你确认后生效，当前未写入 ERP。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5764,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5764
+        ],
+        "tools_injected": [
+          11
+        ]
+      }
+    },
+    {
+      "id": "v3_47",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance",
+        "sql_query",
+        "draft_finance"
+      ],
+      "latency_ms": 13583,
+      "tokens": 18261,
+      "answer": "已生成从「对公基本户」转账 2000 元到「微信对公收款」的草稿，风险等级 L1。请在 ERP 中确认该草稿后生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 13580,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          13580
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_48",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance",
+        "sql_query",
+        "sql_query",
+        "draft_finance"
+      ],
+      "latency_ms": 19746,
+      "tokens": 19589,
+      "answer": "已生成待确认草稿：新建支出单，金额 300 元，往来单位填为“水电费”。  \n系统提示将新建供应商“水电费”（现有收支项目中没有“水电费”），请确认后再在 ERP 中生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 4,
+        "llm_calls": 4,
+        "latency_ms": 19744,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          19744
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_49",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "unpaid_bills",
+      "tools_used": [
+        "unpaid_bills"
+      ],
+      "latency_ms": 338240,
+      "tokens": 21275,
+      "answer": "未结清欠款共4笔，合计1345.0元。  \n张记便利店：单据759，2026-11-27，欠550.000000元（账龄17天）；单据763，2026-12-12，欠460.000000元（账龄2天）。  \n玖龙纸业：单据764，2026-",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 338150,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          338150
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_50",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "financial_bills",
+      "tools_used": [
+        "financial_bills",
+        "financial_bills"
+      ],
+      "latency_ms": 8840,
+      "tokens": 13019,
+      "answer": "未查到付款单。最近财务单据中仅有 1 张收款单：SK20261214012626625，永辉超市，15.00 元，2026-12-14 01:26。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 8837,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          8838
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_51",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_count",
+      "tools_used": [
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 169988,
+      "tokens": 8625,
+      "answer": "系统里有 **2 个供应商**、**5 个商品**（均为启用且未删除）。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 2,
+        "latency_ms": 169985,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          169986
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_52",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 3510,
+      "tokens": 7790,
+      "answer": "共3个仓库：总仓、门店仓、退货仓，均为启用状态。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3348,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          3348
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_53",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 3683,
+      "tokens": 7720,
+      "answer": "现有4位经手人：小曹（财务员）、小夏（财务员）、小军（销售员）、小李（销售员），均处于启用状态。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3681,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          3681
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_54",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 5175,
+      "tokens": 8138,
+      "answer": "找到客户「永辉超市」：档案 ID 258，类型为客户，当前启用状态正常。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5172,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5172
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_55",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 85198,
+      "tokens": 7714,
+      "answer": "共找到 3 个收支项目：利息收入（收入）、房租收入（收入）、快递费（支出），均为启用状态。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 85195,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          85195
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_56",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 5783,
+      "tokens": 8241,
+      "answer": "系统中共有 9 个计量单位，均为启用状态：箱/(=0箱)、瓶/(箱=12瓶)、盒/(箱=8盒)、个/(盒=15个)、个/(箱=12个)、根/(=0根)、块/(=0块)、卷/(=0卷)、节/(=0节)。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5780,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5780
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_57",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_create",
+      "tools_used": [
+        "draft_master_create"
+      ],
+      "latency_ms": 5264,
+      "tokens": 8194,
+      "answer": "已为您生成新建客户\"天河商贸\"的草稿（风险等级 L1，类型为往来单位-客户）。该草稿仅待确认预览，尚未写入 ERP；请核对信息并确认后，客户档案才会正式建立。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5262,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5262
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_58",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_create",
+      "tools_used": [
+        "draft_master_create"
+      ],
+      "latency_ms": 4818,
+      "tokens": 8082,
+      "answer": "已生成新建仓库“冷链仓”的草稿，需您确认后生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4816,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          4816
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_59",
+      "domain": "master",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": false,
+      "expect_tool": "draft_master_update",
+      "tools_used": [],
+      "latency_ms": 12050,
+      "tokens": 6138,
+      "answer": "查询了 1 步但没有得到可用的数据，请稍后再试。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 0,
+        "llm_calls": 1,
+        "latency_ms": 11902,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          11902
+        ],
+        "tools_injected": [
+          11
+        ]
+      }
+    },
+    {
+      "id": "v3_60",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_create",
+      "tools_used": [
+        "draft_master_create"
+      ],
+      "latency_ms": 5610,
+      "tokens": 8203,
+      "answer": "已生成新建商品草稿：雪碧 330ml。该草稿待确认，确认后才会生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5608,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5608
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_61",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_profit",
+      "tools_used": [
+        "report_profit"
+      ],
+      "latency_ms": 95126,
+      "tokens": 8167,
+      "answer": "本月（2026-12）销售收入 **1443 元**，估算成本 **0 元**，估算毛利 **1443 元**。其中农夫山泉 848 元、康师傅红烧牛肉面 460 元、可口可乐 135 元，但因这些商品均无采购参考价（平均进价为 0），成本",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 95124,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          95124
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_62",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_profit",
+      "tools_used": [
+        "report_profit"
+      ],
+      "latency_ms": 5170,
+      "tokens": 8118,
+      "answer": "按报表口径（销售收入减采购参考成本），利润最高的是**农夫山泉 550ml**，估算利润 **848 元**（净销量 424，净销售额 848 元）。其次为康师傅红烧牛肉面 460 元；可口可乐 500ml 因参考采购成本偏高，估算利润为 ",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5169,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5169
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_63",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_inout_summary",
+      "tools_used": [
+        "report_inout_summary"
+      ],
+      "latency_ms": 10921,
+      "tokens": 8719,
+      "answer": "进销存汇总表（系统数量单位）如下：\n\n| 商品 | 入库量 | 出库量 | 当前结存 |\n|---|---:|---:|---:|\n| 可口可乐 500ml | 130.000000 | 405.000000 | 61.000000 |\n|",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 10918,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          10919
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_64",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_party_rank",
+      "tools_used": [
+        "report_party_rank"
+      ],
+      "latency_ms": 32188,
+      "tokens": 11723,
+      "answer": "客户销售净额排行：张记便利店 2310.0 元，永辉超市 183.0 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 32185,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          32185
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_65",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "export_report",
+      "tools_used": [
+        "sql_query",
+        "sql_query",
+        "sql_query",
+        "export_report"
+      ],
+      "latency_ms": 404330,
+      "tokens": 31137,
+      "answer": "毛利报表已导出为 Excel，共 3 行商品数据，可通过 `/api/v2/exports/毛利报表.xlsx` 下载。\n\n- 康师傅红烧牛肉面：毛利 920 元\n- 农夫山泉 550ml：毛利 848 元\n- 可口可乐 500ml：毛利 ",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 4,
+        "llm_calls": 5,
+        "latency_ms": 404328,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          404328
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_66",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "export_report",
+      "tools_used": [
+        "report_inout_summary",
+        "export_report"
+      ],
+      "latency_ms": 12104,
+      "tokens": 13458,
+      "answer": "已导出进销存 CSV：进销存汇总.csv，共5个商品，下载链接：/api/v2/exports/进销存汇总.csv。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 11975,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          11975
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_67",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "month_stats",
+      "tools_used": [
+        "month_stats",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 36687,
+      "tokens": 26665,
+      "answer": "更正：本月销售净额为 **1443.0 元**；销售 **29 笔**，销售退货 **1 笔、30.0 元**。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 5,
+        "latency_ms": 36684,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          36684
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_68",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "today_stats",
+      "tools_used": [
+        "today_stats"
+      ],
+      "latency_ms": 36973,
+      "tokens": 16974,
+      "answer": "今日采购1单，金额354.0元；采购退货1单，金额236.0元。  \n今日销售26单，金额93.0元；销售退货0单，金额0.0元。  \n现金口径毛利-261.0元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 36971,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          36971
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_69",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_warning_detail",
+      "tools_used": [
+        "stock_warning_detail"
+      ],
+      "latency_ms": 19307,
+      "tokens": 14842,
+      "answer": "以下仅按工具返回字段列出：\n\n| 仓库 | 商品 | 当前库存 | 安全下限 | 安全上限 |\n|---|---|---:|---:|---:|\n| 总仓 | 农夫山泉 550ml | 116.000000 | 204.000000 | 6",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 19306,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          19306
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_70",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "report_official",
+        "retail_summary"
+      ],
+      "latency_ms": 19726,
+      "tokens": 13702,
+      "answer": "零售汇总报表无记录。零售出库 0 单、0 元；零售退货 0 单、0 元；零售净额 0 元。报表明细为空。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 19595,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          19595
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_71",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "ops_summary",
+      "tools_used": [
+        "ops_summary"
+      ],
+      "latency_ms": 5388,
+      "tokens": 7787,
+      "answer": "当前还有 **2 张**待审核单据。（另有待收款 3 张、待付款 1 张）",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5385,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5385
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_72",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "bill_detail",
+      "tools_used": [
+        "bill_detail",
+        "sql_query",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 37690,
+      "tokens": 20251,
+      "answer": "未找到单号 XSCK001，系统中无此单号的记录。现有出库类单据编号均为数字格式（如 00000001197），请确认单号是否准确后重新查询。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 4,
+        "llm_calls": 5,
+        "latency_ms": 37687,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          37688
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_73",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "system_logs",
+      "tools_used": [
+        "system_logs"
+      ],
+      "latency_ms": 5309,
+      "tokens": 8503,
+      "answer": "最近系统操作日志显示，2026-12-14 01:37–01:47 的操作均由「测试用户」完成：多次登录，新增并审核采购单 OMNITEST-CGDD01、单据 00000001206，新增财务单据 00000001207[审核]，新增仓库",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5306,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5306
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_74",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_audit",
+      "tools_used": [
+        "draft_bill_audit",
+        "sql_query"
+      ],
+      "latency_ms": 37669,
+      "tokens": 13224,
+      "answer": "未找到单据 XSCK001（匹配记录 0 条），因此无法生成审核通过的草稿。请确认单据编号是否准确；提供正确编号后我再为你起草审核。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 37667,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          37667
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_75",
+      "domain": "workflow",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": false,
+      "expect_tool": "draft_bill_audit",
+      "tools_used": [
+        "draft_bill_audit",
+        "sql_query",
+        "sql_query",
+        "sql_query",
+        "purchase_orders",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 12527,
+      "tokens": 27701,
+      "answer": "查到 0 张采购订单/请购单。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 7,
+        "llm_calls": 6,
+        "latency_ms": 12524,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          12524
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_76",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_update",
+      "tools_used": [
+        "draft_bill_update",
+        "sql_query"
+      ],
+      "latency_ms": 12191,
+      "tokens": 13410,
+      "answer": "未找到编号为 CGRK001 的单据，无法生成备注修改草稿。请确认单号是否正确，并提供新的备注内容；草稿仅作预览，不会直接写库。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 12082,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          12082
+        ],
+        "tools_injected": [
+          11
+        ]
+      }
+    },
+    {
+      "id": "v3_77",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_order_close",
+      "tools_used": [
+        "draft_order_close",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 13685,
+      "tokens": 17899,
+      "answer": "未找到采购订单 CGDD001，强制结案草稿未能生成。库中仅有相似编号 OMNITEST-CGDD01（采购订单，待审核且已软删除），并非 CGDD001。请核对订单编号后重试。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 13684,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          13684
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_78",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_void",
+      "tools_used": [
+        "draft_bill_void",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 10596,
+      "tokens": 17143,
+      "answer": "未能作废：系统中未找到未审核单据 **XSCK001**，草稿工具返回“未找到单据”，按单号查询 `jsh_depot_head` 也无匹配记录。请确认单号是否正确或是否属于财务单据后再提交。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 10593,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          10593
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_79",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "recent_bills",
+      "tools_used": [
+        "recent_bills"
+      ],
+      "latency_ms": 61321,
+      "tokens": 10168,
+      "answer": "最近录了6张（最多返回6张，非全量）：\n\n| 单号 | 类型 | 往来单位 | 商品 | 数量 | 金额 | 状态 |\n|---|---|---|---|---:|---:|---|\n| 00000001205 | 入库·采购 | 美宜佳商",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 61218,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          61218
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_80",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "search_docs",
+      "tools_used": [
+        "search_docs"
+      ],
+      "latency_ms": 87346,
+      "tokens": 14509,
+      "answer": "在这个系统里录单是\"对话式\"的：你直接用口语描述业务，系统按\"理解口语 → 匹配主数据 → 生成带来历标注的草稿 → 人确认 → 通过官方接口写入 → 留痕\"的流程处理。所有录单、改单、审核等写操作都只先生成**待确认草稿**，绝不直接写入",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 87344,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          87344
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_81",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 19938,
+      "tokens": 16817,
+      "answer": "已更正：采购统计官方报表返回3行，报表汇总（realityPriceTotal）为2404.0元。  \n牛皮纸 80g 1.2m*100m：入库15卷、退货2卷，入库金额1770.0元、退货金额236.0元、净额1534.0元。  \n维达抽",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 19935,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          19936
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_82",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_order_to_bill",
+      "tools_used": [
+        "draft_order_to_bill",
+        "sql_query",
+        "order_fulfillment",
+        "sql_query",
+        "sql_query",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 19407,
+      "tokens": 33302,
+      "answer": "未找到采购订单 CGDD001，无法生成采购入库单草稿。履约查询结果为 0 条；模糊匹配仅发现 OMNITEST-CGDD01，且状态为待审核、已删除，不符合转换条件。请提供正确的已审核采购订单号后再转。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 7,
+        "llm_calls": 6,
+        "latency_ms": 19404,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          19404
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_83",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 48676,
+      "tokens": 9265,
+      "answer": "官方销售统计报表共 3 个商品，销售净额合计 ¥2,493.00。\n\n- 康师傅红烧牛肉面（桶装*12）：出库 10 箱，净额 ¥460.00\n- 农夫山泉 550ml（550ml*24）：出库 424 瓶，净额 ¥848.00\n- 可口可",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 48673,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          48673
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_84",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "query_bills",
+      "tools_used": [
+        "query_bills"
+      ],
+      "latency_ms": 5829,
+      "tokens": 8330,
+      "answer": "张记便利店一共买了 3 张销售单，销售金额合计 2310 元；无退货，净额也是 2310 元。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5704,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5704
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_85",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_stocktake",
+      "tools_used": [
+        "draft_stocktake"
+      ],
+      "latency_ms": 5110,
+      "tokens": 8306,
+      "answer": "已生成总仓盘点录入草稿（1 行）：可口可乐 500ml 500ml*24 实盘 70 瓶，账面 61 瓶，盘盈 +9 瓶。盘点录入不会直接修改库存，确认后还需在 ERP 完成盘点复盘才生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5106,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5106
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_86",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 22682,
+      "tokens": 16938,
+      "answer": "官方商品库存报表返回共 5 项、已返回 5 行。  \n可见明细：康师傅红烧牛肉面（桶装*12）当前库存 64.0 箱、初始库存 74.0 箱；牛皮纸 80g（1.2m*100m）当前库存 73.0 卷、当前单价 118.0、库存金额 861",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 22679,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          22679
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_87",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 5188,
+      "tokens": 8639,
+      "answer": "官方账户统计报表共 3 个账户：对公基本户期初 1000 元、当前余额 204 元、本月变动 -556 元；微信对公收款期初 500 元、当前余额 700 元、本月变动 -300 元；支付宝商户号期初 8000 元、当前余额 8000 元、",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5186,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5186
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_88",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "party_statement",
+      "tools_used": [
+        "party_statement"
+      ],
+      "latency_ms": 14586,
+      "tokens": 8232,
+      "answer": "玖龙纸业（供应商）对账单：期初应收/应付均为 0，本期共 3 张单据，当前未付款 330 元。\n明细：采购退货单 00000001178（12-14）236 元已全额核销；采购单 00000001176（12-13）630 元仅核销 300",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 14583,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          14583
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_89",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_toggle",
+      "tools_used": [
+        "sql_query",
+        "draft_master_toggle"
+      ],
+      "latency_ms": 291175,
+      "tokens": 15180,
+      "answer": "已生成停用仓库「退货仓」的待确认草稿。  \n仓库ID：17，启用状态将由 true 改为 false。  \n该草稿仅预览、未写库，需确认后在 ERP 中生效。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 291173,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          291173
+        ],
+        "tools_injected": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "v3_90",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search",
+        "sql_query",
+        "sql_query"
+      ],
+      "latency_ms": 8774,
+      "tokens": 17554,
+      "answer": "已找到供应商「美宜佳商贸」档案：供应商ID 256，类型为供应商，当前处于启用状态。档案中联系人、手机/电话、邮箱、地址、传真、税号、开户行、银行账号、税率及备注等信息均为空，尚未维护。如需补全档案，可告知具体字段内容，我可为您起草修改草稿",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 8772,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          8772
+        ],
+        "tools_injected": [
+          11
+        ]
+      }
+    },
+    {
+      "id": "v3_91",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 5708,
+      "tokens": 8963,
+      "answer": "官方入库汇总报表共3种商品，入库数量合计160，金额合计2670元。  \n明细：牛皮纸 80g 1.2m*100m 入库15（单位显示“卷卷”）、1770元；维达抽纸 3层*24包 入库15（单位显示“箱箱”）、630元；可口可乐 500m",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5706,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          5707
+        ],
+        "tools_injected": [
+          10
+        ]
+      }
+    },
+    {
+      "id": "v3_92",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official",
+        "report_official",
+        "low_stock"
+      ],
+      "latency_ms": 26882,
+      "tokens": 17119,
+      "answer": "官方库存预警报表接口返回“获取数据失败”，未能直接取得报表内容；改用库存预警专用工具查出低库存4项、负库存0项。总仓预警明细：可口可乐 500ml 61瓶（线126瓶）、农夫山泉 550ml 116瓶（线204瓶）、维达抽纸 3层*24包 ",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 26879,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          26879
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    },
+    {
+      "id": "v3_93",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "system_messages",
+      "tools_used": [
+        "system_messages"
+      ],
+      "latency_ms": 68539,
+      "tokens": 7710,
+      "answer": "您共有 1 条站内消息：标题为“标题1”，内容为“内容1”，类型是“类型1”，状态为已读（status=2），发送于 2019-09-10 00:11:39。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 68537,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          68537
+        ],
+        "tools_injected": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "v3_94",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "my_permissions",
+      "tools_used": [
+        "my_permissions"
+      ],
+      "latency_ms": 4264,
+      "tokens": 8004,
+      "answer": "您当前账号为 **jsh**，角色 **admin（管理员）**，拥有全功能操作权限：仓库范围全部仓库、客户范围全部客户，可执行新增/编辑、审核、反审核、导出等操作。**可以审核单据**（可审核、可反审核均为\"是\"）。",
+      "meta": {
+        "model": "hy4flash-free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4157,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "omni": true,
+        "planner_ms": 0,
+        "steps_ms": [
+          4157
+        ],
+        "tools_injected": [
+          9
+        ]
+      }
+    }
+  ]
+}

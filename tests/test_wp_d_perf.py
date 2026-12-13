@@ -97,6 +97,38 @@ class TestWpDPerf(unittest.TestCase):
         self.assertIn("重复调用，已复用结果，请直接给出结论", seen_prompts[2])
         self.assertEqual(res["meta"]["llm_calls"], 3)
 
+    def test_grounding_pool_includes_executed_tool_error_observations(self):
+        steps = [
+            {"tool": "report_profit", "ok": True, "observation": {"total_revenue": 1443.0}},
+            {"tool": "draft_bill_audit", "ok": False, "observation": {"error": "未找到单据 XSCK001"}},
+            {"tool": None, "ok": False, "observation": {"error": "拦截", "ungrounded_numbers": [99999]}},
+        ]
+        pool = agentmod._grounding_pool([{"total_revenue": 1443.0}], steps)
+        self.assertTrue(agentmod.numeric_grounded("本月销售收入 1443.0 元；未找到单据 XSCK001。", pool))
+        self.assertFalse(agentmod.numeric_grounded("本月销售收入 99999 元。", pool))
+
+    def test_write_intent_matches_planner_rewritten_verbs(self):
+        routed = toolsmod.REGISTRY.route(
+            "依据库存不足确认结果创建可乐采购订单，采购数量为100瓶。",
+            perm_ctx=self.adm, omni_cfg=self.cfg, domains=["purchase", "core"],
+        )
+        names = [s.name for s in routed]
+        self.assertIn("draft_purchase_order", names)
+
+    def test_dedup_actions_ignores_ephemeral_timestamp_fields(self):
+        from core import agents as agentsmod
+        a1 = {"id": "aaa", "kind": "finance.create", "payload": {"ftype": "money_in", "amount": 100, "bill_time": "2026-12-14 01:00:01"}}
+        a2 = {"id": "bbb", "kind": "finance.create", "payload": {"ftype": "money_in", "amount": 100, "bill_time": "2026-12-14 01:00:03"}}
+        _, dedup_a, warns = agentsmod._dedup_drafts_and_actions([], [{"action_draft": a1}, {"action_draft": a2}])
+        self.assertEqual(len(dedup_a), 1)
+        self.assertTrue(any("重复操作草稿" in w for w in warns))
+
+    def test_fast_path_pure_bm25_routes_system_and_master_tools(self):
+        r1 = toolsmod.REGISTRY.route("我有哪些操作权限，能审核单据吗", perm_ctx=self.adm, omni_cfg=self.cfg, domains=None)
+        r2 = toolsmod.REGISTRY.route("查找供应商美宜佳商贸档案", perm_ctx=self.adm, omni_cfg=self.cfg, domains=None)
+        self.assertIn("my_permissions", [s.name for s in r1])
+        self.assertIn("master_search", [s.name for s in r2])
+
 
 if __name__ == "__main__":
     unittest.main()

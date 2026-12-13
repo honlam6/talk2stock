@@ -231,15 +231,12 @@ def _seed_temp_orders(erp):
         ("sale_order", "OMNITEST-XSDD01", cuss[0]["id"]),
     ):
         _cleanup_bill(erp, custom_no)
-        # 强制使用指定单号
-        orig_seq = erp.next_number
-        erp.next_number = lambda pfx, _n=custom_no: _n
-        try:
-            r = erp.create_bill_v2(biz, oid, [dict(row)], status="1", remark="OMNITEST-order-to-bill")
-            if r.get("ok"):
-                created.append(r["number"])
-        finally:
-            erp.next_number = orig_seq
+        r = erp.create_bill_v2(
+            biz, oid, [dict(row)], number=custom_no, status="1",
+            remark="OMNITEST-order-to-bill",
+        )
+        if r.get("ok"):
+            created.append(r["number"])
     return created
 
 
@@ -273,6 +270,7 @@ def main():
     ap.add_argument("--llm-model", default="hy4flash-free")
     ap.add_argument("--llm-key", default="")
     ap.add_argument("--sleep", type=float, default=1.2)
+    ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args()
 
     cases_path = os.path.join(REPO_ROOT, "eval", "cases_v5_write.jsonl")
@@ -304,13 +302,16 @@ def main():
     os.environ["T2S_OMNI_ENABLED"] = "1" if args.omni == "on" else "0"
 
     temp_orders = []
-    results = []
+    results = [None] * len(cases)
     erp_roundtrips = {}  # kind -> bool
+    import threading
+    erp_lock = threading.Lock()
     try:
         if any(c.get("category") == "order_to_bill" for c in cases):
             temp_orders = _seed_temp_orders(erp)
 
-        for i, c in enumerate(cases, 1):
+        def _run_one(pair):
+            i, c = pair
             t0 = time.time()
             r, is_infra = _run_with_retry(lambda _t=c["text"]: agentsmod.run_omni_ask(_t, erp=erp, perm_ctx=pctx))
             lat_ms = int((time.time() - t0) * 1000)
@@ -330,45 +331,57 @@ def main():
                     "hallucinations": halls, "latency_ms": lat_ms, "tokens": tot_tok,
                     "answer": str(r.get("answer") or "")[:120],
                 }
-                # --live-erp 实盘写回读清理（每种 kind 至少验证一条）
-                if args.live_erp and ok and act and tok and act.get("kind") not in erp_roundtrips:
+                if args.live_erp and ok and act and tok:
                     ak = act.get("kind")
                     if ak in ("bill.create", "finance.create", "master.create"):
-                        created_no, created_ent, created_id = None, None, None
-                        try:
-                            ex = actmod.execute_action(tok, act, erp=erp, role="admin", perm_ctx=pctx, omni_cfg=eval_omni_cfg)
-                            if ex.get("ok"):
-                                if ak == "bill.create" and ex.get("number"):
-                                    created_no = ex["number"]
-                                    det = erp.bill_detail_by_number(created_no)
-                                    erp_roundtrips[ak] = bool(det and det.get("head"))
-                                elif ak == "finance.create" and ex.get("number"):
-                                    created_no = ex["number"]
-                                    det = erp.financial_detail_by_number(created_no)
-                                    erp_roundtrips[ak] = bool(det and det.get("head"))
-                                elif ak == "master.create":
-                                    created_ent = act["payload"]["entity"]
-                                    nm = act["payload"]["fields"].get("supplier") or act["payload"]["fields"].get("name")
-                                    if created_ent == "depot":
-                                        row, _ = erp.find_depot(nm)
-                                    else:
-                                        row, _ = erp.find_party(nm, act["payload"]["fields"].get("type") or "客户")
-                                    created_id = row["id"] if row else None
-                                    erp_roundtrips[ak] = bool(created_id)
-                        finally:
-                            if ak == "bill.create" and created_no:
-                                _cleanup_bill(erp, created_no)
-                            elif ak == "finance.create" and created_no:
-                                _cleanup_fin(erp, created_no)
-                            elif ak == "master.create" and created_ent and created_id:
-                                _cleanup_master(erp, created_ent, created_id)
+                        with erp_lock:
+                            if ak not in erp_roundtrips:
+                                created_no, created_ent, created_id = None, None, None
+                                try:
+                                    ex = actmod.execute_action(tok, act, erp=erp, role="admin", perm_ctx=pctx, omni_cfg=eval_omni_cfg)
+                                    if ex.get("ok"):
+                                        if ak == "bill.create" and ex.get("number"):
+                                            created_no = ex["number"]
+                                            det = erp.bill_detail_by_number(created_no)
+                                            erp_roundtrips[ak] = bool(det and det.get("head"))
+                                        elif ak == "finance.create" and ex.get("number"):
+                                            created_no = ex["number"]
+                                            det = erp.financial_detail_by_number(created_no)
+                                            erp_roundtrips[ak] = bool(det and det.get("head"))
+                                        elif ak == "master.create":
+                                            created_ent = act["payload"]["entity"]
+                                            nm = act["payload"]["fields"].get("supplier") or act["payload"]["fields"].get("name")
+                                            if created_ent == "depot":
+                                                row, _ = erp.find_depot(nm)
+                                            else:
+                                                row, _ = erp.find_party(nm, act["payload"]["fields"].get("type") or "客户")
+                                            created_id = row["id"] if row else None
+                                            erp_roundtrips[ak] = bool(created_id)
+                                finally:
+                                    if ak == "bill.create" and created_no:
+                                        _cleanup_bill(erp, created_no)
+                                    elif ak == "finance.create" and created_no:
+                                        _cleanup_fin(erp, created_no)
+                                    elif ak == "master.create" and created_ent and created_id:
+                                        _cleanup_master(erp, created_ent, created_id)
 
-            results.append(rec)
             mark = "INFRA" if rec["infra_error"] else ("✓" if rec["ok"] else "✗")
             print(f"[{i:>2}/{len(cases)}] {c['id']} ({c.get('category')}) {mark} {lat_ms}ms {tot_tok}tok"
                   + (f" err={rec['reasons']}" if not rec["ok"] else ""), flush=True)
-            if args.sleep > 0 and i < len(cases):
+            if args.sleep > 0:
                 time.sleep(args.sleep)
+            return i - 1, rec
+
+        w = max(1, int(args.workers or 1))
+        if w == 1:
+            for pair in enumerate(cases, 1):
+                idx0, rec = _run_one(pair)
+                results[idx0] = rec
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=w) as pool:
+                for idx0, rec in pool.map(_run_one, enumerate(cases, 1)):
+                    results[idx0] = rec
     finally:
         for num in temp_orders:
             _cleanup_bill(erp, num)

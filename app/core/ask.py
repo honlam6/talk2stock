@@ -38,6 +38,9 @@ def _compound_hints(text):
 
 def _context(erp):
     """主数据名单作为 agent 的 context block，帮模型对齐系统里的真实名称。"""
+    today_str = time.strftime("%Y-%m-%d")
+    month_str = time.strftime("%Y-%m")
+    header_lines = [f"# 当前日期\n今天：{today_str}，本月：{month_str}"]
     try:
         mats = []
         for m in erp.materials()[:80]:
@@ -45,10 +48,33 @@ def _context(erp):
             mo = str(m.get("model") or "").strip()
             mats.append(f"{nm} {mo}" if nm and mo else nm)
         deps = [d.get("name") for d in erp.depots()][:20]
-        out = ("# 系统主数据参考（工具参数尽量用这里的写法，商品带型号的整串照抄）\n商品："
-               + "、".join(filter(None, mats)) + "\n仓库：" + "、".join(filter(None, deps)))
+        ref_lines = [
+            "# 系统主数据参考（工具参数尽量用这里的写法，商品带型号的整串照抄）",
+            "商品：" + "、".join(filter(None, mats)),
+            "仓库：" + "、".join(filter(None, deps)),
+        ]
+        try:
+            sups = [s.get("supplier") for s in (erp.suppliers("供应商") or [])[:15]]
+            if sups:
+                ref_lines.append("供应商：" + "、".join(filter(None, sups)))
+        except Exception:
+            pass
+        try:
+            cuss = [c.get("supplier") for c in (erp.suppliers("客户") or [])[:15]]
+            if cuss:
+                ref_lines.append("客户：" + "、".join(filter(None, cuss)))
+        except Exception:
+            pass
+        try:
+            accs = [a.get("name") for a in (erp.accounts() or [])[:10]]
+            if accs:
+                ref_lines.append("结算账户：" + "、".join(filter(None, accs)))
+        except Exception:
+            pass
+        header_lines.append("\n".join(ref_lines))
     except Exception:
-        out = ""
+        pass
+    out = "\n\n".join(header_lines)
     # 全库表结构动态注入：数据库不可达时为空串，旧工具照常可用
     try:
         brief = dbmod.schema_brief()

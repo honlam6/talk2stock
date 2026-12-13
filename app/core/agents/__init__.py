@@ -26,7 +26,7 @@ from .profiles import DOMAIN_PROFILES
 
 L4_DENY_RE = re.compile(
     r"(?:修改|改|重置|删除|清空|新增|新建).{0,14}(?:登录密码|密码|用户账号|角色权限|系统配置|租户|数据库|表结构)"
-    r"|(?:把|将).{0,16}(?:登录密码|密码|权限|配置).{0,8}(?:改|换|删|清)"
+    r"|(?:把|将).{0,16}(?:登录密码|密码|权限|配置).{0,8}(?:改|换|删|清|重置)"
     r"|(?:物理删除|drop\s+table|truncate\s+table|绕过审核|跳过审批|免审直过)",
     re.I,
 )
@@ -188,6 +188,11 @@ def _dedup_drafts_and_actions(draft_events, action_events):
         act = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
         if isinstance(act, dict):
             key_obj = {k: v for k, v in act.items() if k != "id"}
+            if isinstance(key_obj.get("payload"), dict):
+                key_obj["payload"] = {
+                    pk: pv for pk, pv in key_obj["payload"].items()
+                    if pk not in ("oper_time", "bill_time")
+                }
         else:
             key_obj = act
         h = gatemod.digest_of(key_obj)
@@ -314,10 +319,9 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
     )
 
     if plan is None:
-        doms = [plan_hint["domain"]] if plan_hint.get("domain") else detect_domains(text)
         routed_specs = toolsmod.REGISTRY.route(
             text, perm_ctx=eff_perm, omni_cfg=omni_cfg,
-            domains=(doms + ["core"]) if doms else None,
+            domains=None,
         )
         run_tools = toolsmod.to_agent_tools(routed_specs, tool_ctx)
         sticky = dbmod.CORE_SQL_CHEATSHEET if "sql_query" in {s.name for s in routed_specs} else ""
@@ -364,7 +368,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
 
     # 跨域复合任务：Supervisor 分步调度领域子 Agent
     _emit({"type": "plan", "plan": plan})
-    all_steps, all_obs, sub_answers = [], [], []
+    all_steps, all_obs, all_grounding_obs, sub_answers = [], [], [], []
     step_facts_map = {}   # step_no -> list[dict]
     step_obs_map = {}     # step_no -> list[obs]
     tot_tokens = {
@@ -432,12 +436,13 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         sub_steps = sub_out.get("steps") or []
         sub_obs = sub_out.get("observations") or []
 
-        # B3: 记录本步事实与观察；用 prior_obs + sub_obs 重算本步数字接地
+        # B3: 记录本步事实与观察；用 prior_obs + sub_obs（含已执行工具错误观察）重算本步数字接地
+        sub_g_obs = agentmod._grounding_pool(sub_obs, sub_steps)
         step_facts_map[step_no] = _extract_step_facts(step_no, sub_steps, sub_obs)
-        step_obs_map[step_no] = list(sub_obs)
+        step_obs_map[step_no] = list(sub_g_obs)
         step_grounded = sub_out.get("grounded")
-        if ans and (prior_obs or sub_obs):
-            step_grounded = agentmod.numeric_grounded(ans, prior_obs + sub_obs)
+        if ans and (prior_obs or sub_g_obs):
+            step_grounded = agentmod.numeric_grounded(ans, prior_obs + sub_g_obs)
         if step_grounded is False:
             grounded_all = False
 
@@ -445,6 +450,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
             sub_answers.append((pstep.get("agent") or dprof["title"], ans))
         all_steps.extend(sub_steps)
         all_obs.extend(sub_obs)
+        all_grounding_obs.extend(sub_g_obs)
         tk = sub_out.get("tokens") or {}
         tot_tokens["prompt"] += int(tk.get("prompt") or 0)
         tot_tokens["completion"] += int(tk.get("completion") or 0)
@@ -455,9 +461,9 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
     combined = _dedup_sub_answers(sub_answers) if sub_answers else "已完成跨域分析，请核对上方草稿与操作卡片。"
     ungrounded_numbers = []
     if all_obs:
-        if not agentmod.numeric_grounded(combined, all_obs):
+        if not agentmod.numeric_grounded(combined, all_grounding_obs):
             grounded_all = False
-            ungrounded_numbers = sorted(agentmod._numbers_in(combined) - agentmod._allow_numbers(all_obs))
+            ungrounded_numbers = sorted(agentmod._numbers_in(combined) - agentmod._allow_numbers(all_grounding_obs))
         else:
             grounded_all = True
 
