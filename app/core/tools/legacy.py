@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""将原 ask._tools() 的 17 个核心工具无损迁移到 ToolRegistry。"""
+from .. import ask as askmod
+from .. import dbread as dbmod
+from .. import retrieve as rmod
+from . import register_tool
+
+
+def _obj_schema(props=None, required=None):
+    sc = {"type": "object", "properties": props or {}}
+    if required:
+        sc["required"] = list(required)
+    return sc
+
+
+@register_tool(
+    name="stock_query", domain="inventory", core=True,
+    desc="查某种商品的库存（哪个仓、还剩多少）",
+    args_schema=_obj_schema({
+        "material": {"type": "string", "description": "商品名"},
+        "depot": {"type": "string", "description": "仓库名，没说就空字符串"},
+    }),
+    args_hint='{"material":"商品名","depot":"仓库名，没说就空字符串"}',
+    examples=["可乐还有多少库存", "成品仓里还有多少矿泉水"],
+)
+def _t_stock_query(args, ctx):
+    return askmod._stock_query(args, ctx.erp)
+
+
+@register_tool(
+    name="low_stock", domain="inventory", core=False,
+    desc="哪些商品低于安全库存/安全下限/负库存/库存预警（按仓对照安全线，问安全库存预警必用它，不要手写 SQL）",
+    args_schema=_obj_schema(),
+    examples=["什么货快没了", "哪些商品库存低于安全库存"],
+)
+def _t_low_stock(args, ctx):
+    return askmod._low_stock(args, ctx.erp)
+
+
+@register_tool(
+    name="today_stats", domain="core", core=True,
+    desc="今天买了多少/卖了多少",
+    args_schema=_obj_schema(),
+    examples=["今天买了多少钱", "今天卖了多少"],
+)
+def _t_today_stats(args, ctx):
+    return askmod._today_stats(args, ctx.erp)
+
+
+@register_tool(
+    name="month_stats", domain="core", core=True,
+    desc="本月采购、销售、差额",
+    args_schema=_obj_schema(),
+    examples=["本月销售额多少", "这个月采购了多少钱"],
+)
+def _t_month_stats(args, ctx):
+    return askmod._month_stats(args, ctx.erp)
+
+
+@register_tool(
+    name="debts", domain="finance", core=True,
+    desc="谁欠我钱、我欠谁钱（应收应付）",
+    args_schema=_obj_schema(),
+    examples=["谁欠我钱", "我欠供应商多少钱"],
+)
+def _t_debts(args, ctx):
+    return askmod._debts(args, ctx.erp)
+
+
+@register_tool(
+    name="account_balance", domain="finance", core=False,
+    desc="查资金账户总余额、每个结算账户的实时余额与本月变动（权威账本口径，含期初与全部进销存/收付款流水；问资金余额/账户多少钱必须用它，不要手写 SQL）",
+    args_schema=_obj_schema(),
+    examples=["账户余额还有多少", "微信和银行卡各有多少钱"],
+)
+def _t_account_balance(args, ctx):
+    return askmod._account_balance(args, ctx.erp)
+
+
+@register_tool(
+    name="ops_summary", domain="workflow", core=False,
+    desc="查待审核单据数、待收款/待付款单据张数及应收应付合计（权威账本口径；问待审核/待收款/待付款张数必须用它，不要用 pay_type='月结' 猜）",
+    args_schema=_obj_schema(),
+    examples=["还有几张待审核单据", "有多少笔待收款"],
+)
+def _t_ops_summary(args, ctx):
+    return askmod._ops_summary(args, ctx.erp)
+
+
+@register_tool(
+    name="recent_bills", domain="core", core=False,
+    desc="最近录了哪些单（最多 6 张，不是全量；问单据总数用 sql_query COUNT）",
+    args_schema=_obj_schema(),
+    examples=["最近录了哪些单", "最新几笔单据是什么"],
+)
+def _t_recent_bills(args, ctx):
+    return askmod._recent_bills(args, ctx.erp)
+
+
+@register_tool(
+    name="stock_value", domain="inventory", core=False,
+    desc="库存里的货总共值多少钱",
+    args_schema=_obj_schema(),
+    examples=["库存总货值多少", "仓库里的货值多少钱"],
+)
+def _t_stock_value(args, ctx):
+    return askmod._stock_value(args, ctx.erp)
+
+
+@register_tool(
+    name="master_count", domain="master", core=False,
+    desc="查系统里有多少个供应商/客户/商品/仓库/账户/单位/分类（一步出准确数，排除停用和软删除）",
+    args_schema=_obj_schema({
+        "entity": {"type": "string", "description": "供应商|客户|商品|仓库|账户|单位|分类|收支项目"},
+    }),
+    args_hint='{"entity":"供应商|客户|商品|仓库|账户|单位|分类|收支项目"}',
+    examples=["系统里有多少个供应商", "有多少种商品"],
+)
+def _t_master_count(args, ctx):
+    return askmod._master_count(args, ctx.erp)
+
+
+@register_tool(
+    name="search_docs", domain="system", core=False,
+    desc="查操作文档（怎么录单/什么字段必填/术语解释等概念问题）",
+    args_schema=_obj_schema({"query": {"type": "string", "description": "检索词"}}),
+    args_hint='{"query":"检索词"}',
+    examples=["怎么录单", "什么字段必填"],
+)
+def _t_search_docs(args, ctx):
+    return rmod.search_docs(str((args or {}).get("query") or ""))
+
+
+@register_tool(
+    name="search_history", domain="core", core=False,
+    desc="搜历史单据（上次/之前跟谁买过什么、某商品进过几次货、原话找单）",
+    args_schema=_obj_schema({"query": {"type": "string", "description": "检索词，如商品名或往来单位"}}),
+    args_hint='{"query":"检索词，如商品名或往来单位"}',
+    examples=["上次跟谁买的可乐", "历史买过的包装膜"],
+)
+def _t_search_history(args, ctx):
+    return rmod.search_history(str((args or {}).get("query") or ""))
+
+
+@register_tool(
+    name="query_bills", domain="core", core=True,
+    desc="按往来单位/日期/商品查全部单据总数、正向金额、退货金额、退货净额及明细（DB全量统计不截断；问某客户/供应商一共多少张单、买了多少钱、退货净额必用它，不要自己写多条 SQL）",
+    args_schema=_obj_schema({
+        "party": {"type": "string", "description": "往来单位，可空"},
+        "date": {"type": "string", "description": "YYYY-MM-DD或今天/昨天，可空"},
+        "material": {"type": "string", "description": "商品名，可空"},
+    }),
+    args_hint='{"party":"往来单位，可空","date":"YYYY-MM-DD或今天/昨天，可空","material":"商品名，可空"}',
+    examples=["永辉超市一共买了多少", "昨天有哪些采购单"],
+)
+def _t_query_bills(args, ctx):
+    return askmod._query_bills(args, ctx.erp)
+
+
+@register_tool(
+    name="procurement_suggest", domain="purchase", core=False,
+    desc="哪些商品该补货、建议采购多少（按近30天销量/当前库存/安全库存/采购周期确定性计算，数字可复算）",
+    args_schema=_obj_schema({"days": {"type": "string", "description": "销量统计天数，可空默认30"}}),
+    args_hint='{"days":"销量统计天数，可空默认30"}',
+    examples=["哪些商品需要补货", "智能采购建议"],
+)
+def _t_procurement_suggest(args, ctx):
+    return askmod._procurement_suggest(args, ctx.erp)
+
+
+@register_tool(
+    name="sql_query", domain="core", core=True,
+    desc="对 ERP 全库只读 SQL 查询：任意表的清单/数量/明细/汇总/排名/时间区间，专用工具没覆盖的问题一律用它",
+    args_schema=_obj_schema({
+        "sql": {"type": "string", "description": "单条 SELECT；软删除表加 delete_flag='0'；大表带 LIMIT"},
+    }, required=["sql"]),
+    args_hint='{"sql":"单条 SELECT；表结构见上下文；软删除表加 delete_flag 为 0 的条件；大表带 LIMIT"}',
+    examples=["上月销量前五的商品", "按客户统计销售排名"],
+)
+def _t_sql_query(args, ctx):
+    return dbmod.sql_query(args)
+
+
+@register_tool(
+    name="db_schema", domain="core", core=True, internal=True,
+    desc="看某张表的全部字段与取值样本（写 SQL 前不确定字段/枚举值先查它）",
+    args_schema=_obj_schema({"table": {"type": "string", "description": "表名，如 jsh_supplier"}}),
+    args_hint='{"table":"表名，如 jsh_supplier"}',
+    examples=["查看表字段结构"],
+)
+def _t_db_schema(args, ctx):
+    return dbmod.db_schema(args)
+
+
+@register_tool(
+    name="draft_order", domain="core", core=True, risk="L1", read_only=False,
+    desc="用户要录单/新建出入库单/生成草稿时直接调用（支持采购入库/销售出库/退货/其他出入库；只出预览绝不写库）",
+    args_schema=_obj_schema({
+        "text": {"type": "string", "description": "用户的业务原话（结合会话补全代词）"},
+        "attachment": {"type": "string", "description": "有附件时传编号或文件名；无附件留空"},
+    }, required=["text"]),
+    args_hint='{"text":"用户的业务原话（结合会话补全代词）","attachment":"有附件时传编号或文件名；无附件留空"}',
+    examples=["给永辉卖50瓶可乐", "进货100卷拉伸膜"],
+)
+def _t_draft_order(args, ctx):
+    return askmod._draft_order(
+        args, ctx.erp, on_event=ctx.on_event,
+        images=ctx.images, previous_draft=ctx.previous_draft,
+        attachments=ctx.attachments,
+    )

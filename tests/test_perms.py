@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""jshERP 权限映射模块离线单元测试。"""
+import os
+import sys
+import unittest
+from unittest import mock
+
+APP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
+from core import perms  # noqa: E402
+from core.tools import ToolSpec  # noqa: E402
+
+
+class _FakePermErp(object):
+    def __init__(self, depot_flag="1", customer_flag="1", role_id=10,
+                 depots="[1][3]", customers="[20][21]", btn='[{"funId":5,"btnStr":"1,2"}]'):
+        self.depot_flag = depot_flag
+        self.customer_flag = customer_flag
+        self.role_id = role_id
+        self.depots = depots
+        self.customers = customers
+        self.btn = btn
+
+    def _req(self, path):
+        if path.startswith("/systemConfig/getCurrentInfo"):
+            return {"code": 200, "data": {"depotFlag": self.depot_flag, "customerFlag": self.customer_flag}}
+        if "Type=UserRole" in path:
+            return {"code": 200, "data": [{"value": f"[{self.role_id}]"}]}
+        if "Type=RoleFunctions" in path:
+            return {"code": 200, "data": [{"value": "[5][6]", "btnStr": self.btn}]}
+        if "Type=UserDepot" in path:
+            return {"code": 200, "data": [{"value": self.depots}]}
+        if "Type=UserCustomer" in path:
+            return {"code": 200, "data": [{"value": self.customers}]}
+        return {"code": 200, "data": []}
+
+
+class TestPerms(unittest.TestCase):
+    def setUp(self):
+        perms.invalidate_permissions()
+
+    def test_parse_bracket_ids_and_btn(self):
+        self.assertEqual(perms.parse_bracket_ids("[1][12][99]"), [1, 12, 99])
+        self.assertEqual(perms._parse_btn_str('[{"funId":1,"btnStr":"1,2,7"}]'), {"1", "2", "7"})
+        self.assertEqual(perms._parse_btn_str("1,3"), {"1", "3"})
+
+    def test_resolve_member_permissions(self):
+        erp = _FakePermErp()
+        ctx = perms.resolve_permissions(erp=erp, login="alice", uid=88, role="member", force=True)
+        self.assertFalse(ctx.is_admin)
+        self.assertFalse(ctx.degraded)
+        self.assertEqual(ctx.role_ids, [10])
+        self.assertTrue(ctx.can_depot(1))
+        self.assertFalse(ctx.can_depot(2))
+        self.assertTrue(ctx.can_customer(20))
+        self.assertFalse(ctx.can_customer(99))
+        self.assertTrue(ctx.has_btn("2"))
+        self.assertFalse(ctx.has_btn("7"))
+
+    def test_degraded_member_cannot_l2_or_l3(self):
+        ctx = perms.resolve_permissions(erp=None, login="bob", uid=None, role="member", force=True)
+        self.assertTrue(ctx.degraded)
+        cfg = {"domains": ["workflow"], "write_levels": ["L1", "L2"], "allow_l3_admin": True}
+        sp_l1 = ToolSpec("t_l1", "workflow", "d", {"type": "object", "properties": {}}, lambda a, c: None, risk="L1", read_only=False)
+        sp_l2 = ToolSpec("t_l2", "workflow", "d", {"type": "object", "properties": {}}, lambda a, c: None, risk="L2", read_only=False)
+        sp_l3 = ToolSpec("t_l3", "workflow", "d", {"type": "object", "properties": {}}, lambda a, c: None, risk="L3", read_only=False)
+        sp_l4 = ToolSpec("t_l4", "workflow", "d", {"type": "object", "properties": {}}, lambda a, c: None, risk="L4", read_only=False)
+        self.assertTrue(perms.check_tool_allowed(sp_l1, ctx, cfg)[0])
+        self.assertFalse(perms.check_tool_allowed(sp_l2, ctx, cfg)[0])
+        self.assertFalse(perms.check_tool_allowed(sp_l3, ctx, cfg)[0])
+        self.assertFalse(perms.check_tool_allowed(sp_l4, ctx, cfg)[0])
+
+    def test_admin_can_l2_l3_never_l4(self):
+        ctx = perms.PermissionContext(login="admin", role="admin")
+        cfg = {"domains": ["workflow"], "write_levels": ["L1", "L2"], "allow_l3_admin": True}
+        sp_l3 = ToolSpec("t_l3", "workflow", "d", {"type": "object", "properties": {}}, lambda a, c: None, risk="L3", read_only=False)
+        sp_l4 = ToolSpec("t_l4", "workflow", "d", {"type": "object", "properties": {}}, lambda a, c: None, risk="L4", read_only=False)
+        self.assertTrue(perms.check_tool_allowed(sp_l3, ctx, cfg)[0])
+        self.assertFalse(perms.check_tool_allowed(sp_l4, ctx, cfg)[0])
+        self.assertFalse(perms.check_action_allowed({"risk": "L4"}, ctx, cfg)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
