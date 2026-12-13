@@ -125,17 +125,19 @@
 
 ## 6. 官方报表 URL（14 张）
 
-| 报表 | URL |
-|---|---|
-| 账户统计 | `GET /account/listWithBalance` |
-| 调拨明细 | `GET /depotHead/findAllocationDetail` |
-| 采购统计 | `GET /depotItem/buyIn` |
-| 客户对账 | `GET /depotHead/getStatementAccount` |
-| 供应商对账 | `GET /depotHead/getStatementAccount` |
-| 入库/出库明细 | `GET /depotHead/findInOutDetail` |
-| 入库/出库汇总 | `GET /depotHead/findInOutMaterialCount` |
-| 进销存统计 | `GET /depotItem/getInOutStock` |
-| 商品库存 | `GET /material/getListWithStock` |
-| 零售统计 | `GET /depotItem/retailOut` |
-| 销售统计 | `GET /depotItem/saleOut` |
-| 库存预警 | `GET /depotItem/findStockWarningCount` |
+| 报表键 (`report_official`) | 中文名 | URL | 固定参数 |
+|---|---|---|---|
+| `account_balance_report` | 账户统计 | `GET /account/listWithBalance` | — |
+| `allocation_detail` | 调拨明细 | `GET /depotHead/findAllocationDetail` | `subType=调拨` |
+| `buy_in` | 采购统计 | `GET /depotItem/buyIn` | — |
+| `customer_statement` | 客户对账 | `GET /depotHead/getStatementAccount` | `supplierType=客户` |
+| `supplier_statement` | 供应商对账 | `GET /depotHead/getStatementAccount` | `supplierType=供应商` |
+| `in_detail` | 入库明细 | `GET /depotHead/findInOutDetail` | `type=入库` |
+| `out_detail` | 出库明细 | `GET /depotHead/findInOutDetail` | `type=出库` |
+| `in_summary` | 入库汇总 | `GET /depotHead/findInOutMaterialCount` | `type=入库` |
+| `out_summary` | 出库汇总 | `GET /depotHead/findInOutMaterialCount` | `type=出库` |
+| `in_out_stock` | 进销存统计 | `GET /depotItem/getInOutStock` | — |
+| `material_stock` | 商品库存 | `GET /material/getListWithStock` | `zeroStock=0` |
+| `retail_out` | 零售统计 | `GET /depotItem/retailOut` | — |
+| `sale_out` | 销售统计 | `GET /depotItem/saleOut` | — |
+| `stock_warning` | 库存预警 | `GET /depotItem/findStockWarningCount` | — |

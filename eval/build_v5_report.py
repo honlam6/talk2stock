@@ -228,11 +228,12 @@ def main():
     ]
 
     if stress_md:
+        stress_tbl = [ln for ln in stress_md.splitlines() if ln.startswith("|") or ln.startswith("- ")]
         lines.extend([
             "",
-            "## 4. Omni v2 API 并发压测",
-            "- 详见 `eval/results/omni-api-stress.md`。",
-        ])
+            "## 4. Omni v2 API 并发压测（`eval/results/omni-api-stress.md`）",
+            "",
+        ] + stress_tbl)
 
     lines.extend([
         "",

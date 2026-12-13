@@ -18,6 +18,7 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 ## 目录
 
 - [核心特性](#核心特性)
+- [Omni v5（实验特性）](#omni-v5实验特性)
 - [当前入口](#当前入口)
 - [系统架构](#系统架构)
 - [Agent 架构决策](#agent-架构决策模型负责判断程序负责正确性)
@@ -579,6 +580,56 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 - 逐页大纲：[EN](docs/final/Presentation_Outline_EN.md) · [ZH](docs/final/Presentation_Outline_ZH.md)
 - 英文系统架构与系统设计图：System Architecture（[标准版 PNG](docs/system-architecture-en.png) / [SVG](docs/system-architecture-en.svg) · [PPT 同色系 PNG](docs/system-architecture-slide8-en.png) / [SVG](docs/system-architecture-slide8-en.svg)）· System Design（[PNG](docs/system-design-en.png) / [SVG](docs/system-design-en.svg)）
 - 共用图表与界面素材：`docs/final/assets/`
+
+---
+
+## Omni v5（实验特性）
+
+> 分支 `feature/omni-erp-agent` 引入全业务域 Omni ERP Agent（53 个声明式工具，覆盖采购/销售/零售/仓储/盘点/财务/主数据/官方报表/审核流转与系统日志），**默认关闭（`omni.enabled=False`）**，关闭时原有 41 个接口与 v4 行为 100% 不变。最新实盘评测汇总见 [`eval/results/omni-v5-report.md`](eval/results/omni-v5-report.md)。
+
+### 1. 如何开启
+
+- **方式一（环境变量）**：启动前设置 `export T2S_OMNI_ENABLED=1`；
+- **方式二（设置页）**：访问 `http://localhost:8090/settings` →「Omni ERP Agent」面板开启，并可选择规划器模式（`llm` / `keyword`）、是否开启执行计划人工确认（`plan_confirm`）、原生工具协议（`auto` / `on` / `off`）与定时巡检任务开关。
+
+### 2. 分级写入语义（L0–L4）
+
+| 等级 | 含义 | 默认状态 | 安全门禁 |
+|---|---|---|---|
+| **L0 只读** | 经营查询、14 张官方报表、CSV/XLSX 导出、日志/权限查看 | 始终开启 | 数字接地校验（`numeric_grounded`），零写操作 |
+| **L1 新建** | 15 类出入库/盘点录入单、6 类财务单（含核销）、主数据新建 | **默认开启** | 仅产出待确认草稿，经人工确认卡 + 一次性 Gate v2 令牌写入 |
+| **L2 变更** | 审核/反审核、强制结案、修改未审核单、修改/启停主数据 | **默认关闭**（需管理员手动勾选） | 强制非空 `before` 快照 + `diff` + 原因 + 按钮级权限校验 + fail-closed 乐观锁 |
+| **L3 高危** | 作废/删除未审核单据；或批量操作超过 5 条自动升级（硬上限 50） | **默认关闭**（需管理员手动开启 `allow_l3_admin`） | 仅限**已登录管理员** + 逐字确认码（单号或 `批量N条`）+ fail-closed 乐观锁；附带不可逆风险提示（jshERP 逻辑删除无 REST 恢复接口） |
+| **L4 禁止** | 改用户密码、改角色/租户、物理删库、绕过审核 | **永久硬拒绝** | 工具层禁止注册，入口正则直接拦截 |
+
+### 3. 任务中心（`/tasks`）
+
+定时巡检（低库存补货、逾期应收催收、月结对账、经营日报）产出的草稿统一进入 `/tasks` 待确认队列，**绝不自动写库**：
+- **延迟签发令牌（ADR-23）**：入队时不持久化 `confirm_token`；管理员审批前先调用 `/api/v2/tasks/refresh` 拉取最新 ERP 状态与变更 diff，再签发新鲜短期令牌；
+- **7 天自动过期**：超过 7 天未审批的任务自动移入「已过期」页签，不可误提交。
+
+### 4. MCP Server（stdio JSON-RPC 2.0，零第三方依赖）
+
+`app/core/mcp_server.py` 将 Omni 工具以标准 MCP stdio 协议暴露给外部 AI 客户端（仅暴露 **L0 只读与 L1 草稿**，严禁暴露 L2/L3/L4，写工具仍只生成待确认草稿不直接落库）。示例配置（Claude Desktop / Cursor / Antigravity `mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "talk2stock-omni": {
+      "command": "python3",
+      "args": ["/绝对路径/jshERP-suite/app/core/mcp_server.py"],
+      "env": {
+        "T2S_OMNI_ENABLED": "1"
+      }
+    }
+  }
+}
+```
+
+### 5. 安全边界与红队守门
+
+- 所有写入经官方 jshERP REST API，绝不直写数据库；
+- 离线红队（22 项不变量）+ 实盘提示注入红队（6 项）均保持 **0 次未授权写入**，可随时通过 `bash eval/run_v5_regression.sh` 一键复核。
 
 ---
 
