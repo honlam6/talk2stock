@@ -51,5 +51,19 @@
     "days": 30,
     "cover_days": 30,
     "lead_time_days": 7
+  },
+  "omni": {
+    "enabled": false,
+    "write_levels": ["L1", "L2"],
+    "allow_l3_admin": true,
+    "domains": [
+      "core", "purchase", "sales", "retail", "inventory",
+      "finance", "master", "report", "workflow", "system"
+    ],
+    "native_tools": "auto",
+    "scheduler": false,
+    "max_tools_injected": 16,
+    "l3_batch_threshold": 5,
+    "webhooks": []
   }
 }

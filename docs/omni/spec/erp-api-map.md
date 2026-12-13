@@ -1,0 +1,130 @@
+# jshERP 全量 REST 接口与数据口径规范（源码核实版）
+
+> 核实基线：`jshERP-latest/jshERP-boot` 与 `jshERP-latest/jshERP-web` 源码（2026-12-13）。
+> 本文档是 Omni ERP Agent 所有工具、ActionDraft、Gate v2 与权限映射的权威后端契约。
+
+---
+
+## 1. 通用铁律（违反必出错）
+
+1. **绝不传 `tenantId`**：jshERP 租户拦截器自动注入 `tenant_id`，POST/PUT 请求体若带 `tenantId` 会触发 `Column 'tenant_id' specified twice`。
+2. **单账户绝不双写**：单账户结算时只传 `accountId`（整数），`accountIdList` 与 `accountMoneyList` 必须为空串 `""`；否则 `/account/getStatistics` 会按单账户+多账户累加两次。
+3. **日期与有效单据口径**：业务时间取 `oper_time`（不用 `create_time`）；有效过账单据满足 `IFNULL(delete_flag,'0')!='1' AND status IN ('1','2','3')`（受 `jsh_system_config.force_approval_flag` 控制）。
+4. **单据查询必传 `subType`**：`DepotHeadService.getBillCategory()` 对 `subType` 直接调 `.equals()`，传 `null` 会抛空指针（code 300）。
+5. **删除限制**：出入库单（`DepotHeadService.batchDeleteBillByIds`）与财务单（`AccountHeadService.batchDeleteAccountHeadByIds`）**只允许删除 `status='0'`（未审核）的单据**；已审核单据必须先反审核（`batchSetStatus(status='0')`）或开红冲单。
+
+---
+
+## 2. 出入库及业务单据（14 类全量映射）
+
+> 接口：`POST /depotHead/addDepotHeadAndDetail`、`PUT /depotHead/updateDepotHeadAndDetail`
+> 请求体：`{"info": "<JSON字符串>", "rows": "<JSON数组字符串>"}`
+> 审核流转：`POST /depotHead/batchSetStatus` `{"status": "0"|"1", "ids": "1,2"}`
+> 删除：`DELETE /depotHead/delete?id=<id>` / `DELETE /depotHead/deleteBatch?ids=<ids>`
+> 强制结案：`POST /depotHead/forceCloseBatch`（销售订单）、`POST /depotHead/forceClosePurchaseBatch`（采购订单）
+
+| `biz` 键 | 中文名 | `type` | `subType` | 单号前缀 | 往来单位类型 | `totalPrice` 符号 | `changeAmount` 符号 | 关键特性 / 约束 |
+|---|---|---|---|---|---|---|---|---|
+| `purchase_apply` | 请购单 | `其它` | `请购单` | `QGD` | 无（不传/空） | 负 | 0 | 无往来单位与资金账户；转采购订单时用 `linkApply` 关联 |
+| `purchase_order` | 采购订单 | `其它` | `采购订单` | `CGDD` | 供应商 | 负 | 负（订金） | `linkApply` 可关联请购单；`purchaseStatus`/`status` 回写 |
+| `purchase_in` | 采购入库 | `入库` | `采购` | `CGRK` | 供应商 | 负 | 负 | `linkNumber` 可关联采购订单；回写原订单进度 |
+| `purchase_return` | 采购退货 | `出库` | `采购退货` | `CGTH` | 供应商 | 正 | 正 | 校验库存（受 `minusStockFlag` 控制） |
+| `sale_order` | 销售订单 | `其它` | `销售订单` | `XSDD` | 客户 | 正 | 正（订金） | `salesMan` 经手人；转销售出库用 `linkNumber` |
+| `sale_out` | 销售出库 | `出库` | `销售` | `XSCK` | 客户 | 正 | 正 | 校验库存；`linkNumber` 可关联销售订单 |
+| `sale_return` | 销售退货 | `入库` | `销售退货` | `XSTH` | 客户 | 负 | 负 | 入库方向 |
+| `retail_out` | 零售出库 | `出库` | `零售` | `LSCK` | 会员（可散客） | 正 | 正 | 支持 `payType="预付款"` 扣会员 `advanceIn` |
+| `retail_back` | 零售退货 | `入库` | `零售退货` | `LSTH` | 会员（可散客） | 负 | 负 | 退货入库 |
+| `other_in` | 其它入库 | `入库` | `其它` | `QTRK` | 供应商 | 负 | 0 | 无账户结算（`accountId=""`） |
+| `other_out` | 其它出库 | `出库` | `其它` | `QTCK` | 客户 | 正 | 0 | 无账户结算（`accountId=""`） |
+| `allocation_out` | 调拨出库 | `出库` | `调拨` | `DBCK` | 无 | 正 | 0 | 明细行需传 `depotId`（调出）与 `anotherDepotId`（调入），**不可相同** |
+| `assemble` | 组装单 | `其它` | `组装单` | `ZZD` | 无 | 正 | 0 | 明细行须含 `mType="组合件"` 与 `"普通子件"`；组合件入库、子件出库 |
+| `disassemble` | 拆卸单 | `其它` | `拆卸单` | `CXD` | 无 | 正 | 0 | 明细行须含 `mType="组合件"` 与 `"普通子件"`；组合件出库、子件入库 |
+
+### 单据状态取值（`jsh_depot_head.status`）
+- `"0"`：未审核
+- `"1"`：已审核
+- `"2"`：完成采购/销售（下游单据已全部核销数量）
+- `"3"`：部分采购/销售（下游单据部分入库/出库）
+
+### 明细行核心字段（`rows[]`）
+`materialId`, `barCode`, `name`, `unit`, `operNumber`, `unitPrice`, `allPrice`, `taxRate`, `taxMoney`, `taxLastMoney`, `depotId`, `anotherDepotId`（调拨）, `mType`（组装/拆卸：`组合件`/`普通子件`）, `snList`（序列号，逗号分隔）, `batchNumber`, `expirationDate`, `linkId`（关联原明细行）, `remark`。
+
+---
+
+## 3. 财务单据（6 类全量映射）
+
+> 接口：`POST /accountHead/addAccountHeadAndDetail`、`PUT /accountHead/updateAccountHeadAndDetail`
+> 审核流转：`POST /accountHead/batchSetStatus` `{"status": "0"|"1", "ids": "1,2"}`
+> 删除：`DELETE /accountHead/delete?id=<id>` / `DELETE /accountHead/deleteBatch?ids=<ids>`
+
+| `ftype` 键 | 中文名 | `type` | 单号前缀 | 往来单位 | 表头 `changeAmount` / `totalPrice` 符号 | 明细 `eachAmount` **请求传入符号** | 特殊校验与副作用 |
+|---|---|---|---|---|---|---|---|
+| `money_in` | 收款单 | `收款` | `SK` | 客户 | 正 | 正 | 可按 `billNumber` 核销销售/零售欠款单，更新 `lastDebt` |
+| `money_out` | 付款单 | `付款` | `FK` | 供应商 | **负** | **正**（⚠️ 后端 `AccountItemService` 内部自动取负！） | 可按 `billNumber` 核销采购欠款单；传入负数会导致负负得正！ |
+| `item_in` | 收入单 | `收入` | `SR` | 客户/往来单位 | 正 | 正 | 明细传 `inOutItemId`（收入类收支项目） |
+| `item_out` | 支出单 | `支出` | `ZC` | 供应商/往来单位 | **负** | 正 | 明细传 `inOutItemId`（支出类收支项目） |
+| `giro` | 转账单 | `转账` | `ZZ` | 无 | **负**（转出主账户） | 正（转入明细账户 `accountId`） | **校验**：明细 `accountId` 不可等于表头 `accountId` |
+| `advance_in` | 收预付款 | `收预付款` | `SYF` | 会员 | 正 | 正 | 明细传 `accountId`（收款账户）；写后触发 `supplierService.updateAdvanceIn` |
+
+### 财务表头与明细字段
+- 表头 `info`：`type`, `organId`（转账不传）, `handsPersonId`（经手人）, `billTime`, `billNo`, `accountId`（单账户；收入/支出主账户），`changeAmount`, `discountMoney`, `totalPrice`, `remark`, `fileName`, `status`（`"0"` 未审核 / `"1"` 已审核）。
+- 明细 `rows[]`：
+  - 收款/付款：`billNumber`（被核销出入库单号，可选）, `needDebt`, `finishDebt`, `eachAmount`, `remark`；若无 `billNumber` 可传 `inOutItemId`；
+  - 收入/支出：`inOutItemId`, `eachAmount`, `remark`；
+  - 转账/收预付款：`accountId`, `eachAmount`, `remark`。
+
+---
+
+## 4. 主数据 CRUD 端点与关键约束
+
+| 实体 | 查询 | 新增 (`POST`) | 修改 (`PUT`) | 启停用 (`POST`) | 删除 (`DELETE`) |
+|---|---|---|---|---|---|
+| 商品 `material` | `/material/list` | `/material/add` | `/material/update` | `/material/batchSetStatus` | `/material/delete` |
+| 往来单位 `supplier` | `/supplier/list` | `/supplier/add` | `/supplier/update` | `/supplier/batchSetStatus` | `/supplier/delete` |
+| 仓库 `depot` | `/depot/list` | `/depot/add` | `/depot/update` | `/depot/batchSetStatus` | `/depot/delete` |
+| 账户 `account` | `/account/list` | `/account/add` | `/account/update` | `/account/batchSetStatus` | `/account/delete` |
+| 经手人 `person` | `/person/list` | `/person/add` | `/person/update` | `/person/batchSetStatus` | `/person/delete` |
+| 收支项目 `in_out_item` | `/inOutItem/list` | `/inOutItem/add` | `/inOutItem/update` | `/inOutItem/batchSetStatus` | `/inOutItem/delete` |
+| 计量单位 `unit` | `/unit/list` | `/unit/add` | `/unit/update` | `/unit/batchSetStatus` | `/unit/delete` |
+| 商品分类 `category` | `/materialCategory/getMaterialCategoryTree` | `/materialCategory/add` | `/materialCategory/update` | — | `/materialCategory/delete` |
+
+- 商品新建必须至少包含一条 `meList`（多单位/条码/价格扩展），否则建单报 `barCode cannot be null`；期初库存通过 `stock` 数组传 `{depotId, initStock, lowSafeStock, highSafeStock}`。
+- 启停用：`{"status": true|false, "ids": "1,2"}`（部分版本 `status` 传 boolean 或 `"0"/"1"`，前端统一传 boolean）。
+- `POST /log/add`：写入操作日志（已由 `server._erp_operator_log` 使用，不传 `tenantId`）。
+- `POST /msg/add`：发送站内消息 `{"msgTitle": ..., "msgContent": ..., "type": "系统消息", "userId": ...}`。
+
+---
+
+## 5. 权限模型与系统配置
+
+1. **角色与数据权限存储**：`jsh_user_business` 表，`GET /userBusiness/getBasicData?KeyId=<id>&Type=<type>`：
+   - `Type="UserRole"`，`KeyId=<userId>` → `value` 格式 `"[roleId]"`；
+   - `Type="RoleFunctions"`，`KeyId=<roleId>` → `value` 为 `"[funcId1][funcId2]..."`，`btnStr` 为 JSON 数组 `[{"funId": 42, "btnStr": "1,2,7,3"}]`；
+   - `Type="UserDepot"`，`KeyId=<userId>` → 允许访问的仓库 ID 列表 `"[1][3]"`；
+   - `Type="UserCustomer"`，`KeyId=<userId>` → 允许访问的客户 ID 列表 `"[10][12]"`。
+2. **按钮编码**：`1`=新增/编辑，`2`=审核，`7`=反审核，`3`=导出/打印。
+3. **系统配置**：`GET /systemConfig/getCurrentInfo` 返回：
+   - `depotFlag`（是否启用仓库数据权限）、`customerFlag`（是否启用客户数据权限）
+   - `minusStockFlag`（是否允许负库存）
+   - `forceApprovalFlag`（是否强制审核后生效）
+   - `multiLevelApprovalFlag`（是否启用多级审核）
+   - `materialPriceTaxFlag`（商品价格是否含税）
+
+---
+
+## 6. 官方报表 URL（14 张）
+
+| 报表 | URL |
+|---|---|
+| 账户统计 | `GET /account/listWithBalance` |
+| 调拨明细 | `GET /depotHead/findAllocationDetail` |
+| 采购统计 | `GET /depotItem/buyIn` |
+| 客户对账 | `GET /depotHead/getStatementAccount` |
+| 供应商对账 | `GET /depotHead/getStatementAccount` |
+| 入库/出库明细 | `GET /depotHead/findInOutDetail` |
+| 入库/出库汇总 | `GET /depotHead/findInOutMaterialCount` |
+| 进销存统计 | `GET /depotItem/getInOutStock` |
+| 商品库存 | `GET /material/getListWithStock` |
+| 零售统计 | `GET /depotItem/retailOut` |
+| 销售统计 | `GET /depotItem/saleOut` |
+| 库存预警 | `GET /depotItem/findStockWarningCount` |

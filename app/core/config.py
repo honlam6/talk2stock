@@ -67,6 +67,20 @@ DEFAULTS = {
         "cover_days": 30,      # 到货后目标覆盖天数
         "lead_time_days": 7,   # 无历史采购记录时的采购周期（天）
     },
+    "omni": {
+        "enabled": False,
+        "write_levels": ["L1", "L2"],
+        "allow_l3_admin": True,
+        "domains": [
+            "core", "purchase", "sales", "retail", "inventory",
+            "finance", "master", "report", "workflow", "system",
+        ],
+        "native_tools": "auto",      # "auto" | "on" | "off"
+        "scheduler": False,
+        "max_tools_injected": 16,
+        "l3_batch_threshold": 5,
+        "webhooks": [],
+    },
 }
 
 
@@ -422,3 +436,23 @@ def public(cfg=None):
         p["api_key"] = (key[:5] + "****" + key[-4:]) if len(key) > 12 else ("******" if key else "")
         p["has_key"] = bool(key)
     return out
+
+
+def omni_config(cfg=None):
+    """返回合并后的全能 ERP Agent 配置段。"""
+    c = cfg if cfg is not None else load()
+    base = dict(DEFAULTS["omni"])
+    raw = c.get("omni") if isinstance(c, dict) else None
+    if isinstance(raw, dict):
+        base.update(raw)
+    ev = str(env("T2S_OMNI_ENABLED", "")).strip().lower()
+    if ev in ("1", "true", "yes", "on"):
+        base["enabled"] = True
+    elif ev in ("0", "false", "no", "off"):
+        base["enabled"] = False
+    return base
+
+
+def omni_enabled(cfg=None):
+    """是否开启全能 ERP Agent 主循环（默认 False，保持向后兼容）。"""
+    return bool(omni_config(cfg).get("enabled"))

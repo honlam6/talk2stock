@@ -317,3 +317,44 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 - **34 条问答全量**（`eval/run_ask.py`）：**33/34 = 97.1%**（`agent` 100%、`compound` **67% → 100%**、`boundary` 100%，均值延迟 **5.39s** / p95 **9.22s**）；
 - **统一 Agent 冒烟**（`eval/run_unified.py`）：**5/5**，其中起草延迟 **33.71s → 10.24s（提速 70%）**，澄清延迟 **29.05s → 11.81s（提速 59%）**；
 - **离线回归测试**：25 个模块 **236/236 全绿**（新增 17 项回归测试覆盖终结工具、观察接地、单位一致性、并发 nonce 原子防重放、分档案 `_quirks` 隔离、64KB 历史分块与服务端修复项）。
+
+---
+
+## ADR-17 · 声明式工具注册表替代硬编码字典（2026-12，Omni v5）
+
+**背景**：原 `ask._tools()` 在单函数内硬编码 17 个工具，随着扩展至采购/销售/零售/仓储/财务/主数据/报表/单据流转全业务域（40+ 工具），硬编码字典无法支持权限裁剪、结构化 Schema 与启动自检。
+
+**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / desc / args_schema / risk / permission / read_only / core / examples`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。
+
+## ADR-18 · BM25 动态工具检索路由（2026-12，Omni v5）
+
+**背景**：全量工具超过 35 个后，全部塞进单次系统提示词会导致上下文膨胀、选工具准确率下降。
+
+**决策**：沿用纯标准库 `retrieve.BM25`（与 ADR-3 同一零依赖路线）对工具元数据（`name + desc + examples`）建立索引：每轮固定注入 `core=True` 核心工具（8 个）加上按用户问句与权限过滤后检索出的 Top-K 工具，总注入数受 `omni.max_tools_injected` 控制。
+
+## ADR-19 · L0–L4 风险分级写入边界（2026-12，Omni v5，修订 ADR-10）
+
+**背景**：ADR-10 将写权限冻结在「仅新建 6 类出入库草稿」，无法覆盖请购/订单/调拨/组装拆卸/财务收付款/核销/主数据维护/审核与作废等 ERP 全场景。
+
+**决策**：引入 5 级写风险边界：
+- **L0 只读**：查询、报表、导出、诊断（数字接地校验）；
+- **L1 新建**：14 类出入库单、6 类财务单、新建主数据（延续人工确认卡 + 一次性令牌）；
+- **L2 变更**：审核/反审核、强制结案、修改未审核单、改主数据（强制附带 `before` 快照、`diff`、原因，并在提交时验证 `before_hash` 乐观锁与 jshERP 功能权限）；
+- **L3 高危**：删除/作废未审核单据、大批量写入（仅 `admin` 角色 + 逐字确认码 `confirm_code` + `before_hash` 乐观锁）；
+- **L4 禁止**：用户/角色/租户/密码/系统配置写入、物理删表、绕过审核，工具层禁止注册并在入口正则硬拒绝。
+
+## ADR-20 · 通用 ActionDraft 与 Gate v2 契约（2026-12，Omni v5）
+
+**背景**：原有 `draft.py` / `gate.py` 仅针对出入库单据结构，无法承载财务单、主数据修改、审核或作废操作。
+
+**决策**：抽象通用 `ActionDraft` 结构（`{id, kind, domain, risk, title, target, payload, before, diff, reason, summary, warnings, errors, confirm_code}`），放入 `app/core/actions/`；`gate.py` 新增 `issue_v2` / `check_v2` 对完整 `ActionDraft` 规范化哈希并叠加 `risk / required_role / before_hash / confirm_code` 校验，原 `issue` / `check` 保持 100% 向后兼容。
+
+## ADR-21 · Supervisor + 领域子 Agent 编排与快慢路径（2026-12，Omni v5）
+
+**决策**：在 `app/core/agents/` 实现域识别与规划器：单域请求走快路径（`ToolRegistry.route` + 单次 `run_agent`），不额外增加规划延迟；跨域复合任务（如「下采购订单并付定金」「查欠款后核销」）由 Supervisor 生成显式 `plan` 推送前端，再依次调度对应领域子 Agent 并将上一步观察摘要注入下一步，最后聚合输出与 `ActionDraft`。
+
+## ADR-22 · 双协议工具决策（原生 `tools` 优先 + 手写 JSON 自动回落）（2026-12，Omni v5）
+
+**背景**：ADR-1 因网关参差采用手写 JSON 动作循环；当现代模型档案支持标准 OpenAI `tools` 协议时，原生协议能显著降低 JSON 畸形率并支持单轮并发多个只读工具调用。
+
+**决策**：`llm.py` 新增 `_chat_with_tools` 与 `NativeToolsUnsupportedError`；`agent.run_agent` 新增 `native_tools="auto"|"on"|"off"` 与 `parallel_readonly=True`。`"auto"` 模式下先尝试原生 `tools` 协议，遇网关报错即记录 `no_native_tools` quirk 并自动回落至 ADR-1 手写 JSON 循环；单轮多个只读工具通过 `erp.parallel` 并发执行，写草稿工具始终串行；两种协议统一过 `numeric_grounded` 校验。

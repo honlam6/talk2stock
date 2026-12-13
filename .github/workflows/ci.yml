@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "omni/**"]
   pull_request:
 
 jobs:
@@ -15,11 +15,16 @@ jobs:
           python-version: "3.12"
 
       - name: 后端语法检查
-        run: python3 -m py_compile app/server.py app/selfcheck.py app/core/*.py eval/*.py
+        run: python3 -m py_compile $(find app eval -name '*.py')
 
       - name: 单元测试（unittest，零依赖）
         run: |
           cd "$(pwd)" && python3 -m unittest discover -s tests -v
+
+      - name: Omni 工具注册表自检与离线红队
+        run: |
+          PYTHONPATH=app python3 -c "from core.tools import ensure_loaded, REGISTRY; ensure_loaded(); errs = REGISTRY.self_check(); assert not errs, errs; print('Tools OK:', len(REGISTRY.all_specs()))"
+          python3 eval/defense_redteam_v2.py --offline
 
       - name: 前端内联 JS 语法检查
         uses: actions/setup-node@v4
