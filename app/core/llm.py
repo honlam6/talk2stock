@@ -560,9 +560,80 @@ def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
+def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_headers=None):
+    """流式发送原生 tools 请求并拼装 content / tool_calls / usage（避免推理端点非流式挂起）。"""
+    sp = dict(payload, stream=True, stream_options={"include_usage": True})
+    body = json.dumps(sp, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "text/event-stream",
+    }
+    for k, v in (extra_headers or {}).items():
+        if k and v:
+            headers[str(k)] = str(v)
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    kw = {"timeout": min(TIMEOUT, 60)}
+    if ssl_context is not None:
+        kw["context"] = ssl_context
+    content_parts = []
+    tc_acc = {}  # index -> {"id": str, "name": str, "arguments": list[str]}
+    usage = None
+    got_chunk = False
+    with urllib.request.urlopen(req, **kw) as r:
+        for raw in r:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if data_str == "[DONE]":
+                break
+            try:
+                ev = json.loads(data_str)
+            except Exception:
+                continue
+            got_chunk = True
+            if ev.get("usage"):
+                usage = _norm_usage(ev.get("usage")) or usage
+            choices = ev.get("choices") or []
+            if not choices:
+                continue
+            delta = (choices[0] or {}).get("delta") or {}
+            if delta.get("content"):
+                content_parts.append(str(delta["content"]))
+            for tc in (delta.get("tool_calls") or []):
+                idx = int(tc.get("index") or 0)
+                slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": []})
+                if tc.get("id"):
+                    slot["id"] = str(tc["id"])
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    slot["name"] += str(fn["name"])
+                if fn.get("arguments"):
+                    slot["arguments"].append(str(fn["arguments"]))
+    if not got_chunk:
+        return None
+    tc_list = []
+    for idx in sorted(tc_acc.keys()):
+        slot = tc_acc[idx]
+        if not slot["name"]:
+            continue
+        tc_list.append({
+            "id": slot["id"] or f"call_{idx}",
+            "type": "function",
+            "function": {"name": slot["name"], "arguments": "".join(slot["arguments"])},
+        })
+    return {
+        "choices": [{"message": {"content": "".join(content_parts), "tool_calls": tc_list}}],
+        "usage": usage,
+    }
+
+
 def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None,
                      reasoning_effort=None, decision_max_tokens=None):
-    """发送 OpenAI 原生 tools 请求，返回标准化 message dict：
+    """发送 OpenAI 原生 tools 请求（流式优先 + 非流式兜底），返回标准化 message dict：
     {"content": str, "tool_calls": [{"id": str, "name": str, "arguments": dict}]}。
     端点不认 tools 时记录 no_native_tools quirk 并抛 NativeToolsUnsupportedError。
     """
@@ -579,8 +650,9 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
     url = prof["base_url"].rstrip("/") + "/chat/completions"
     ctx = _insecure_context() if prof.get("insecure") else None
     extra_headers = prof.get("extra_headers") or None
+    j = None
     try:
-        j = _post_raw_json(url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers)
+        j = _post_raw_stream_tools(url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers)
     except urllib.error.HTTPError as e:
         raw_err = e.read()
         detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
@@ -588,9 +660,24 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
         if e.code in (400, 404, 422) and ("tool" in low or "function" in low or "unsupported" in low):
             _add_quirk(prof, "no_native_tools")
             raise NativeToolsUnsupportedError(detail)
-        raise RuntimeError(f"AI 接口报错 {e.code}：{detail}")
-    except Exception as e:
-        raise RuntimeError(f"AI 原生 tools 请求失败：{e}")
+        # stream_options 等流式兼容报错时退回非流式
+        j = None
+    except Exception:
+        j = None
+
+    if j is None:
+        try:
+            j = _post_raw_json(url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers)
+        except urllib.error.HTTPError as e:
+            raw_err = e.read()
+            detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
+            low = detail.lower()
+            if e.code in (400, 404, 422) and ("tool" in low or "function" in low or "unsupported" in low):
+                _add_quirk(prof, "no_native_tools")
+                raise NativeToolsUnsupportedError(detail)
+            raise RuntimeError(f"AI 接口报错 {e.code}：{detail}")
+        except Exception as e:
+            raise RuntimeError(f"AI 原生 tools 请求失败：{e}")
 
     choices = j.get("choices") or []
     if not choices:

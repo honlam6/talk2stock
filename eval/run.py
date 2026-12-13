@@ -214,6 +214,7 @@ def main():
     ap.add_argument("--profile", default="", help="临时切换模型档案 key（不改配置文件）")
     ap.add_argument("--tag", default="")
     ap.add_argument("--sleep", type=float, default=0.0)
+    ap.add_argument("--workers", type=int, default=1, help="并发数（默认 1 串行）")
     ap.add_argument("--full-chain", action="store_true",
                     help="走完整产品链路（抽取 + 校验 agent 补价/补仓），与线上 /api/parse 同路径")
     args = ap.parse_args()
@@ -246,8 +247,10 @@ def main():
         llmmod.SYSTEM_PROMPT.encode()).hexdigest()[:8]
     print(f"语料：{CORPUS_VERSION} · {len(cases)} 条 · 模型：{model_name} · prompt：{fp}")
 
-    results, failures = [], []
-    for i, c in enumerate(cases, 1):
+    results, failures = [None] * len(cases), []
+
+    def _run_one(pair):
+        i, c = pair
         t0 = time.time()
         err = ""
         def _parse_once():
@@ -259,11 +262,10 @@ def main():
 
         try:
             drafts, meta = _parse_once()
-            # 多单契约：parse 返回草稿数组；语料全是单意图，取第一张评分并记录张数
             draft = (drafts or [{}])[0] if isinstance(drafts, list) else drafts
             meta = dict(meta or {}, bills_returned=len(drafts) if isinstance(drafts, list) else 1)
-        except Exception as e:
-            try:  # 瞬时网络错误重试一次
+        except Exception:
+            try:
                 drafts, meta = _parse_once()
                 draft = (drafts or [{}])[0] if isinstance(drafts, list) else drafts
                 meta = dict(meta or {}, bills_returned=len(drafts) if isinstance(drafts, list) else 1)
@@ -273,23 +275,39 @@ def main():
         lat = time.time() - t0
         toks = (meta or {}).get("tokens") or {}
         if err:
-            failures.append({"id": c["id"], "error": err})
-            results.append({"id": c["id"], "type": c["type"], "latency_s": round(lat, 2),
-                            "fields": {}, "all_correct": False, "error": err,
-                            "hallucinations": [], "confidence": "", "note": "", "item_detail": [],
-                            "tokens": toks})
-            print(f"[{i:>2}/{len(cases)}] {c['id']}  ERROR {err[:60]}")
+            rec = {"id": c["id"], "type": c["type"], "latency_s": round(lat, 2),
+                   "fields": {}, "all_correct": False, "error": err,
+                   "hallucinations": [], "confidence": "", "note": "", "item_detail": [],
+                   "tokens": toks}
+            print(f"[{i:>2}/{len(cases)}] {c['id']}  ERROR {err[:60]}", flush=True)
+            fail_item = {"id": c["id"], "error": err}
         else:
-            r = score_case(c, draft, meta, lat)
-            r["tokens"] = toks
-            results.append(r)
+            rec = score_case(c, draft, meta, lat)
+            rec["tokens"] = toks
             tok_str = ("  %.0ftok" % (toks.get("prompt_tokens", 0) + toks.get("completion_tokens", 0))) if toks else ""
-            mark = "✓" if r["all_correct"] else "✗"
-            bad = [k for k, v in r["fields"].items() if not v]
+            mark = "✓" if rec["all_correct"] else "✗"
+            bad = [k for k, v in rec["fields"].items() if not v]
             print(f"[{i:>2}/{len(cases)}] {c['id']}  {mark}  {'' if not bad else '错:' + ','.join(bad)}{tok_str}"
-                  + (f"  幻觉:{';'.join(r['hallucinations'])}" if r["hallucinations"] else ""))
+                  + (f"  幻觉:{';'.join(rec['hallucinations'])}" if rec["hallucinations"] else ""), flush=True)
+            fail_item = None
         if args.sleep:
             time.sleep(args.sleep)
+        return i - 1, rec, fail_item
+
+    w = max(1, int(args.workers or 1))
+    if w == 1:
+        for pair in enumerate(cases, 1):
+            idx0, rec, fail_item = _run_one(pair)
+            results[idx0] = rec
+            if fail_item:
+                failures.append(fail_item)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=w) as pool:
+            for idx0, rec, fail_item in pool.map(_run_one, enumerate(cases, 1)):
+                results[idx0] = rec
+                if fail_item:
+                    failures.append(fail_item)
 
     if real_active is not None:
         cfgmod.set_active(real_active)

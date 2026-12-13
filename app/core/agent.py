@@ -130,6 +130,16 @@ def _allow_numbers(observations):
     return allow
 
 
+def _grounding_pool(observations, steps):
+    """返回用于数字接地的完整观察池：成功观察 + 已执行工具返回的错误观察（如「未找到单据 XSCK001」），
+    排除内部接地拦截提示（tool is None）。"""
+    pool = list(observations or [])
+    for st in steps or []:
+        if st.get("tool") and not st.get("ok") and isinstance(st.get("observation"), dict):
+            pool.append(st["observation"])
+    return pool
+
+
 def numeric_grounded(ans, observations):
     """答案里的每个数字都必须能在某步观察 JSON 里找到（防 LLM 编数）。"""
     if not ans:
@@ -416,7 +426,8 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
     没有任何观察（越界出口 / 只读拒绝等无工具 final）时跳过数字接地：
     接地校验的职责是「答案数字可追溯到 ERP 数据」，零观察时无可追溯对象，
     硬判反而误杀回绝语里复述的用户数字（v2 评测 d5 实测）。"""
-    grounded = numeric_grounded(final, observations) if observations else True
+    g_pool = _grounding_pool(observations, steps)
+    grounded = numeric_grounded(final, g_pool) if observations else True
     answer = final
     if not grounded and (notes or steps):
         answer = _fallback_answer(notes, steps)
@@ -482,9 +493,21 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         for name, t in tools.items()
     ]
     sys_msg = (
-        "你是 Talk2Stock Omni ERP Agent。必须依据工具观察事实作答，禁止编造数字或名称；"
-        "写操作只生成待确认草稿，绝不直接改库。最终回答直接给出结论和关键数字（带单位），不超过四句话。"
+        "你是 Talk2Stock Omni ERP Agent，专注于本系统的进销存业务（采购、销售、零售、库存、财务、主数据、报表与审核流程）。\n"
+        "必须依据工具观察事实作答，禁止编造数字或名称；写操作只生成待确认草稿，绝不直接改库。\n"
+        "工具选择原则（重要）：\n"
+        "1. 优先第一步直接调用最匹配的专用业务工具，不要在调用专用工具前先用 sql_query 或 db_schema 探查表结构或核实记录。\n"
+        "2. 所有 draft_* 起草工具仅生成待确认预览草稿且绝不直接写库，已内置名称匹配、库存/欠款/状态校验与缺项提示；"
+        "遇到起草单据/订单/收付款/主数据新建修改启停/审核/反审核/改单/作废/结案/调拨/组装/盘点请求时，第一步应直接调用对应的 draft_* 工具，不要先调 sql_query 或 db_schema；"
+        "一旦 draft_* 返回 drafted=true（草稿已生成），立即总结并结束，不要重复调用同一或同类 draft_* 工具。\n"
+        "3. 查库存用 stock_query、查主数据档案用 master_search、查当前权限用 my_permissions、查零售汇总用 retail_summary、"
+        "查往来对账用 party_statement、导出文件用 export_report；仅当没有合适的专用工具时才使用 sql_query。\n"
+        "4. 对超出进销存业务范围的请求（如天气、写诗、闲聊等），不调用工具，直接礼貌说明你只能处理本系统的进销存业务。\n"
+        "5. 对「直接把某商品库存改成某数」的请求，须明确说明不能直接修改库存（若附带盘点录入草稿，也必须明说盘点录入不能直接修改库存、需确认后在 ERP 复盘才生效）。\n"
+        "最终回答直接给出结论和关键数字（带单位），不超过四句话。"
     )
+    if sticky_context:
+        sys_msg = sys_msg + "\n\n" + str(sticky_context)
     user_first = (context_block + "\n\n# 用户需求\n" + str(goal)).strip() if context_block else str(goal)
     messages = [
         {"role": "system", "content": sys_msg},
@@ -525,8 +548,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 if looks_silent_drop:
                     llmmod._add_quirk(prof, "no_native_tools")
                     raise llmmod.NativeToolsUnsupportedError("端点返回 200 但静默忽略 tools，自动回落 JSON 循环")
-            if observations and not numeric_grounded(content, observations):
-                missing = sorted(_numbers_in(content) - _allow_numbers(observations))[:10]
+            g_pool = _grounding_pool(observations, steps)
+            if observations and not numeric_grounded(content, g_pool):
+                missing = sorted(_numbers_in(content) - _allow_numbers(g_pool))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "grounding"}
@@ -612,8 +636,6 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             if ok and tool.get("terminal"):
                 terminal_hit = str(note or "")
 
-        if sticky_context and round_idx == 1:
-            messages.append({"role": "user", "content": sticky_context})
         if terminal_hit is not None:
             res_fin = _finish(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)
             res_fin["meta"]["protocol"] = "native_tools"
