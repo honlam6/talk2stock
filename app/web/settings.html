@@ -73,7 +73,7 @@
     </div>
     <div class="grid">
       <div class="field"><label>单轮注入工具上限（8–32）</label>
-        <input id="o_max_tools" type="number" min="8" max="32" value="16">
+        <input id="o_max_tools" type="number" min="8" max="32" value="12">
       </div>
       <div class="field"><label>主动巡检调度器</label>
         <label style="display:flex;align-items:center;gap:8px;padding-top:8px;cursor:pointer">
@@ -244,7 +244,7 @@ async function renderOmni() {
   $('#o_l2').checked = lvls.includes('L2');
   $('#o_l3').checked = !!o.allow_l3_admin;
   $('#o_native').value = o.native_tools || 'auto';
-  $('#o_max_tools').value = o.max_tools_injected || 16;
+  $('#o_max_tools').value = o.max_tools_injected || 12;
   $('#o_sched').checked = !!o.scheduler;
   try {
     const st = await api('/api/v2/omni/status');
@@ -268,7 +268,7 @@ $('#omniSave').onclick = async () => {
         write_levels: levels,
         allow_l3_admin: $('#o_l3').checked,
         native_tools: $('#o_native').value,
-        max_tools_injected: num($('#o_max_tools').value) || 16,
+        max_tools_injected: num($('#o_max_tools').value) || 12,
         scheduler: $('#o_sched').checked,
       },
     });

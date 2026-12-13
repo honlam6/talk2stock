@@ -86,7 +86,7 @@ DEFAULTS = {
             "daily_brief",
             "monthly_reconcile",
         ],
-        "max_tools_injected": 16,
+        "max_tools_injected": 12,
         "l3_batch_threshold": 5,
         "webhooks": [],
     },
