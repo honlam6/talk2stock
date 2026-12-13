@@ -149,7 +149,7 @@ def _draft_action_ret(action, ctx, desc_word):
         },
         "required": ["items"],
     },
-    examples=["向华南原料厂下采购订单 500 公斤 PET 颗粒", "新建一张请购单"],
+    examples=["向华南原料厂下采购订单 500 公斤 PET 颗粒", "新建一张请购单", "起草采购订单向供应商订货"],
 )
 def _draft_purchase_order(args, ctx):
     from ..actions import bill as billact
@@ -158,4 +158,141 @@ def _draft_purchase_order(args, ctx):
         p["biz"] = "purchase_order" if p.get("party") else "purchase_apply"
     action = billact.resolve_bill_create(p, ctx.erp)
     return _draft_action_ret(action, ctx, action["title"])
+
+
+def _order_fulfilled_qty_map(order_number, down_sub, erp):
+    """查询指定订单已转下游单据的履约数量映射 {material_id_or_name: fulfilled_qty}。"""
+    if hasattr(erp, "order_fulfilled_map"):
+        return erp.order_fulfilled_map(order_number, down_sub) or {}
+    t = ledgermod.tenant_subquery()
+    sql = (
+        "SELECT di.material_id, m.name AS material, "
+        "SUM(IFNULL(di.oper_number, 0)) AS done_qty "
+        "FROM jsh_depot_head h "
+        "JOIN jsh_depot_item di ON di.header_id=h.id AND IFNULL(di.delete_flag,'0')!='1' "
+        "LEFT JOIN jsh_material m ON m.id=di.material_id "
+        f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.tenant_id={t} "
+        f"AND h.sub_type='{_esc(down_sub)}' AND h.link_number='{_esc(order_number)}' "
+        "GROUP BY di.material_id, m.name"
+    )
+    out = {}
+    try:
+        for r in dbmod._run(sql, limit=200)["rows"]:
+            q = float(r.get("done_qty") or 0)
+            if r.get("material_id") is not None:
+                out[int(r["material_id"])] = q
+            if r.get("material"):
+                out[str(r["material"]).strip()] = q
+    except Exception:
+        pass
+    return out
+
+
+@register_tool(
+    name="draft_order_to_bill", domain="purchase", risk="L1", read_only=False,
+    desc="按已审核采购订单转采购入库单，或按已审核销售订单转销售出库单（自动扣减已履约数量并校验不超转，带 link_number；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "order_number": {"type": "string", "description": "上游采购订单号或销售订单号"},
+            "items": {
+                "type": "array",
+                "description": "可选：指定本次转换明细 [{name, qty, unit?, price?}]；省略则按全部未履约数量转换",
+            },
+            "depot": {"type": "string", "description": "出入库仓库，可选"},
+            "remark": {"type": "string", "description": "备注，可选"},
+        },
+        "required": ["order_number"],
+    },
+    examples=[
+        "把采购订单 CGDD001 剩余未到货商品转为采购入库单",
+        "按销售订单 XSDD001 转销售出库草稿",
+        "订单 CGDD002 部分到货转入库 50 瓶",
+    ],
+)
+def _draft_order_to_bill(args, ctx):
+    from ..actions import bill as billact
+    a = args or {}
+    order_no = str(a.get("order_number") or "").strip()
+    if not order_no:
+        return {"error": "请提供上游订单编号 order_number"}, None
+    erp = ctx.erp
+    det = erp.bill_detail_by_number(order_no) if (erp and hasattr(erp, "bill_detail_by_number")) else None
+    if not det or not det.get("head"):
+        return {"error": f"未找到订单 {order_no}"}, None
+    head = det["head"]
+    sub_type = str(head.get("subType") or head.get("sub_type") or "").strip()
+    if sub_type == "采购订单":
+        target_biz, down_sub = "purchase_in", "采购"
+    elif sub_type == "销售订单":
+        target_biz, down_sub = "sale_out", "销售"
+    else:
+        return {"error": f"单据 {order_no} 类型为「{sub_type}」，仅采购订单或销售订单支持转单"}, None
+
+    st = str(head.get("status") or "")
+    if st not in ("1", "3"):
+        return {"error": f"订单 {order_no} 当前状态为 {st}，仅已审核（status=1）或部分完成（status=3）的订单可转入库/出库"}, None
+
+    ord_items = list(det.get("items") or [])
+    if not ord_items:
+        return {"error": f"订单 {order_no} 没有可转换的商品明细"}, None
+
+    done_map = _order_fulfilled_qty_map(order_no, down_sub, erp)
+    pending_by_name = {}
+    default_items = []
+    for it in ord_items:
+        name = str(it.get("name") or it.get("materialName") or it.get("material") or "").strip()
+        mid = it.get("materialId") or it.get("material_id")
+        ord_qty = float(it.get("operNumber") or it.get("qty") or 0)
+        done_qty = float(done_map.get(int(mid), done_map.get(name, 0.0))) if mid is not None else float(done_map.get(name, 0.0))
+        rem = round(max(ord_qty - done_qty, 0.0), 3)
+        unit = str(it.get("unit") or it.get("materialUnit") or "个").strip()
+        price = float(it.get("unitPrice") or it.get("price") or 0)
+        pending_by_name[name] = {"pending": rem, "unit": unit, "price": price, "depot": it.get("depotName") or ""}
+        if rem > 0:
+            default_items.append({"name": name, "qty": rem, "unit": unit, "price": price})
+
+    req_items = a.get("items")
+    final_items = []
+    if req_items:
+        for req in req_items:
+            rname = str(req.get("name") or "").strip()
+            rqty = float(req.get("qty") or 0)
+            info = pending_by_name.get(rname)
+            if not info:
+                return {"error": f"商品「{rname}」不在订单 {order_no} 明细中"}, None
+            if rqty <= 0:
+                return {"error": f"商品「{rname}」转换数量必须大于 0"}, None
+            if rqty > info["pending"] + 1e-6:
+                return {"error": f"商品「{rname}」转换数量 {rqty} 超过订单未履约数量 {info['pending']}"}, None
+            final_items.append({
+                "name": rname,
+                "qty": rqty,
+                "unit": str(req.get("unit") or info["unit"]),
+                "price": float(req["price"]) if req.get("price") is not None else info["price"],
+            })
+    else:
+        final_items = default_items
+
+    if not final_items:
+        return {"error": f"订单 {order_no} 已全部履约完成，无可转剩余数量"}, None
+
+    party = str(head.get("organName") or head.get("party") or "").strip()
+    if not party and head.get("organId") and hasattr(erp, "suppliers"):
+        ptype = "供应商" if target_biz == "purchase_in" else "客户"
+        for s in (erp.suppliers(ptype) or []):
+            if str(s.get("id")) == str(head.get("organId")):
+                party = str(s.get("supplier") or "")
+                break
+    payload = {
+        "biz": target_biz,
+        "party": party,
+        "depot": str(a.get("depot") or "").strip(),
+        "link_number": order_no,
+        "remark": str(a.get("remark") or f"由订单 {order_no} 转单生成"),
+        "items": final_items,
+    }
+    action = billact.resolve_bill_create(payload, erp)
+    return _draft_action_ret(action, ctx, f"订单转{action['title']}")
+
 

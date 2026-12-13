@@ -15,6 +15,7 @@ BIZ_LABEL_EXTENDED = dict(draftmod.BIZ_LABEL, **{
     "allocation_out": "调拨出库",
     "assemble": "组装单",
     "disassemble": "拆卸单",
+    "stocktake": "盘点录入单",
 })
 
 
@@ -50,8 +51,11 @@ def resolve_bill_create(payload, erp=None):
         elif biz not in ("retail_out", "retail_back"):
             errors.append(f"缺少{party_type}名称")
 
-    depot_name = str(p.get("depot") or "").strip() or erp.default_depot_name(direction)
-    drow, _ = erp.find_depot(depot_name)
+    raw_depot = str(p.get("depot") or "").strip()
+    if biz == "stocktake" and not raw_depot:
+        errors.append("盘点录入单必须指定仓库（depot）")
+    depot_name = raw_depot or erp.default_depot_name(direction)
+    drow, _ = erp.find_depot(depot_name) if depot_name else (None, "none")
     to_depot_name = str(p.get("to_depot") or "").strip()
     to_drow = None
     if biz == "allocation_out":
@@ -72,13 +76,17 @@ def resolve_bill_create(payload, erp=None):
     mtypes = set()
     for idx, it in enumerate(raw_items, 1):
         name = str(it.get("name") or "").strip()
-        qty = _num(it.get("qty"))
+        raw_actual = it.get("actual_qty") if it.get("actual_qty") is not None else it.get("qty")
+        qty = _num(raw_actual, default=-1.0 if biz == "stocktake" else 0.0)
         price = _num(it.get("price"))
         unit = str(it.get("unit") or "个").strip()
         m_type = str(it.get("m_type") or "").strip()
         if not name:
             errors.append(f"第{idx}行缺少商品名称")
-        if qty <= 0:
+        if biz == "stocktake":
+            if raw_actual is None or qty < 0:
+                errors.append(f"第{idx}行必须提供有效的实盘数量（actual_qty ≥ 0）")
+        elif qty <= 0:
             errors.append(f"第{idx}行数量必须大于 0")
         if price < 0:
             errors.append(f"第{idx}行单价不能为负")
@@ -91,7 +99,18 @@ def resolve_bill_create(payload, erp=None):
             warnings.append(f"商品「{name}」有多个同名规格，请确认")
         elif not mrow and name:
             warnings.append(f"将新建商品：{name}（{unit}）")
-        if direction == "out" and mrow and drow:
+        book_qty = None
+        if biz == "stocktake" and mrow and drow and qty >= 0:
+            st = erp.stock(mrow["id"], drow["id"])
+            book_qty = round(_num(st), 3) if st is not None else 0.0
+            diff_qty = round(qty - book_qty, 3)
+            if diff_qty > 0:
+                warnings.append(f"「{name}」账面 {book_qty}，实盘 {qty}，盘盈 +{diff_qty}")
+            elif diff_qty < 0:
+                warnings.append(f"「{name}」账面 {book_qty}，实盘 {qty}，盘亏 {diff_qty}")
+            else:
+                warnings.append(f"「{name}」账面 {book_qty}，实盘 {qty}，账实相符（差异 0）")
+        elif direction == "out" and mrow and drow:
             st = erp.stock(mrow["id"], drow["id"])
             row_cmp_qty = qty
             if hasattr(erp, "unit_group_by_id") and hasattr(erp, "unit_allowed"):
@@ -100,15 +119,21 @@ def resolve_bill_create(payload, erp=None):
                     row_cmp_qty = round(qty * erp.unit_ratio(grp, unit), 6)
             if st is not None and _num(st) < row_cmp_qty:
                 warnings.append(f"「{name}」当前库存 {st}，本次出 {row_cmp_qty}，将产生负库存")
-        amt = round(qty * price, 2)
+        amt = round(max(qty, 0.0) * price, 2)
         total += amt
-        resolved_items.append({
+        item_obj = {
             "name": name, "qty": qty, "unit": unit, "price": price, "amount": amt,
             "material_id": mrow.get("id") if mrow else None,
             "m_type": m_type,
             "sn_list": str(it.get("sn_list") or ""),
             "batch_number": str(it.get("batch_number") or ""),
-        })
+        }
+        if biz == "stocktake":
+            item_obj["actual_qty"] = qty
+            item_obj["book_qty"] = book_qty
+            if book_qty is not None:
+                item_obj["diff_qty"] = round(qty - book_qty, 3)
+        resolved_items.append(item_obj)
 
     if biz in ("assemble", "disassemble") and not ("组合件" in mtypes and "普通子件" in mtypes):
         errors.append(f"{BIZ_LABEL_EXTENDED[biz]}必须至少包含 1 行组合件和 1 行普通子件")
@@ -118,25 +143,39 @@ def resolve_bill_create(payload, erp=None):
             "sales" if biz.startswith("sale") else "inventory"
         )
     )
+    acc_id = p.get("account_id")
+    acc_name = str(p.get("account") or "").strip()
+    if not acc_id and acc_name and hasattr(erp, "accounts"):
+        for a in (erp.accounts() or []):
+            if str(a.get("name") or "").strip() == acc_name:
+                acc_id = a.get("id")
+                break
+        if not acc_id:
+            errors.append(f"未找到结算账户：{acc_name}")
+
     normalized = {
         "biz": biz, "party": party_name, "depot": depot_name, "to_depot": to_depot_name,
         "oper_time": p.get("oper_time") or time.strftime("%Y-%m-%d %H:%M:%S"),
         "pay_type": p.get("pay_type") or ("现付" if direction == "in" else "现收"),
         "pay_amount": p.get("pay_amount"),
         "deposit": _num(p.get("deposit")),
-        "account_id": p.get("account_id"),
+        "account_id": acc_id,
         "link_number": str(p.get("link_number") or ""),
         "link_apply": str(p.get("link_apply") or ""),
         "remark": str(p.get("remark") or ""),
-        "status": str(p.get("status") or "1"),
+        "status": str(p.get("status") or ("0" if biz == "stocktake" else "1")),
         "items": resolved_items,
     }
     label = BIZ_LABEL_EXTENDED.get(biz, biz)
     summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · {len(resolved_items)}行 · 合计 {round(total, 2)} 元"
+    rev_hint = ""
+    if biz == "stocktake":
+        warnings.append("jshERP 盘点为两段式流程：本单为「盘点录入」草稿（不直接改库存），确认后请到 jshERP 页面完成「盘点复盘」生效")
+        rev_hint = "盘点录入为两段式第一阶段，不直接扣减库存；提交后请到 jshERP 页面完成「盘点复盘」，未审核单可直接作废删除"
     return make_action_draft(
         "bill.create", domain, "L1", f"起草{label}", normalized,
         target={"biz": biz, "organ_id": organ_id, "depot_id": drow.get("id") if drow else None},
-        summary=summary, warnings=warnings, errors=errors,
+        summary=summary, warnings=warnings, errors=errors, reverse_hint=rev_hint,
     )
 
 

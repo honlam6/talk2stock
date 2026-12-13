@@ -100,7 +100,7 @@ def _draft_master_create(args, ctx):
         },
         "required": ["entity", "id", "changes"],
     },
-    examples=["把可乐的备注改一下", "修改永辉超市的联系电话"],
+    examples=["把可乐的备注改一下", "修改永辉超市的联系电话", "更新供应商档案的联系人信息"],
 )
 def _draft_master_update(args, ctx):
     from .. import actions as actmod
@@ -129,7 +129,7 @@ def _draft_master_update(args, ctx):
         },
         "required": ["entity", "id", "enabled"],
     },
-    examples=["停用老仓库", "重新启用某个停用的客户档案"],
+    examples=["停用老仓库", "重新启用某个停用的客户档案", "把不再合作的供应商档案停用"],
 )
 def _draft_master_toggle(args, ctx):
     from .. import actions as actmod

@@ -19,7 +19,7 @@ def _esc(s):
         },
         "required": ["number"],
     },
-    examples=["查看单号 XSCK001 的明细", "这张单据现在是什么审核状态"],
+    examples=["查看单号 XSCK001 的明细", "这张单据现在是什么审核状态", "查一下单据详情和明细行"],
 )
 def _bill_detail(args, ctx):
     num = str((args or {}).get("number") or "").strip()
@@ -74,31 +74,6 @@ def _bill_detail(args, ctx):
     return {"error": f"未找到单号 {num}"}, None
 
 
-@register_tool(
-    name="system_logs", domain="system", risk="L0", read_only=True,
-    desc="查询 jshERP 最近系统操作日志",
-    args_schema={
-        "type": "object",
-        "properties": {"limit": {"type": "integer", "description": "默认20"}},
-    },
-    examples=["查看系统操作日志", "谁最近登录或改过单据"],
-)
-def _system_logs(args, ctx):
-    limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
-    t = ledgermod.tenant_subquery()
-    sql = (
-        "SELECT l.operation, l.content, DATE_FORMAT(l.create_time,'%Y-%m-%d %H:%i:%s') AS create_time, "
-        "IFNULL(u.username,'') AS operator "
-        "FROM jsh_log l LEFT JOIN jsh_user u ON u.id=l.user_id "
-        f"WHERE l.tenant_id={t} ORDER BY l.create_time DESC LIMIT {limit}"
-    )
-    try:
-        rows = dbmod._run(sql, limit=limit)["rows"]
-        return {"count": len(rows), "logs": rows}, f"查到最近 {len(rows)} 条系统操作日志。"
-    except Exception as e:
-        return {"error": f"日志查询失败：{str(e)[:120]}"}, None
-
-
 def _wrap_wf_draft(action, ctx):
     from .. import actions as actmod
     prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
@@ -125,7 +100,7 @@ def _wrap_wf_draft(action, ctx):
         },
         "required": ["number", "to_status"],
     },
-    examples=["把单据 XSCK001 审核通过", "反审核采购单 CGRK002"],
+    examples=["把单据 XSCK001 审核通过", "反审核采购单 CGRK002", "审核收款单 SK001"],
 )
 def _draft_bill_audit(args, ctx):
     from ..actions import workflow as wfact
@@ -144,7 +119,7 @@ def _draft_bill_audit(args, ctx):
         },
         "required": ["number", "changes"],
     },
-    examples=["把未审核单据 CGRK001 的备注改成加急"],
+    examples=["把未审核单据 CGRK001 的备注改成加急", "修改草稿单据 XSCK001 的说明", "改一下未审核入库单备注"],
 )
 def _draft_bill_update(args, ctx):
     from ..actions import bill as billact
@@ -163,7 +138,7 @@ def _draft_bill_update(args, ctx):
         },
         "required": ["number"],
     },
-    examples=["把采购订单 CGDD001 强制结案"],
+    examples=["把采购订单 CGDD001 强制结案", "关闭销售订单 XSDD001", "订单不再发货强制结案"],
 )
 def _draft_order_close(args, ctx):
     from ..actions import workflow as wfact
@@ -182,7 +157,7 @@ def _draft_order_close(args, ctx):
         },
         "required": ["number"],
     },
-    examples=["作废未审核单据 XSCK001", "删除财务草稿单 SK001"],
+    examples=["作废未审核单据 XSCK001", "删除财务草稿单 SK001", "把误录的未审单据作废删掉"],
 )
 def _draft_bill_void(args, ctx):
     from ..actions import workflow as wfact

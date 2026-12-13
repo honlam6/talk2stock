@@ -20,7 +20,7 @@ def _esc(s):
             "limit": {"type": "integer", "description": "默认20"},
         },
     },
-    examples=["本月销售毛利多少", "哪个商品利润最高"],
+    examples=["本月销售毛利多少", "哪个商品利润最高", "算一下各商品的销售成本和毛利"],
 )
 def _report_profit(args, ctx):
     month = str((args or {}).get("month") or "").strip()
@@ -75,7 +75,7 @@ def _report_profit(args, ctx):
             "limit": {"type": "integer", "description": "默认25"},
         },
     },
-    examples=["拉一份进销存汇总表", "各商品入库出库结存统计"],
+    examples=["拉一份进销存汇总表", "各商品入库出库结存统计", "查看期间入库出库数量汇总"],
 )
 def _report_inout_summary(args, ctx):
     limit = min(max(int((args or {}).get("limit") or 25), 1), 100)
@@ -107,7 +107,7 @@ def _report_inout_summary(args, ctx):
         "type": "object",
         "properties": {"top": {"type": "integer", "description": "默认10"}},
     },
-    examples=["大客户销售排行榜", "主要供应商采购排行"],
+    examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
 )
 def _report_party_rank(args, ctx):
     top = min(max(int((args or {}).get("top") or 10), 1), 30)
@@ -130,7 +130,7 @@ def _report_party_rank(args, ctx):
         },
         "required": ["headers", "rows"],
     },
-    examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载"],
+    examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载", "将数据导出为 CSV 文件"],
 )
 def _export_report(args, ctx):
     headers = list((args or {}).get("headers") or [])
@@ -142,3 +142,66 @@ def _export_report(args, ctx):
     else:
         out = exportmod.export_xlsx(headers, rows, filename=fname)
     return out, f"报表已导出为 {out['filename']}（共 {out['rows']} 行），下载地址：{out['download_url']}。"
+
+
+@register_tool(
+    name="report_official", domain="report", risk="L0", read_only=True,
+    desc="调用 jshERP 官方 14 张标准业务报表（账户统计/调拨明细/采购统计/客户对账/供应商对账/入库明细/出库明细/入库汇总/出库汇总/进销存统计/商品库存/零售统计/销售统计/库存预警），返回前 50 行与汇总行",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "report_key": {
+                "type": "string",
+                "enum": [
+                    "account_balance_report", "allocation_detail", "buy_in",
+                    "customer_statement", "supplier_statement",
+                    "in_detail", "out_detail", "in_summary", "out_summary",
+                    "in_out_stock", "material_stock", "retail_out", "sale_out", "stock_warning",
+                ],
+                "description": "官方报表标识 key",
+            },
+            "begin_date": {"type": "string", "description": "开始日期 YYYY-MM-DD，可选"},
+            "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD，可选"},
+            "depot": {"type": "string", "description": "仓库名称，可选"},
+            "party": {"type": "string", "description": "往来单位名称，可选"},
+            "material": {"type": "string", "description": "商品关键词，可选"},
+        },
+        "required": ["report_key"],
+    },
+    examples=[
+        "拉一份官方采购统计报表",
+        "查官方销售统计和零售统计报表",
+        "看 jshERP 官方入库明细和出库汇总报表",
+        "查官方商品库存报表与库存预警报表",
+        "拉官方账户统计和调拨明细报表",
+        "查官方客户对账和供应商对账报表",
+    ],
+)
+def _report_official(args, ctx):
+    a = args or {}
+    rkey = str(a.get("report_key") or "").strip()
+    erp = ctx.erp
+    if erp is None or not hasattr(erp, "official_report"):
+        return {"error": "ERP 客户端不支持官方报表查询"}, None
+    res = erp.official_report(
+        rkey,
+        begin_date=str(a.get("begin_date") or "").strip(),
+        end_date=str(a.get("end_date") or "").strip(),
+        depot=str(a.get("depot") or "").strip(),
+        party=str(a.get("party") or "").strip(),
+        material=str(a.get("material") or "").strip(),
+        page_size=50,
+    )
+    if not res.get("ok"):
+        return {"error": res.get("error") or f"官方报表 {rkey} 查询失败"}, None
+    rows = (res.get("rows") or [])[:50]
+    out = {
+        "report_key": rkey,
+        "title": res.get("title", rkey),
+        "total": res.get("total", len(rows)),
+        "returned": len(rows),
+        "rows": rows,
+        "summary": res.get("summary") or {},
+    }
+    return out, f"官方报表「{out['title']}」共 {out['total']} 条记录（已返回前 {len(rows)} 行）。"
+

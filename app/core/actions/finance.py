@@ -61,7 +61,7 @@ def resolve_finance_create(payload, erp=None):
     if not raw_rows and _num(p.get("amount")) > 0:
         raw_rows = [{
             "eachAmount": _num(p.get("amount")),
-            "billNumber": str(p.get("target_bill_no") or ""),
+            "billNumber": str(p.get("source_number") or p.get("target_bill_no") or ""),
             "inOutItemId": p.get("in_out_item_id"),
             "accountId": p.get("to_account_id"),
             "remark": str(p.get("remark") or ""),
@@ -76,8 +76,29 @@ def resolve_finance_create(payload, erp=None):
         if ea <= 0:
             errors.append(f"第{idx}行金额必须大于 0")
         row_out = {"eachAmount": ea, "remark": str(r.get("remark") or p.get("remark") or "")}
-        if r.get("billNumber"):
-            row_out["billNumber"] = str(r["billNumber"]).strip()
+        src_no = str(r.get("source_number") or r.get("billNumber") or "").strip()
+        if src_no:
+            row_out["billNumber"] = src_no
+            if ftype in ("money_in", "money_out") and hasattr(erp, "bill_detail_by_number"):
+                det = erp.bill_detail_by_number(src_no)
+                if det and det.get("head"):
+                    hd = det["head"]
+                    if hd.get("id"):
+                        row_out["billId"] = int(hd["id"])
+                    # 校验核销金额不超过源单未结金额
+                    unpaid = None
+                    if hd.get("unpaid") is not None:
+                        unpaid = round(_num(hd.get("unpaid")), 2)
+                    elif hd.get("totalPrice") is not None:
+                        gross = abs(_num(hd.get("discountLastMoney") or hd.get("totalPrice")))
+                        paid = abs(_num(hd.get("changeAmount"))) + abs(_num(hd.get("finishDebt")))
+                        unpaid = round(max(gross - paid, 0.0), 2)
+                    if unpaid is not None:
+                        row_out["needDebt"] = unpaid
+                        if ea > unpaid + 0.01:
+                            errors.append(f"第{idx}行核销金额 {ea} 超过源单 {src_no} 未结金额 {unpaid}")
+                elif r.get("source_number"):
+                    errors.append(f"第{idx}行未找到待核销源单：{src_no}")
         if r.get("inOutItemId"):
             row_out["inOutItemId"] = int(r["inOutItemId"])
         if ftype in ("giro", "advance_in"):

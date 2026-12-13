@@ -132,7 +132,11 @@ def run_live_erp():
         ("report_profit", {}),
         ("report_inout_summary", {}),
         ("report_party_rank", {}),
+        ("report_official", {"report_key": "buy_in"}),
+        ("report_official", {"report_key": "sale_out"}),
         ("system_logs", {"limit": 5}),
+        ("system_messages", {"limit": 5}),
+        ("my_permissions", {}),
     ]
     ro_ok, ro_fail = 0, []
     for name, args in ro_checks:
@@ -188,6 +192,7 @@ def run_live_erp():
         ("allocation_out", None, [make_row(mat1, dep1, extra={"anotherDepotId": dep2["id"]})] if dep1["id"] != dep2["id"] else None),
         ("assemble", None, [make_row(mat1, dep1, extra={"mType": "组合件"}), make_row(mat2, dep1, extra={"mType": "普通子件"})]),
         ("disassemble", None, [make_row(mat1, dep1, extra={"mType": "组合件"}), make_row(mat2, dep1, extra={"mType": "普通子件"})]),
+        ("stocktake", None, [make_row(mat1, dep1, qty=10, price=0)]),
     ]
     bill_ok, bill_fail = 0, []
     for biz, oid, rows in bill_probes:
@@ -280,7 +285,7 @@ def run_live_erp():
             "# Omni v5 真 ERP 实盘探针报告",
             f"- L0 只读新工具：{ro_ok}/{len(ro_checks)} OK（失败：{ro_fail or '无'}）",
             f"- 权限解析：`uid={uid}`, `role_ids={pctx.role_ids}`, `depot_flag={pctx.depot_flag}`, `customer_flag={pctx.customer_flag}`",
-            f"- 新单据 CRUD+审核+反审核+删单：{bill_ok}/7 OK（失败：{bill_fail or '无'}）",
+            f"- 新单据 CRUD+审核+反审核+删单：{bill_ok}/{len(bill_probes)} OK（失败：{bill_fail or '无'}）",
             f"- 财务 6 类 CRUD+审核+反审核+删单：{fin_ok}/6 OK（失败：{fin_fail or '无'}）",
             f"- 主数据 CRUD+启停：{m_ok}/1 OK（失败：{m_fail or '无'}）",
         ]) + "\n")

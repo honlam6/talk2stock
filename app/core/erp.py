@@ -57,6 +57,7 @@ PREFIX_EXTENDED = dict(PREFIX, **{
     "组装单": "ZZD",
     "拆卸单": "CXD",
     "其它出库": "QTCK",
+    "盘点录入": "PDLR",
     "收款": "SK",
     "付款": "FK",
     "收入": "SR",
@@ -81,6 +82,25 @@ BILL_TYPES_EXTENDED = {
     "allocation_out":  ("出库", "调拨",     "",       "out", False, False, False),
     "assemble":        ("其它", "组装单",   "",       "in",  False, False, False),
     "disassemble":     ("其它", "拆卸单",   "",       "out", False, False, False),
+    "stocktake":       ("其它", "盘点录入", "",       "in",  False, False, False),
+}
+
+# 官方 14 张报表映射：report_key -> (中文名, REST路径, 默认固定参数)
+OFFICIAL_REPORTS = {
+    "account_balance_report": ("账户统计", "/account/listWithBalance", {}),
+    "allocation_detail":      ("调拨明细", "/depotHead/findAllocationDetail", {"subType": "调拨"}),
+    "buy_in":                 ("采购统计", "/depotItem/buyIn", {}),
+    "customer_statement":     ("客户对账", "/depotHead/getStatementAccount", {"supplierType": "客户"}),
+    "supplier_statement":     ("供应商对账", "/depotHead/getStatementAccount", {"supplierType": "供应商"}),
+    "in_detail":              ("入库明细", "/depotHead/findInOutDetail", {"type": "入库"}),
+    "out_detail":             ("出库明细", "/depotHead/findInOutDetail", {"type": "出库"}),
+    "in_summary":             ("入库汇总", "/depotHead/findInOutMaterialCount", {"type": "入库"}),
+    "out_summary":            ("出库汇总", "/depotHead/findInOutMaterialCount", {"type": "出库"}),
+    "in_out_stock":           ("进销存统计", "/depotItem/getInOutStock", {}),
+    "material_stock":         ("商品库存", "/material/getListWithStock", {"zeroStock": 0}),
+    "retail_out":             ("零售统计", "/depotItem/retailOut", {}),
+    "sale_out":               ("销售统计", "/depotItem/saleOut", {}),
+    "stock_warning":          ("库存预警", "/depotItem/findStockWarningCount", {}),
 }
 
 # ftype -> (jshERP_type, prefix, party_type, header_negative)
@@ -1469,6 +1489,111 @@ class JshERP:
         if j.get("code") == 200 and j.get("data"):
             return j["data"]
         raise ErpError(f"附件上传失败：{j.get('data') or j}")
+
+    def official_report(self, report_key, begin_date="", end_date="", depot="", party="", material="", page_size=50):
+        """调用 jshERP 官方 14 张报表 REST 接口，返回统一 {ok, report_key, title, total, rows, summary}。"""
+        if report_key not in OFFICIAL_REPORTS:
+            return {"ok": False, "error": f"不支持的官方报表：{report_key}"}
+        self.ensure_login()
+        title, path, fixed = OFFICIAL_REPORTS[report_key]
+        now_y = time.strftime("%Y")
+        bdate = str(begin_date or f"{now_y}-01-01").strip()
+        edate = str(end_date or time.strftime("%Y-%m-%d")).strip()
+        if len(bdate) == 10:
+            btime = bdate + " 00:00:00"
+        else:
+            btime = bdate
+        if len(edate) == 10:
+            etime = edate + " 23:59:59"
+        else:
+            etime = edate
+
+        depot_id = ""
+        if depot:
+            drow, _ = self.find_depot(depot)
+            if drow and drow.get("id"):
+                depot_id = str(drow["id"])
+        organ_id = ""
+        if party:
+            for pt in ("客户", "供应商", "会员"):
+                prow, _ = self.find_party(party, pt)
+                if prow and prow.get("id"):
+                    organ_id = str(prow["id"])
+                    break
+
+        ps = min(max(int(page_size or 50), 1), 100)
+        if report_key == "account_balance_report":
+            params = {"name": str(material or party or ""), "serialNo": ""}
+        else:
+            params = {"currentPage": 1, "pageSize": ps}
+            params.update(fixed)
+            if report_key in ("buy_in", "sale_out", "retail_out", "in_out_stock"):
+                params["beginTime"] = btime
+                params["endTime"] = etime
+                params["materialParam"] = str(material or "")
+                if depot_id:
+                    params["depotIds" if report_key == "in_out_stock" else "depotId"] = depot_id
+                if organ_id and report_key != "in_out_stock":
+                    params["organId"] = organ_id
+            elif report_key in ("customer_statement", "supplier_statement"):
+                params["beginTime"] = btime
+                params["endTime"] = etime
+                if organ_id:
+                    params["organId"] = organ_id
+            elif report_key in ("in_detail", "out_detail", "allocation_detail"):
+                params["number"] = ""
+                params["materialParam"] = str(material or "")
+                params["beginTime"] = btime
+                params["endTime"] = etime
+                params["remark"] = ""
+                if depot_id:
+                    params["depotId"] = depot_id
+                if organ_id and report_key != "allocation_detail":
+                    params["organId"] = organ_id
+            elif report_key in ("in_summary", "out_summary"):
+                params["materialParam"] = str(material or "")
+                params["beginTime"] = btime
+                params["endTime"] = etime
+                if depot_id:
+                    params["depotId"] = depot_id
+                if organ_id:
+                    params["organId"] = organ_id
+            elif report_key == "material_stock":
+                params["materialParam"] = str(material or "")
+                if depot_id:
+                    params["depotIds"] = depot_id
+            elif report_key == "stock_warning":
+                params["materialParam"] = str(material or "")
+                if depot_id:
+                    params["depotId"] = depot_id
+
+        qs = urllib.parse.urlencode(params)
+        j = self._req(f"{path}?{qs}")
+        if not isinstance(j, dict):
+            return {"ok": False, "error": "报表返回异常"}
+        if j.get("code") not in (200, None):
+            return {"ok": False, "error": str(j.get("data") or j.get("msg") or j)[:180]}
+        data = j.get("data")
+        if isinstance(data, dict):
+            rows = data.get("rows") or data.get("list") or []
+            total = data.get("total", len(rows))
+            summary = {k: v for k, v in data.items() if k not in ("rows", "list") and not isinstance(v, (list, dict))}
+        elif isinstance(data, list):
+            rows = data
+            total = len(rows)
+            summary = {}
+        else:
+            rows = j.get("rows") or []
+            total = j.get("total", len(rows))
+            summary = {}
+        return {
+            "ok": True,
+            "report_key": report_key,
+            "title": title,
+            "total": int(total or 0),
+            "rows": list(rows)[:50],
+            "summary": summary,
+        }
 
 
 _client = None
