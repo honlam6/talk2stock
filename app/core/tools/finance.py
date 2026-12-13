@@ -132,3 +132,39 @@ def _unpaid_bills(args, ctx):
         return {"count": len(rows), "total_unpaid": tot, "rows": rows[:30]}, f"共 {len(rows)} 张未结清欠款单，合计 {tot} 元。"
     except Exception as e:
         return {"error": f"欠款明细查询失败：{str(e)[:120]}"}, None
+
+
+@register_tool(
+    name="draft_finance", domain="finance", risk="L1", read_only=False,
+    desc="起草 6 类财务单据（收款/付款/收入/支出/转账/收预付款，支持按单号核销；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "ftype": {"type": "string", "description": "money_in|money_out|item_in|item_out|giro|advance_in"},
+            "party": {"type": "string", "description": "客户/供应商/会员名称（转账可空）"},
+            "account": {"type": "string", "description": "主结算账户名称"},
+            "amount": {"type": "number", "description": "金额（正数）"},
+            "target_bill_no": {"type": "string", "description": "核销关联的出入库单号，可空"},
+            "to_account_id": {"type": "integer", "description": "转账/收预付款的转入账户ID"},
+            "in_out_item_id": {"type": "integer", "description": "收支项目ID"},
+            "discount_money": {"type": "number", "description": "优惠金额，可空"},
+            "remark": {"type": "string"},
+            "rows": {"type": "array", "description": "多行财务明细，可选"},
+        },
+        "required": ["ftype"],
+    },
+    examples=["收永辉超市货款 500 元", "给华南原料厂付 1000 元货款", "从基本户转账 2000 到微信账户", "记一笔水电费支出 300 元"],
+)
+def _draft_finance(args, ctx):
+    from .. import actions as actmod
+    from ..actions import finance as finact
+    action = finact.resolve_finance_create(args or {}, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "财务单起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
+           "needs_user_confirm": True}
+    return obs, f"已生成财务草稿（待人工确认）：{prep['action']['summary']}。", extra
+

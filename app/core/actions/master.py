@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""主数据新建（L1）与修改（L2，带 before 快照与 diff）ActionDraft。"""
+from ..erp import get_client
+from .base import compute_diff, make_action_draft
+
+ENTITY_LABELS = {
+    "material": "商品",
+    "supplier": "往来单位",
+    "depot": "仓库",
+    "account": "结算账户",
+    "person": "经手人",
+    "in_out_item": "收支项目",
+    "unit": "计量单位",
+    "category": "商品分类",
+}
+
+
+def resolve_master_create(payload, erp=None):
+    p = dict(payload or {})
+    entity = str(p.get("entity") or "").strip().lower()
+    fields = dict(p.get("fields") or {})
+    errors = []
+    if entity not in ENTITY_LABELS:
+        errors.append(f"不支持的主数据实体：{entity}")
+    if entity == "supplier" and not fields.get("supplier"):
+        errors.append("往来单位必须提供名称（supplier）与类型（type=供应商/客户/会员）")
+    elif entity != "supplier" and not fields.get("name"):
+        errors.append(f"{ENTITY_LABELS.get(entity, entity)}必须提供名称（name）")
+    fields.pop("tenantId", None)
+    label = ENTITY_LABELS.get(entity, entity)
+    disp = fields.get("supplier") or fields.get("name") or ""
+    return make_action_draft(
+        "master.create", "master", "L1", f"新建{label}「{disp}」",
+        {"entity": entity, "fields": fields},
+        target={"entity": entity},
+        summary=f"新建{label}：{disp}", errors=errors,
+    )
+
+
+def resolve_master_update(payload, erp=None):
+    erp = erp or get_client()
+    p = dict(payload or {})
+    entity = str(p.get("entity") or "").strip().lower()
+    rid = p.get("id")
+    changes = dict(p.get("changes") or {})
+    changes.pop("tenantId", None)
+    reason = str(p.get("reason") or "修改主数据档案").strip()
+    if entity not in ENTITY_LABELS:
+        return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
+                                 errors=[f"不支持的主数据实体：{entity}"])
+    if not rid:
+        return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
+                                 errors=["修改主数据必须指定档案 id"])
+    before = erp.master_get(entity, int(rid)) if hasattr(erp, "master_get") else None
+    if not before:
+        return make_action_draft("master.update", "master", "L2", f"修改{ENTITY_LABELS[entity]}", p,
+                                 reason=reason, errors=[f"未找到 {entity} ID={rid}"])
+    after = dict(before, **changes)
+    after.pop("tenantId", None)
+    diff = compute_diff(before, after, fields=list(changes.keys()))
+    if not diff:
+        return make_action_draft("master.update", "master", "L2", f"修改{ENTITY_LABELS[entity]}", p,
+                                 before=before, reason=reason, errors=["未检测到任何变更字段"])
+    label = ENTITY_LABELS[entity]
+    disp = before.get("supplier") or before.get("name") or str(rid)
+    return make_action_draft(
+        "master.update", "master", "L2", f"修改{label}「{disp}」",
+        {"entity": entity, "id": int(rid), "fields": after},
+        target={"entity": entity, "id": int(rid)},
+        before=before, diff=diff, reason=reason,
+        summary=f"修改{label}「{disp}」（{len(diff)} 项变更）",
+    )
+
+
+def execute_master_action(action, erp):
+    kind = action.get("kind")
+    p = action.get("payload") or {}
+    if kind == "master.create":
+        return erp.master_create(p["entity"], p["fields"])
+    if kind == "master.update":
+        return erp.master_update(p["entity"], p["fields"])
+    return {"ok": False, "message": f"不支持的 master 操作：{kind}"}

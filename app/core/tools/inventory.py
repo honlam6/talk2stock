@@ -150,3 +150,66 @@ def _stock_warning_detail(args, ctx):
         return {"count": len(rows), "rows": rows}, f"按仓安全线预警共 {len(rows)} 项。"
     except Exception as e:
         return {"error": f"预警明细查询失败：{str(e)[:120]}"}, None
+
+
+@register_tool(
+    name="draft_transfer", domain="inventory", risk="L1", read_only=False,
+    desc="起草仓库调拨单（把商品从调出仓调拨到调入仓，只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "depot": {"type": "string", "description": "调出仓库"},
+            "to_depot": {"type": "string", "description": "调入仓库"},
+            "remark": {"type": "string"},
+            "items": {"type": "array", "description": "[{name, qty, unit, price?}]"},
+        },
+        "required": ["depot", "to_depot", "items"],
+    },
+    examples=["把 20 瓶可乐从原料仓调拨到成品仓", "新建调拨出库单"],
+)
+def _draft_transfer(args, ctx):
+    from .. import actions as actmod
+    from ..actions import bill as billact
+    p = dict(args or {}, biz="allocation_out")
+    action = billact.resolve_bill_create(p, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "调拨起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
+           "needs_user_confirm": True}
+    return obs, f"已生成调拨草稿（待人工确认）：{prep['action']['summary']}。", extra
+
+
+@register_tool(
+    name="draft_assemble", domain="inventory", risk="L1", read_only=False,
+    desc="起草组装单或拆卸单（含组合件与普通子件明细，只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "biz": {"type": "string", "description": "assemble（组装单）或 disassemble（拆卸单）"},
+            "depot": {"type": "string", "description": "仓库"},
+            "remark": {"type": "string"},
+            "items": {"type": "array", "description": "[{name, qty, unit, price, m_type:'组合件'|'普通子件'}]"},
+        },
+        "required": ["biz", "items"],
+    },
+    examples=["开一张组装单把零件组装成礼盒", "新建拆卸单"],
+)
+def _draft_assemble(args, ctx):
+    from .. import actions as actmod
+    from ..actions import bill as billact
+    p = dict(args or {})
+    if p.get("biz") not in ("assemble", "disassemble"):
+        p["biz"] = "assemble"
+    action = billact.resolve_bill_create(p, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "组装/拆卸起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
+           "needs_user_confirm": True}
+    return obs, f"已生成草稿（待人工确认）：{prep['action']['summary']}。", extra
+

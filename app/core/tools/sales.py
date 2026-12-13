@@ -92,3 +92,40 @@ def _retail_summary(args, ctx):
         return data, f"零售出库 {out_n} 张（{data['retail_out_amount']} 元），退货 {back_n} 张（{data['retail_back_amount']} 元），净额 {net} 元。"
     except Exception as e:
         return {"error": f"零售统计失败：{str(e)[:120]}"}, None
+
+
+@register_tool(
+    name="draft_sales_order", domain="sales", risk="L1", read_only=False,
+    desc="起草销售订单、零售出库单或零售退货单（支持订单转销售出库 link_number；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "biz": {"type": "string", "description": "sale_order | retail_out | retail_back | sale_out"},
+            "party": {"type": "string", "description": "客户或会员名称"},
+            "depot": {"type": "string", "description": "仓库名，可空"},
+            "deposit": {"type": "number", "description": "定金，可空"},
+            "link_number": {"type": "string", "description": "关联销售订单号，可空"},
+            "pay_type": {"type": "string", "description": "现收/预付款/挂账"},
+            "remark": {"type": "string"},
+            "items": {"type": "array", "description": "[{name, qty, unit, price}]"},
+        },
+        "required": ["items"],
+    },
+    examples=["给永辉下销售订单 100 瓶可乐", "开一张零售出库单 2 瓶可乐", "按销售订单 XSDD001 转销售出库"],
+)
+def _draft_sales_order(args, ctx):
+    from .. import actions as actmod
+    from ..actions import bill as billact
+    p = dict(args or {})
+    if p.get("biz") not in ("sale_order", "retail_out", "retail_back", "sale_out"):
+        p["biz"] = "sale_order"
+    action = billact.resolve_bill_create(p, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "起草校验失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
+           "needs_user_confirm": True}
+    return obs, f"已生成草稿（待人工确认）：{prep['action']['summary']}。", extra
+

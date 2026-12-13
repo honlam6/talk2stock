@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""ActionDraft 解析/执行契约单测（14 类单据、6 类财务、主数据、流转与权限约束）。"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+APP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
+from core import actions as actmod  # noqa: E402
+from core import config as cfgmod  # noqa: E402
+from core import erp as erpmod  # noqa: E402
+from core import gate as gatemod  # noqa: E402
+from core import perms  # noqa: E402
+
+
+class _FakeOmniErp(object):
+    def __init__(self):
+        self.calls = []
+        self.bills_by_no = {
+            "XSCK001": {"id": 101, "number": "XSCK001", "status": "0", "totalPrice": 100, "remark": "orig"},
+            "XSCK002": {"id": 102, "number": "XSCK002", "status": "1", "totalPrice": 200, "remark": "audited"},
+        }
+        self.masters = {"supplier": {5: {"id": 5, "supplier": "永辉超市", "telephone": "13800000000"}}}
+
+    def ensure_login(self):
+        return True
+
+    def price_tax_flag(self):
+        return False
+
+    def default_account_id(self, preferred=None):
+        return preferred or 25
+
+    def default_depot_name(self, direction="in"):
+        return "原料仓" if direction == "in" else "成品仓"
+
+    def find_party(self, name, ptype):
+        return {"id": 5, "supplier": name}, "exact"
+
+    def ensure_party(self, name, ptype):
+        return {"id": 5, "supplier": name}, False
+
+    def find_depot(self, name):
+        ids = {"原料仓": 1, "成品仓": 2}
+        return {"id": ids.get(name, 3), "name": name}, "exact"
+
+    def ensure_depot(self, name):
+        return self.find_depot(name)[0], False
+
+    def find_material(self, name):
+        return {"id": 10, "name": name, "unit": "瓶", "barCode": "BC10"}, "exact"
+
+    def material_by_id(self, mid):
+        return {"id": mid, "name": "可乐", "unit": "瓶", "barCode": "BC10"}
+
+    def ensure_material(self, name, unit="个"):
+        return {"id": 10, "name": name, "unit": unit, "barCode": "BC10"}, False
+
+    def material_barcode(self, mid, unit="个"):
+        return "BC10"
+
+    def stock(self, mid, did=None):
+        return 100
+
+    def accounts(self):
+        return [{"id": 25, "name": "基本户"}, {"id": 26, "name": "微信账户"}]
+
+    def in_out_items(self):
+        return [{"id": 7, "name": "货款"}]
+
+    def _req(self, path, method="GET", body=None):
+        self.calls.append((method, path, body))
+        if "/sequence/buildNumber" in path:
+            return {"code": 200, "data": {"defaultNumber": "AUTO001"}}
+        return {"code": 200, "data": {"ok": True}}
+
+    def invalidate(self, prefix=""):
+        pass
+
+    def create_bill_v2(self, *a, **kw):
+        return erpmod.JshERP.create_bill_v2(self, *a, **kw)
+
+    def create_financial(self, *a, **kw):
+        return erpmod.JshERP.create_financial(self, *a, **kw)
+
+    def set_bill_status(self, ids, status):
+        return erpmod.JshERP.set_bill_status(self, ids, status)
+
+    def delete_bill(self, hid):
+        return erpmod.JshERP.delete_bill(self, hid)
+
+    def bill_detail_by_number(self, number):
+        h = self.bills_by_no.get(number)
+        return {"head": dict(h), "items": []} if h else None
+
+    def master_get(self, ent, rid):
+        return dict((self.masters.get(ent) or {}).get(rid) or {}) or None
+
+    def master_update(self, ent, body):
+        self.calls.append(("PUT", f"/{ent}/update", body))
+        return {"ok": True, "entity": ent, "id": body.get("id")}
+
+
+class TestActionsV2(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self._old = cfgmod.DATA_DIR
+        cfgmod.DATA_DIR = self._td.name
+        gatemod._KEY_CACHE.clear()
+        self.erp = _FakeOmniErp()
+        self.admin_ctx = perms.PermissionContext(login="admin", role="admin")
+        self.omni_cfg = {"enabled": True, "write_levels": ["L1", "L2"], "allow_l3_admin": True,
+                         "domains": ["purchase", "sales", "retail", "inventory", "finance", "master", "workflow"]}
+
+    def tearDown(self):
+        cfgmod.DATA_DIR = self._old
+        gatemod._KEY_CACHE.clear()
+        self._td.cleanup()
+
+    def test_money_out_rows_must_be_positive_while_header_negative(self):
+        action = actmod.resolve_action("finance.create", {
+            "ftype": "money_out", "party": "华南原料厂", "amount": 800,
+            "account": "基本户", "target_bill_no": "CGRK001",
+        }, erp=self.erp)
+        prep = actmod.prepare_action(action, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep["ok"], prep.get("message"))
+        res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                    role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(res["ok"])
+        post = [c for c in self.erp.calls if c[0] == "POST" and "addAccountHeadAndDetail" in c[1]][-1]
+        info = json.loads(post[2]["info"])
+        rows = json.loads(post[2]["rows"])
+        self.assertEqual(info["type"], "付款")
+        self.assertEqual(info["totalPrice"], -800.0)
+        self.assertEqual(info["changeAmount"], -800.0)
+        self.assertEqual(rows[0]["eachAmount"], 800.0)   # 绝不能传负数
+        self.assertEqual(rows[0]["billNumber"], "CGRK001")
+        self.assertNotIn("tenantId", info)
+
+    def test_giro_rejects_same_account(self):
+        action = actmod.resolve_action("finance.create", {
+            "ftype": "giro", "account": "基本户", "to_account_id": 25, "amount": 100,
+        }, erp=self.erp)
+        self.assertTrue(any("不能相同" in e for e in action["errors"]))
+
+    def test_allocation_rejects_same_depot_and_executes_when_valid(self):
+        bad = actmod.resolve_action("bill.create", {
+            "biz": "allocation_out", "depot": "原料仓", "to_depot": "原料仓",
+            "items": [{"name": "可乐", "qty": 5, "price": 2}],
+        }, erp=self.erp)
+        self.assertTrue(any("不能相同" in e for e in bad["errors"]))
+
+        good = actmod.resolve_action("bill.create", {
+            "biz": "allocation_out", "depot": "原料仓", "to_depot": "成品仓",
+            "items": [{"name": "可乐", "qty": 5, "price": 2}],
+        }, erp=self.erp)
+        prep = actmod.prepare_action(good, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep["ok"], prep.get("message"))
+        res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                    role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(res["ok"])
+        post = [c for c in self.erp.calls if c[0] == "POST" and "addDepotHeadAndDetail" in c[1]][-1]
+        info = json.loads(post[2]["info"])
+        rows = json.loads(post[2]["rows"])
+        self.assertEqual(info["subType"], "调拨")
+        self.assertEqual(rows[0]["depotId"], 1)
+        self.assertEqual(rows[0]["anotherDepotId"], 2)
+
+    def test_assemble_requires_both_mtypes(self):
+        action = actmod.resolve_action("bill.create", {
+            "biz": "assemble", "depot": "成品仓",
+            "items": [
+                {"name": "礼盒", "qty": 1, "price": 20, "m_type": "组合件"},
+                {"name": "可乐", "qty": 2, "price": 3, "m_type": "普通子件"},
+            ],
+        }, erp=self.erp)
+        self.assertEqual(action["errors"], [])
+
+    def test_void_audited_bill_rejected_and_unaudited_requires_admin_confirm_code(self):
+        audited = actmod.resolve_action("bill.void", {"number": "XSCK002", "reason": "误录"}, erp=self.erp)
+        self.assertTrue(any("已审核" in e for e in audited["errors"]))
+
+        unaudited = actmod.resolve_action("bill.void", {"number": "XSCK001", "reason": "误录"}, erp=self.erp)
+        self.assertEqual(unaudited["errors"], [])
+        self.assertEqual(unaudited["confirm_code"], "XSCK001")
+        prep = actmod.prepare_action(unaudited, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep["ok"])
+
+        # 错误确认码被拦
+        bad = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                    confirm_code="BAD", role="admin",
+                                    perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertFalse(bad["ok"])
+        # 正确确认码放行
+        ok = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                   confirm_code="XSCK001", role="admin",
+                                   perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(ok["ok"])
+
+    def test_master_update_diff_and_optimistic_lock(self):
+        act = actmod.resolve_action("master.update", {
+            "entity": "supplier", "id": 5, "changes": {"telephone": "13900001111"}, "reason": "客户换号",
+        }, erp=self.erp)
+        self.assertEqual(act["diff"][0]["before"], "13800000000")
+        self.assertEqual(act["diff"][0]["after"], "13900001111")
+        prep = actmod.prepare_action(act, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep["ok"])
+        # 并发修改了源档案
+        self.erp.masters["supplier"][5]["telephone"] = "13799998888"
+        res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                    role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertFalse(res["ok"])
+        self.assertIn("修改", res["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

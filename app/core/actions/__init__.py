@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""统一 ActionDraft 门面：prepare_action（签令牌）与 execute_action（过闸门执行+审计）。"""
+from .. import config as cfgmod
+from .. import events as eventsmod
+from .. import gate as gatemod
+from .. import perms as permsmod
+from ..erp import get_client
+from .base import snapshot_hash, validate_action_draft
+from .bill import execute_bill_action, resolve_bill_create, resolve_bill_update
+from .finance import execute_finance_action, resolve_finance_create
+from .master import execute_master_action, resolve_master_create, resolve_master_update
+from .workflow import (
+    execute_workflow_action,
+    fetch_live_before,
+    resolve_audit_action,
+    resolve_order_close_action,
+    resolve_void_action,
+)
+
+
+def resolve_action(kind, payload, erp=None):
+    erp = erp or get_client()
+    if kind == "bill.create":
+        return resolve_bill_create(payload, erp)
+    if kind == "bill.update":
+        return resolve_bill_update(payload, erp)
+    if kind == "finance.create":
+        return resolve_finance_create(payload, erp)
+    if kind == "master.create":
+        return resolve_master_create(payload, erp)
+    if kind == "master.update":
+        return resolve_master_update(payload, erp)
+    if kind in ("bill.audit", "bill.unaudit", "finance.audit", "finance.unaudit"):
+        p = dict(payload or {})
+        p["target_type"] = "financial" if kind.startswith("finance.") else "bill"
+        p["to_status"] = "0" if kind.endswith("unaudit") else "1"
+        return resolve_audit_action(p, erp)
+    if kind == "order.close":
+        return resolve_order_close_action(payload, erp)
+    if kind in ("bill.void", "finance.void"):
+        p = dict(payload or {})
+        p["target_type"] = "financial" if kind.startswith("finance.") else "bill"
+        return resolve_void_action(p, erp)
+    raise ValueError(f"不支持的 ActionDraft kind：{kind}")
+
+
+def prepare_action(action_draft, meta=None, perm_ctx=None, omni_cfg=None):
+    """校验权限并签发 Gate v2 确认令牌。"""
+    errs = validate_action_draft(action_draft)
+    if errs:
+        return {"ok": False, "errors": errs, "message": "；".join(errs),
+                "action": action_draft, "confirm_token": ""}
+    ok_perm, reason_perm = permsmod.check_action_allowed(action_draft, perm_ctx=perm_ctx, omni_cfg=omni_cfg)
+    if not ok_perm:
+        return {"ok": False, "errors": [reason_perm], "message": reason_perm,
+                "action": action_draft, "confirm_token": ""}
+    bh = snapshot_hash(action_draft.get("before"))
+    risk = action_draft.get("risk", "L1")
+    token = gatemod.issue_v2(
+        action_draft,
+        meta=meta or {},
+        risk=risk,
+        before_hash=bh,
+        required_role="admin" if risk == "L3" else "",
+        confirm_code=action_draft.get("confirm_code") or "",
+    )
+    return {"ok": True, "errors": [], "action": action_draft, "confirm_token": token}
+
+
+def execute_action(token, action_draft, erp=None, confirm_code="",
+                   source="omni", raw_text="", operator="", role=None,
+                   perm_ctx=None, omni_cfg=None):
+    """人工确认后唯一写入入口：权限 + Gate v2 校验 + 乐观锁 + ERP 写入 + 审计 + 事件。"""
+    erp = erp or get_client()
+    cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
+    eff_role = role or cfgmod.current_role() or ("admin" if not cfgmod.current_request_user() else "member")
+    eff_op = operator or cfgmod.current_username() or "管理员"
+
+    allowed_levels = {str(x).upper() for x in (cfg.get("write_levels") or [])}
+    if cfg.get("allow_l3_admin"):
+        allowed_levels.add("L3")
+
+    ok_perm, reason_perm = permsmod.check_action_allowed(action_draft, perm_ctx=perm_ctx, omni_cfg=cfg)
+    if not ok_perm:
+        gatemod.log_action_rejected(reason_perm, action_draft, source=source, raw_text=raw_text, operator=eff_op)
+        return {"ok": False, "need_confirm": True, "message": reason_perm}
+
+    risk = str((action_draft or {}).get("risk") or "L1").upper()
+    live_before = None
+    if risk in ("L2", "L3") and action_draft.get("before") is not None:
+        live_before = fetch_live_before(action_draft, erp)
+
+    ok, meta, reason = gatemod.check_v2(
+        token, action_draft, live_before=live_before,
+        role=eff_role, confirm_code=confirm_code, allowed_levels=allowed_levels,
+    )
+    if not ok:
+        gatemod.log_action_rejected(reason, action_draft, source=source, raw_text=raw_text, operator=eff_op)
+        return {"ok": False, "need_confirm": True, "message": reason}
+
+    kind = action_draft.get("kind")
+    try:
+        if kind in ("bill.create", "bill.update"):
+            res = execute_bill_action(action_draft, erp)
+        elif kind == "finance.create":
+            res = execute_finance_action(action_draft, erp)
+        elif kind in ("master.create", "master.update"):
+            res = execute_master_action(action_draft, erp)
+        else:
+            res = execute_workflow_action(action_draft, erp)
+    except Exception as e:
+        res = {"ok": False, "message": str(e)}
+
+    if res.get("ok"):
+        gatemod.log_action_write(meta, action_draft, res, source=source, raw_text=raw_text, operator=eff_op)
+        try:
+            erp.invalidate("")
+        except Exception:
+            pass
+        try:
+            eventsmod.emit("action.committed", {
+                "kind": kind, "risk": risk, "operator": eff_op,
+                "result": {k: res.get(k) for k in ("ok", "number", "id", "ids", "status", "amount", "total") if k in res},
+            })
+        except Exception:
+            pass
+    return res

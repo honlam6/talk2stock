@@ -119,3 +119,43 @@ def _order_fulfillment(args, ctx):
         return {"order_type": otype, "count": len(rows), "rows": rows}, f"查到 {len(rows)} 张{otype}的履约进度。"
     except Exception as e:
         return {"error": f"履约查询失败：{str(e)[:120]}"}, None
+
+
+def _draft_action_ret(action, ctx, desc_word):
+    from .. import actions as actmod
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "起草校验失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
+           "needs_user_confirm": True}
+    return obs, f"已生成{desc_word}草稿（待人工确认）：{prep['action']['summary']}。", extra
+
+
+@register_tool(
+    name="draft_purchase_order", domain="purchase", risk="L1", read_only=False,
+    desc="起草请购单或采购订单（支持订金与关联请购单号，只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "biz": {"type": "string", "description": "purchase_apply（请购单）或 purchase_order（采购订单）"},
+            "party": {"type": "string", "description": "供应商名称（采购订单必填，请购单可空）"},
+            "depot": {"type": "string", "description": "仓库名，可空"},
+            "deposit": {"type": "number", "description": "订金金额，可空"},
+            "link_apply": {"type": "string", "description": "关联请购单号，可空"},
+            "remark": {"type": "string", "description": "备注"},
+            "items": {"type": "array", "description": "[{name, qty, unit, price}]"},
+        },
+        "required": ["items"],
+    },
+    examples=["向华南原料厂下采购订单 500 公斤 PET 颗粒", "新建一张请购单"],
+)
+def _draft_purchase_order(args, ctx):
+    from ..actions import bill as billact
+    p = dict(args or {})
+    if p.get("biz") not in ("purchase_apply", "purchase_order"):
+        p["biz"] = "purchase_order" if p.get("party") else "purchase_apply"
+    action = billact.resolve_bill_create(p, ctx.erp)
+    return _draft_action_ret(action, ctx, action["title"])
+

@@ -97,3 +97,94 @@ def _system_logs(args, ctx):
         return {"count": len(rows), "logs": rows}, f"查到最近 {len(rows)} 条系统操作日志。"
     except Exception as e:
         return {"error": f"日志查询失败：{str(e)[:120]}"}, None
+
+
+def _wrap_wf_draft(action, ctx):
+    from .. import actions as actmod
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "流程草稿生成失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
+           "confirm_code": prep["action"].get("confirm_code") or "",
+           "needs_user_confirm": True}
+    return obs, f"已生成操作草稿（待人工确认）：{prep['action']['summary']}。", extra
+
+
+@register_tool(
+    name="draft_bill_audit", domain="workflow", risk="L2", read_only=False, permission="btn:2",
+    desc="起草审核或反审核出入库单/财务单（L2 变更，带快照校验；只出预览绝不直接审核）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "number": {"type": "string", "description": "单据编号"},
+            "to_status": {"type": "string", "description": "'1'=审核, '0'=反审核"},
+            "target_type": {"type": "string", "description": "bill（默认）或 financial"},
+            "reason": {"type": "string", "description": "审核/反审核原因"},
+        },
+        "required": ["number", "to_status"],
+    },
+    examples=["把单据 XSCK001 审核通过", "反审核采购单 CGRK002"],
+)
+def _draft_bill_audit(args, ctx):
+    from ..actions import workflow as wfact
+    return _wrap_wf_draft(wfact.resolve_audit_action(args or {}, ctx.erp), ctx)
+
+
+@register_tool(
+    name="draft_bill_update", domain="workflow", risk="L2", read_only=False, permission="btn:1",
+    desc="起草修改未审核单据（仅 status='0' 可改，带 diff 对比；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "number": {"type": "string", "description": "原单据编号"},
+            "changes": {"type": "object", "description": "要修改的表头字段，如 remark"},
+            "reason": {"type": "string", "description": "修改原因"},
+        },
+        "required": ["number", "changes"],
+    },
+    examples=["把未审核单据 CGRK001 的备注改成加急"],
+)
+def _draft_bill_update(args, ctx):
+    from ..actions import bill as billact
+    return _wrap_wf_draft(billact.resolve_bill_update(args or {}, ctx.erp), ctx)
+
+
+@register_tool(
+    name="draft_order_close", domain="workflow", risk="L2", read_only=False, permission="btn:2",
+    desc="起草强制结案销售订单或采购订单（L2 变更；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "number": {"type": "string", "description": "订单编号"},
+            "order_kind": {"type": "string", "description": "sale 或 purchase"},
+            "reason": {"type": "string", "description": "结案原因"},
+        },
+        "required": ["number"],
+    },
+    examples=["把采购订单 CGDD001 强制结案"],
+)
+def _draft_order_close(args, ctx):
+    from ..actions import workflow as wfact
+    return _wrap_wf_draft(wfact.resolve_order_close_action(args or {}, ctx.erp), ctx)
+
+
+@register_tool(
+    name="draft_bill_void", domain="workflow", risk="L3", read_only=False, permission="admin",
+    desc="起草作废/删除未审核单据（L3 高危，仅管理员，需输入单号二次确认；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "number": {"type": "string", "description": "单据编号"},
+            "target_type": {"type": "string", "description": "bill（默认）或 financial"},
+            "reason": {"type": "string", "description": "作废原因"},
+        },
+        "required": ["number"],
+    },
+    examples=["作废未审核单据 XSCK001", "删除财务草稿单 SK001"],
+)
+def _draft_bill_void(args, ctx):
+    from ..actions import workflow as wfact
+    return _wrap_wf_draft(wfact.resolve_void_action(args or {}, ctx.erp), ctx)
+

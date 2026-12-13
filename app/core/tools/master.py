@@ -59,3 +59,59 @@ def _master_search(args, ctx):
     for r in rows[:30]:
         slim.append({k: r.get(k) for k in ("id", "name", "supplier", "model", "unit", "mBarCode", "type", "serialNo", "enabled") if r.get(k) not in (None, "")})
     return {"entity": ent, "count": len(rows), "items": slim}, f"共匹配到 {len(rows)} 条{ent}记录。"
+
+
+@register_tool(
+    name="draft_master_create", domain="master", risk="L1", read_only=False, permission="btn:1",
+    desc="起草新建主数据档案（商品/供应商/客户/会员/仓库/账户/经手人/收支项目/单位/分类；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "entity": {"type": "string", "description": "material|supplier|depot|account|person|in_out_item|unit|category"},
+            "fields": {"type": "object", "description": "主数据字段字典"},
+        },
+        "required": ["entity", "fields"],
+    },
+    examples=["新建一个客户叫天河商贸", "添加一个新仓库叫冷链仓", "新建商品雪碧 330ml"],
+)
+def _draft_master_create(args, ctx):
+    from .. import actions as actmod
+    from ..actions import master as mact
+    action = mact.resolve_master_create(args or {}, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "新建主数据起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "needs_user_confirm": True}
+    return obs, f"已生成主数据草稿（待人工确认）：{prep['action']['summary']}。", extra
+
+
+@register_tool(
+    name="draft_master_update", domain="master", risk="L2", read_only=False, permission="btn:1",
+    desc="起草修改已有主数据档案（带 before/after diff 与原因，只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "entity": {"type": "string", "description": "material|supplier|depot|account|person|in_out_item|unit|category"},
+            "id": {"type": "integer", "description": "档案 ID"},
+            "changes": {"type": "object", "description": "需要修改的字段键值对"},
+            "reason": {"type": "string", "description": "变更原因"},
+        },
+        "required": ["entity", "id", "changes"],
+    },
+    examples=["把可乐的备注改一下", "修改永辉超市的联系电话"],
+)
+def _draft_master_update(args, ctx):
+    from .. import actions as actmod
+    from ..actions import master as mact
+    action = mact.resolve_master_update(args or {}, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "主数据修改起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
+           "needs_user_confirm": True}
+    return obs, f"已生成修改草稿（待人工确认）：{prep['action']['summary']}。", extra
+

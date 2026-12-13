@@ -48,6 +48,57 @@ ALL_SUB_TYPES = ["采购", "销售", "采购退货", "销售退货", "其它", "
                  "盘点录入", "采购订单", "销售订单", "零售", "零售退货",
                  "组装单", "拆卸单", "采购申请"]
 
+# v5 全量单据与财务扩展映射（不破坏原 BILL_TYPES / PREFIX / SUB_TYPES_OF 兼容契约）
+PREFIX_EXTENDED = dict(PREFIX, **{
+    "销售": "XSCK",
+    "请购单": "QGD",
+    "零售": "LSCK",
+    "零售退货": "LSTH",
+    "组装单": "ZZD",
+    "拆卸单": "CXD",
+    "其它出库": "QTCK",
+    "收款": "SK",
+    "付款": "FK",
+    "收入": "SR",
+    "支出": "ZC",
+    "转账": "ZZ",
+    "收预付款": "SYF",
+})
+
+# biz -> (type, subType, partyType_or_empty, direction, neg_total, neg_change, has_account)
+BILL_TYPES_EXTENDED = {
+    "purchase_apply":  ("其它", "请购单",   "",       "in",  True,  False, False),
+    "purchase_order":  ("其它", "采购订单", "供应商", "in",  True,  True,  True),
+    "purchase_in":     ("入库", "采购",     "供应商", "in",  True,  True,  True),
+    "purchase_return": ("出库", "采购退货", "供应商", "out", False, False, True),
+    "sale_order":      ("其它", "销售订单", "客户",   "out", False, False, True),
+    "sale_out":        ("出库", "销售",     "客户",   "out", False, False, True),
+    "sale_return":     ("入库", "销售退货", "客户",   "in",  True,  True,  True),
+    "retail_out":      ("出库", "零售",     "会员",   "out", False, False, True),
+    "retail_back":     ("入库", "零售退货", "会员",   "in",  True,  True,  True),
+    "other_in":        ("入库", "其它",     "供应商", "in",  True,  False, False),
+    "other_out":       ("出库", "其它",     "客户",   "out", False, False, False),
+    "allocation_out":  ("出库", "调拨",     "",       "out", False, False, False),
+    "assemble":        ("其它", "组装单",   "",       "in",  False, False, False),
+    "disassemble":     ("其它", "拆卸单",   "",       "out", False, False, False),
+}
+
+# ftype -> (jshERP_type, prefix, party_type, header_negative)
+FINANCIAL_TYPES = {
+    "money_in":   ("收款",   "SK",  "客户",   False),
+    "money_out":  ("付款",   "FK",  "供应商", True),
+    "item_in":    ("收入",   "SR",  "客户",   False),
+    "item_out":   ("支出",   "ZC",  "供应商", True),
+    "giro":       ("转账",   "ZZ",  "",       True),
+    "advance_in": ("收预付款", "SYF", "会员",  False),
+}
+
+ALL_SUB_TYPES_EXTENDED = [
+    "采购", "销售", "采购退货", "销售退货", "其它", "调拨",
+    "盘点录入", "采购订单", "销售订单", "零售", "零售退货",
+    "组装单", "拆卸单", "请购单",
+]
+
 
 class ErpError(Exception):
     pass
@@ -944,6 +995,384 @@ class JshERP:
             "rows": json.dumps([row], ensure_ascii=False),
         })
         return {"ok": res.get("code") == 200, "number": num, "amount": amt, "raw": res}
+
+    # ---------- v5 全量写扩展（14类单据/6类财务/主数据/流转/消息） ----------
+    def create_bill_v2(self, biz, organ_id, rows, oper_time=None, number=None,
+                       account_id=None, pay_type="现付", remark="", status="0",
+                       another_depot_id=None, file_name="", pay_amount=None,
+                       link_number="", link_apply="", sales_man="", deposit=0.0):
+        """覆盖全量 14 类单据创建，遵守 jshERP 源码符号与字段规则（不传 tenantId）。"""
+        if biz not in BILL_TYPES_EXTENDED:
+            raise ErpError(f"不支持的单据类型：{biz}")
+        self.ensure_login()
+        btype, sub_type, _pt, _dir, neg_total, neg_change, has_acc = BILL_TYPES_EXTENDED[biz]
+        if biz == "allocation_out":
+            for r in rows:
+                dep1 = r.get("depotId")
+                dep2 = r.get("anotherDepotId") or another_depot_id
+                if not dep1 or not dep2:
+                    raise ErpError("调拨单必须同时指定调出仓(depotId)和调入仓(anotherDepotId)")
+                if str(dep1) == str(dep2):
+                    raise ErpError("调拨单调出仓与调入仓不能相同")
+                r["anotherDepotId"] = dep2
+        elif another_depot_id:
+            for r in rows:
+                r["anotherDepotId"] = another_depot_id
+
+        if biz in ("assemble", "disassemble"):
+            mtypes = {str(r.get("mType") or "") for r in rows}
+            if not ("组合件" in mtypes and "普通子件" in mtypes):
+                raise ErpError(f"{sub_type}明细必须同时包含「组合件」与「普通子件」")
+
+        tax_inclusive = self.price_tax_flag()
+        for r in rows:
+            try:
+                rate = float(r.get("taxRate") or r.get("tax_rate") or 0) or 0.0
+            except (TypeError, ValueError):
+                rate = 0.0
+            if rate > 0:
+                all_price = round(float(r.get("allPrice") or 0), 2)
+                if tax_inclusive:
+                    real = round(all_price / (1 + rate / 100.0), 2)
+                    tax_money = round(real * rate / 100.0, 2)
+                    tax_last = all_price
+                else:
+                    tax_money = round(all_price * rate / 100.0, 2)
+                    tax_last = round(all_price + tax_money, 2)
+                r["taxRate"] = rate
+                r["taxMoney"] = tax_money
+                r["taxLastMoney"] = tax_last
+
+        if biz in ("assemble", "disassemble"):
+            total = round(sum(float(r.get("allPrice") or 0) for r in rows), 2)
+        else:
+            total = round(sum(
+                float(r["taxLastMoney"]) if r.get("taxLastMoney") is not None
+                else float(r.get("allPrice") or 0)
+                for r in rows), 2)
+
+        if has_acc:
+            if biz in ("purchase_order", "sale_order"):
+                change = round(float(deposit or pay_amount or 0), 2)
+            elif pay_amount not in (None, ""):
+                change = round(float(pay_amount), 2)
+            elif str(pay_type or "").strip() in ("记账", "挂账", "赊账"):
+                change = 0.0
+            else:
+                change = total
+            acc_id = self.default_account_id(account_id) if change != 0 or account_id else (self.default_account_id(account_id) if biz not in ("purchase_order", "sale_order") else "")
+        else:
+            change = 0.0
+            acc_id = ""
+
+        stored_total = -abs(total) if neg_total else abs(total)
+        stored_change = -abs(change) if neg_change else abs(change)
+        pre = PREFIX_EXTENDED.get(sub_type, "BILL")
+        if not number:
+            try:
+                j = self._req(f"/sequence/buildNumber?type={pre}")
+                number = (j.get("data") or {}).get("defaultNumber")
+            except Exception:
+                number = None
+        number = number or (pre + time.strftime("%Y%m%d%H%M%S") + f"{secrets.randbelow(1000):03d}")
+
+        info = {
+            "type": btype,
+            "subType": sub_type,
+            "operTime": oper_time or time.strftime("%Y-%m-%d %H:%M:%S"),
+            "number": number,
+            "accountId": acc_id,
+            "accountIdList": "",
+            "accountMoneyList": "",
+            "changeAmount": stored_change,
+            "discountLastMoney": abs(total) if biz not in ("other_in", "other_out", "allocation_out", "assemble", "disassemble") else 0,
+            "totalPrice": stored_total,
+            "payType": pay_type if has_acc else "",
+            "remark": remark,
+            "status": str(status),
+        }
+        if organ_id:
+            info["organId"] = organ_id
+        if link_number:
+            info["linkNumber"] = link_number
+        if link_apply:
+            info["linkApply"] = link_apply
+        if sales_man:
+            info["salesMan"] = sales_man
+        if biz in ("purchase_order", "sale_order") and deposit:
+            info["deposit"] = abs(round(float(deposit), 2))
+        if file_name:
+            info["fileName"] = file_name
+        info.pop("tenantId", None)
+
+        res = self._req("/depotHead/addDepotHeadAndDetail", "POST", {
+            "info": json.dumps(info, ensure_ascii=False),
+            "rows": json.dumps(rows, ensure_ascii=False),
+        })
+        ok = res.get("code") == 200
+        return {"ok": ok, "number": number, "total": total, "sub_type": sub_type,
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def update_bill(self, head_id, info, rows):
+        self.ensure_login()
+        clean_info = {k: v for k, v in dict(info or {}).items() if k != "tenantId"}
+        clean_info["id"] = int(head_id)
+        res = self._req("/depotHead/updateDepotHeadAndDetail", "PUT", {
+            "info": json.dumps(clean_info, ensure_ascii=False),
+            "rows": json.dumps(list(rows or []), ensure_ascii=False),
+        })
+        ok = res.get("code") == 200
+        return {"ok": ok, "id": head_id, "number": clean_info.get("number", ""),
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def set_bill_status(self, ids, status):
+        self.ensure_login()
+        id_str = ",".join(str(x) for x in ids) if isinstance(ids, (list, tuple)) else str(ids)
+        res = self._req("/depotHead/batchSetStatus", "POST", {
+            "status": str(status),
+            "ids": id_str,
+        })
+        ok = res.get("code") == 200
+        return {"ok": ok, "ids": id_str, "status": str(status),
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def delete_bill(self, head_id):
+        self.ensure_login()
+        res = self._req(f"/depotHead/delete?id={int(head_id)}", "DELETE")
+        ok = res.get("code") == 200
+        return {"ok": ok, "id": int(head_id), "raw": res,
+                "message": "" if ok else str(res.get("data") or res)}
+
+    def force_close_orders(self, ids, kind="sale"):
+        self.ensure_login()
+        id_str = ",".join(str(x) for x in ids) if isinstance(ids, (list, tuple)) else str(ids)
+        path = "/depotHead/forceClosePurchaseBatch" if kind == "purchase" else "/depotHead/forceCloseBatch"
+        res = self._req(path, "POST", {"ids": id_str})
+        ok = res.get("code") == 200
+        return {"ok": ok, "ids": id_str, "kind": kind, "raw": res,
+                "message": "" if ok else str(res.get("data") or res)}
+
+    def bill_detail_by_number(self, number):
+        self.ensure_login()
+        res = self._req(f"/depotHead/getDetailByNumber?number={urllib.parse.quote(str(number))}")
+        if res.get("code") != 200 or not isinstance(res.get("data"), dict):
+            return None
+        head = res["data"]
+        items = []
+        if head.get("id"):
+            try:
+                det = self._req(f"/depotItem/getDetailList?headerId={int(head['id'])}&mpList=")
+                items = ((det.get("data") or {}).get("rows") or []) if isinstance(det, dict) else []
+            except Exception:
+                items = []
+        return {"head": head, "items": items}
+
+    def create_financial(self, ftype, organ_id, rows, bill_no="", account_id=None,
+                         hands_person_id=None, discount_money=0.0, remark="",
+                         bill_time=None, status="0", file_name=""):
+        """全量 6 类财务单创建：遵守付款行 eachAmount 传正数、转账双账户防重等源码规则。"""
+        if ftype not in FINANCIAL_TYPES:
+            raise ErpError(f"不支持的财务单类型：{ftype}")
+        self.ensure_login()
+        ptype, pre, _pt, neg = FINANCIAL_TYPES[ftype]
+        acc_id = self.default_account_id(account_id) if ftype != "advance_in" else (account_id or "")
+        clean_rows = []
+        total_amt = 0.0
+        for r in (rows or []):
+            ea = abs(round(float(r.get("eachAmount") or 0), 2))
+            if ea <= 0:
+                raise ErpError("财务明细金额 eachAmount 必须大于 0")
+            if ftype == "giro":
+                to_acc = r.get("accountId")
+                if not to_acc:
+                    raise ErpError("转账单明细必须指定转入账户 accountId")
+                if str(to_acc) == str(acc_id):
+                    raise ErpError("转账单转出账户与转入账户不能相同")
+            row_out = {"eachAmount": ea, "remark": str(r.get("remark") or remark or "")}
+            for k in ("accountId", "inOutItemId", "billNumber", "needDebt", "finishDebt"):
+                if r.get(k) not in (None, ""):
+                    row_out[k] = r[k]
+            clean_rows.append(row_out)
+            total_amt += ea
+        if not clean_rows:
+            raise ErpError("财务单至少需要一行明细")
+
+        total_amt = round(total_amt, 2)
+        disc = abs(round(float(discount_money or 0), 2))
+        change_amt = round(max(total_amt - disc, 0.0), 2) if ftype in ("money_in", "money_out") else total_amt
+        stored_total = -total_amt if neg else total_amt
+        stored_change = -change_amt if neg else change_amt
+
+        if not bill_no:
+            try:
+                j = self._req(f"/sequence/buildNumber?type={pre}")
+                bill_no = (j.get("data") or {}).get("defaultNumber")
+            except Exception:
+                bill_no = None
+        bill_no = bill_no or (pre + time.strftime("%Y%m%d%H%M%S") + f"{secrets.randbelow(1000):03d}")
+
+        info = {
+            "type": ptype,
+            "billTime": bill_time or time.strftime("%Y-%m-%d %H:%M:%S"),
+            "billNo": bill_no,
+            "changeAmount": stored_change,
+            "totalPrice": stored_total,
+            "remark": remark,
+            "status": str(status),
+        }
+        if ftype != "giro" and organ_id:
+            info["organId"] = organ_id
+        if acc_id not in (None, ""):
+            info["accountId"] = acc_id
+        if hands_person_id:
+            info["handsPersonId"] = int(hands_person_id)
+        if disc > 0:
+            info["discountMoney"] = disc
+        if file_name:
+            info["fileName"] = file_name
+        info.pop("tenantId", None)
+
+        res = self._req("/accountHead/addAccountHeadAndDetail", "POST", {
+            "info": json.dumps(info, ensure_ascii=False),
+            "rows": json.dumps(clean_rows, ensure_ascii=False),
+        })
+        ok = res.get("code") == 200
+        return {"ok": ok, "number": bill_no, "amount": total_amt, "type": ptype,
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def update_financial(self, head_id, info, rows):
+        self.ensure_login()
+        clean_info = {k: v for k, v in dict(info or {}).items() if k != "tenantId"}
+        clean_info["id"] = int(head_id)
+        res = self._req("/accountHead/updateAccountHeadAndDetail", "PUT", {
+            "info": json.dumps(clean_info, ensure_ascii=False),
+            "rows": json.dumps(list(rows or []), ensure_ascii=False),
+        })
+        ok = res.get("code") == 200
+        return {"ok": ok, "id": head_id, "number": clean_info.get("billNo", ""),
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def set_financial_status(self, ids, status):
+        self.ensure_login()
+        id_str = ",".join(str(x) for x in ids) if isinstance(ids, (list, tuple)) else str(ids)
+        res = self._req("/accountHead/batchSetStatus", "POST", {
+            "status": str(status),
+            "ids": id_str,
+        })
+        ok = res.get("code") == 200
+        return {"ok": ok, "ids": id_str, "status": str(status),
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def delete_financial(self, head_id):
+        self.ensure_login()
+        res = self._req(f"/accountHead/delete?id={int(head_id)}", "DELETE")
+        ok = res.get("code") == 200
+        return {"ok": ok, "id": int(head_id), "raw": res,
+                "message": "" if ok else str(res.get("data") or res)}
+
+    def financial_detail_by_number(self, bill_no):
+        self.ensure_login()
+        res = self._req(f"/accountHead/getDetailByNumber?billNo={urllib.parse.quote(str(bill_no))}")
+        if res.get("code") != 200 or not isinstance(res.get("data"), dict):
+            return None
+        head = res["data"]
+        items = []
+        if head.get("id"):
+            try:
+                det = self._req(f"/accountItem/getDetailList?headerId={int(head['id'])}")
+                items = ((det.get("data") or {}).get("rows") or []) if isinstance(det, dict) else []
+            except Exception:
+                items = []
+        return {"head": head, "items": items}
+
+    _MASTER_ENTITY_PREFIX = {
+        "material": "/material",
+        "supplier": "/supplier",
+        "depot": "/depot",
+        "account": "/account",
+        "person": "/person",
+        "in_out_item": "/inOutItem",
+        "unit": "/unit",
+        "category": "/materialCategory",
+    }
+
+    def master_get(self, entity, record_id):
+        prefix = self._MASTER_ENTITY_PREFIX.get(entity)
+        if not prefix:
+            raise ErpError(f"不支持的主数据实体：{entity}")
+        self.ensure_login()
+        res = self._req(f"{prefix}/info?id={int(record_id)}")
+        if res.get("code") == 200 and isinstance(res.get("data"), dict):
+            return res["data"].get("info") or res["data"]
+        return None
+
+    def master_create(self, entity, body):
+        prefix = self._MASTER_ENTITY_PREFIX.get(entity)
+        if not prefix:
+            raise ErpError(f"不支持的主数据实体：{entity}")
+        self.ensure_login()
+        payload = {k: v for k, v in dict(body or {}).items() if k != "tenantId"}
+        if entity == "material" and not payload.get("meList"):
+            bc = f"BC{int(time.time() * 1000) % 10000000}"
+            payload["meList"] = [{
+                "barCode": bc, "commodityUnit": payload.get("unit") or "个",
+                "purchaseDecimal": str(payload.get("purchaseDecimal") or 0),
+                "commodityDecimal": str(payload.get("commodityDecimal") or 0),
+                "wholesaleDecimal": str(payload.get("wholesaleDecimal") or 0),
+                "lowDecimal": str(payload.get("lowDecimal") or 0),
+                "defaultFlag": "1",
+            }]
+        res = self._req(f"{prefix}/add", "POST", payload)
+        ok = res.get("code") == 200
+        if ok:
+            self.invalidate(prefix)
+        return {"ok": ok, "entity": entity, "raw": res,
+                "message": "" if ok else str(res.get("data") or res)}
+
+    def master_update(self, entity, body):
+        prefix = self._MASTER_ENTITY_PREFIX.get(entity)
+        if not prefix:
+            raise ErpError(f"不支持的主数据实体：{entity}")
+        self.ensure_login()
+        payload = {k: v for k, v in dict(body or {}).items() if k != "tenantId"}
+        if not payload.get("id"):
+            raise ErpError("修改主数据必须携带 id")
+        res = self._req(f"{prefix}/update", "PUT", payload)
+        ok = res.get("code") == 200
+        if ok:
+            self.invalidate(prefix)
+        return {"ok": ok, "entity": entity, "id": payload.get("id"), "raw": res,
+                "message": "" if ok else str(res.get("data") or res)}
+
+    def master_set_status(self, entity, ids, enabled):
+        prefix = self._MASTER_ENTITY_PREFIX.get(entity)
+        if not prefix or entity == "category":
+            raise ErpError(f"实体 {entity} 不支持启用/停用")
+        self.ensure_login()
+        id_str = ",".join(str(x) for x in ids) if isinstance(ids, (list, tuple)) else str(ids)
+        res = self._req(f"{prefix}/batchSetStatus", "POST", {
+            "status": bool(enabled),
+            "ids": id_str,
+        })
+        ok = res.get("code") == 200
+        if ok:
+            self.invalidate(prefix)
+        return {"ok": ok, "entity": entity, "ids": id_str, "enabled": bool(enabled),
+                "raw": res, "message": "" if ok else str(res.get("data") or res)}
+
+    def send_msg(self, title, content, msg_type="系统消息", user_id=None):
+        self.ensure_login()
+        body = {
+            "msgTitle": str(title or "通知")[:100],
+            "msgContent": str(content or "")[:500],
+            "type": str(msg_type or "系统消息"),
+            "status": "1",
+        }
+        if user_id:
+            body["userId"] = int(user_id)
+        res = self._req("/msg/add", "POST", body)
+        ok = res.get("code") == 200
+        return {"ok": ok, "raw": res, "message": "" if ok else str(res.get("data") or res)}
 
     # ---------- 单据查询 ----------
     def bills(self, btype=None, sub_type=None, page_size=50, **extra):
