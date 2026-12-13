@@ -4,7 +4,7 @@ import time
 
 from .. import draft as draftmod
 from ..erp import BILL_TYPES_EXTENDED, get_client
-from .base import compute_diff, make_action_draft
+from .base import bill_before_snapshot, compute_diff, make_action_draft
 
 BIZ_LABEL_EXTENDED = dict(draftmod.BIZ_LABEL, **{
     "purchase_apply": "请购单",
@@ -179,8 +179,7 @@ def resolve_bill_update(payload, erp=None):
     return make_action_draft(
         "bill.update", "workflow", "L2", f"修改单据 {number}", new_payload,
         target={"head_id": head.get("id"), "number": number},
-        before={"id": head.get("id"), "number": number, "status": head.get("status"),
-                "remark": head.get("remark"), "totalPrice": head.get("totalPrice")},
+        before=bill_before_snapshot(head),
         diff=diff, reason=reason,
         summary=f"修改未审核单据 {number}（{len(diff)} 项变更）",
     )

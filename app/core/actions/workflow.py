@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """单据审核/反审核（L2）、订单强结案（L2）、作废删单（L3）ActionDraft 与实时乐观锁查询。"""
 from ..erp import get_client
-from .base import compute_diff, make_action_draft
+from .base import bill_before_snapshot, compute_diff, make_action_draft, master_before_snapshot
 
 
 def _fetch_target(target_type, number, erp):
@@ -13,15 +13,7 @@ def _fetch_target(target_type, number, erp):
 
 
 def _before_snapshot(head):
-    if not isinstance(head, dict):
-        return None
-    return {
-        "id": head.get("id"),
-        "number": head.get("number") or head.get("billNo") or "",
-        "status": str(head.get("status") or ""),
-        "totalPrice": head.get("totalPrice"),
-        "remark": head.get("remark") or "",
-    }
+    return bill_before_snapshot(head)
 
 
 def resolve_audit_action(payload, erp=None):
@@ -31,7 +23,8 @@ def resolve_audit_action(payload, erp=None):
     number = str(p.get("number") or "").strip()
     to_status = str(p.get("to_status") or "1").strip()
     reason = str(p.get("reason") or ("审核单据" if to_status == "1" else "反审核单据")).strip()
-    kind = f"{target_type}.audit" if to_status == "1" else f"{target_type}.unaudit"
+    kind_prefix = "finance" if target_type == "financial" else "bill"
+    kind = f"{kind_prefix}.audit" if to_status == "1" else f"{kind_prefix}.unaudit"
     if to_status not in ("0", "1"):
         return make_action_draft(kind, "workflow", "L2", "单据审核状态流转", p, reason=reason,
                                  errors=[f"非法目标状态 {to_status}，仅支持 '1'（审核）或 '0'（反审核）"])
@@ -91,7 +84,8 @@ def resolve_void_action(payload, erp=None):
     target_type = "financial" if str(p.get("target_type") or "bill") == "financial" else "bill"
     number = str(p.get("number") or "").strip()
     reason = str(p.get("reason") or "作废删除未审核单据").strip()
-    kind = f"{target_type}.void"
+    kind_prefix = "finance" if target_type == "financial" else "bill"
+    kind = f"{kind_prefix}.void"
     if not number:
         return make_action_draft(kind, "workflow", "L3", "作废删除单据", p, reason=reason,
                                  errors=["请提供要作废的单据编号 number"])
@@ -122,7 +116,7 @@ def fetch_live_before(action, erp):
     if kind in ("master.update", "master.toggle"):
         ent, rid = target.get("entity"), target.get("id")
         if ent and rid and hasattr(erp, "master_get"):
-            return erp.master_get(ent, int(rid))
+            return master_before_snapshot(erp.master_get(ent, int(rid)))
         return None
     num = target.get("number") or (action.get("payload") or {}).get("number")
     tt = "financial" if kind.startswith("finance.") or target.get("target_type") == "financial" else "bill"

@@ -322,6 +322,51 @@ class TestActionsV2(unittest.TestCase):
                                        role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
         self.assertTrue(res_mt["ok"])
 
+    def test_execute_l2_fails_closed_when_erp_lookup_raises(self):
+        from unittest import mock
+        act = actmod.resolve_action("bill.audit", {"number": "XSCK001", "reason": "复核"}, erp=self.erp)
+        prep = actmod.prepare_action(act, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep["ok"])
+        before_calls = len(self.erp.calls)
+        with mock.patch("core.actions.fetch_live_before", side_effect=RuntimeError("ERP timeout")):
+            res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                        role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertFalse(res["ok"])
+        self.assertIn("无法现查", res["message"])
+        self.assertEqual(len(self.erp.calls), before_calls)
+        audit_path = os.path.join(cfgmod.data_dir(), "audit.jsonl")
+        with open(audit_path, encoding="utf-8") as f:
+            events = [json.loads(ln)["event"] for ln in f if ln.strip()]
+        self.assertIn("action_commit_rejected", events)
+
+    def test_snapshot_roundtrip_stable_for_every_l2_l3_kind(self):
+        from core.actions.workflow import fetch_live_before
+        self.erp.fin_by_no["SK002"] = {"id": 202, "billNo": "SK002", "status": "1", "totalPrice": 400, "remark": "audited_fin"}
+        cases = [
+            ("bill.update", {"number": "XSCK001", "changes": {"remark": "new"}, "reason": "改备注"}),
+            ("bill.audit", {"number": "XSCK001", "reason": "审核"}),
+            ("bill.unaudit", {"number": "XSCK002", "reason": "反审核"}),
+            ("finance.audit", {"number": "SK001", "reason": "审核财务"}),
+            ("finance.unaudit", {"number": "SK002", "reason": "反审核财务"}),
+            ("finance.update", {"number": "SK001", "changes": {"remark": "new_f"}, "reason": "改财务"}),
+            ("order.close", {"number": "XSCK002", "order_kind": "sale", "reason": "强结案"}),
+            ("bill.void", {"number": "XSCK001", "reason": "作废单据"}),
+            ("finance.void", {"number": "SK001", "reason": "作废财务"}),
+            ("master.update", {"entity": "supplier", "id": 5, "changes": {"telephone": "13911112222"}, "reason": "改电话"}),
+            ("master.toggle", {"entity": "supplier", "id": 5, "enabled": False, "reason": "停用"}),
+        ]
+        for kind, payload in cases:
+            act = actmod.resolve_action(kind, payload, erp=self.erp)
+            self.assertEqual(act["errors"], [], f"{kind} resolve errors: {act['errors']}")
+            self.assertTrue(act.get("before"), f"{kind} missing before snapshot")
+            live = fetch_live_before(act, self.erp)
+            self.assertIsNotNone(live, f"{kind} fetch_live_before returned None")
+            self.assertEqual(
+                gatemod.digest_of(act["before"]),
+                gatemod.digest_of(live),
+                f"{kind} snapshot digest mismatch: {act['before']} vs {live}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -91,8 +91,11 @@ def execute_action(token, action_draft, erp=None, confirm_code="",
 
     risk = str((action_draft or {}).get("risk") or "L1").upper()
     live_before = None
-    if risk in ("L2", "L3") and action_draft.get("before") is not None:
-        live_before = fetch_live_before(action_draft, erp)
+    if risk in ("L2", "L3"):
+        try:
+            live_before = fetch_live_before(action_draft, erp)
+        except Exception:
+            live_before = None
 
     ok, meta, reason = gatemod.check_v2(
         token, action_draft, live_before=live_before,

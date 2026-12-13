@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """主数据新建（L1）与修改（L2，带 before 快照与 diff）ActionDraft。"""
 from ..erp import get_client
-from .base import compute_diff, make_action_draft
+from .base import compute_diff, make_action_draft, master_before_snapshot
 
 ENTITY_LABELS = {
     "material": "商品",
@@ -53,7 +53,7 @@ def resolve_master_update(payload, erp=None):
     if not rid:
         return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
                                  errors=["修改主数据必须指定档案 id"])
-    before = erp.master_get(entity, int(rid)) if hasattr(erp, "master_get") else None
+    before = master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None
     if not before:
         return make_action_draft("master.update", "master", "L2", f"修改{ENTITY_LABELS[entity]}", p,
                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"])
@@ -87,7 +87,7 @@ def resolve_master_toggle(payload, erp=None):
     if not rid:
         return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
                                  errors=["必须指定档案 id"])
-    before = erp.master_get(entity, int(rid)) if hasattr(erp, "master_get") else None
+    before = master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None
     if not before:
         return make_action_draft("master.toggle", "master", "L2", f"启停{ENTITY_LABELS[entity]}", p,
                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"])
