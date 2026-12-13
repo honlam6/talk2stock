@@ -92,7 +92,100 @@ class TestAutomationAndMcp(unittest.TestCase):
         pending = schedmod.list_pending("pending")
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]["action_draft"]["kind"], "bill.create")
-        self.assertTrue(pending[0]["confirm_token"])
+        self.assertEqual(pending[0]["confirm_token"], "")
+
+    def test_queue_refresh_issues_token_detects_change_and_commits(self):
+        import server as srvmod
+        from core import actions as actmod
+
+        class _RefreshErp(_FakeSchedErp):
+            def __init__(self):
+                self.bills = {"XSCK1": {"id": 11, "number": "XSCK1", "status": "0", "totalPrice": 100, "remark": "old"}}
+                self.price = 100
+                self.committed = 0
+
+            def bill_detail_by_number(self, num):
+                h = self.bills.get(num)
+                if not h:
+                    return None
+                h2 = dict(h, totalPrice=self.price)
+                return {"head": h2, "items": []}
+
+            def update_bill(self, hid, info, rows):
+                self.committed += 1
+                return {"ok": True, "id": hid, "number": "XSCK1"}
+
+            def invalidate(self, prefix=""):
+                pass
+
+        erp = _RefreshErp()
+        act = actmod.resolve_action("bill.update", {"number": "XSCK1", "changes": {"remark": "new"}, "reason": "改备注"}, erp=erp)
+        item = schedmod.enqueue(act, source="test", confirm_token="SHOULD_BE_CLEARED")
+        self.assertEqual(item["confirm_token"], "")
+
+        omni_cfg = {"enabled": True, "write_levels": ["L1", "L2"], "allow_l3_admin": True, "domains": ["workflow"]}
+        cfgmod.set_request_user("admin", "admin", "管理员", 1)
+        try:
+            # 模拟 ERP 侧金额/单价变更后 refresh -> changed 非空且新令牌可 commit
+            erp.price = 150
+            with mock.patch.object(srvmod, "_erp", lambda: erp), \
+                 mock.patch.object(cfgmod, "omni_config", lambda cfg=None: omni_cfg):
+                rf = srvmod.api_v2_tasks_refresh({}, {"task_id": item["task_id"]})
+                self.assertTrue(rf["ok"], rf)
+                self.assertTrue(rf["confirm_token"])
+                self.assertTrue(rf["changed"], "Expected non-empty changed list after ERP price update")
+                res = srvmod.api_v2_action_commit({}, {
+                    "action": rf["task"]["action_draft"],
+                    "confirm_token": rf["confirm_token"],
+                    "task_id": item["task_id"],
+                })
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(erp.committed, 1)
+        finally:
+            cfgmod.set_request_user(None, "", "", None)
+
+    def test_queue_expires_items_older_than_7_days(self):
+        import time
+        old_ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 8 * 86400))
+        it = schedmod.enqueue({"kind": "bill.create", "risk": "L1", "title": "旧任务"}, source="test")
+        schedmod.update_item(it["task_id"], ts=old_ts)
+        self.assertEqual(schedmod.list_pending("pending"), [])
+        expired = schedmod.list_pending("expired")
+        self.assertEqual(len(expired), 1)
+        self.assertEqual(expired[0]["task_id"], it["task_id"])
+
+    def test_scheduler_per_job_interval_and_monthly_reconcile(self):
+        import time
+        erp = _FakeSchedErp()
+        ran_jobs = []
+
+        def fake_run(jid, erp=None):
+            ran_jobs.append(jid)
+            return {"ok": True, "job": jid}
+
+        # 2026-12-01 10:00:00 (1st of month)
+        t_day1 = time.mktime((2026, 12, 1, 10, 0, 0, 0, 0, -1))
+        # 2026-12-01 11:30:00 (+90 min -> only low_stock_restock due)
+        t_day1_plus90m = t_day1 + 5400
+        # 2026-12-02 11:30:00 (2nd of month -> monthly_reconcile must NOT run)
+        t_day2 = t_day1 + 90000
+        cfg = {"scheduler_jobs": list(schedmod.JOBS.keys())}
+
+        with mock.patch.object(schedmod, "run_job_now", side_effect=fake_run):
+            with mock.patch("core.scheduler.time.time", return_value=t_day1):
+                r1 = schedmod.run_due_jobs(erp=erp, omni_cfg=cfg)
+            self.assertEqual({x["job"] for x in r1}, set(schedmod.JOBS.keys()))
+
+            ran_jobs.clear()
+            with mock.patch("core.scheduler.time.time", return_value=t_day1_plus90m):
+                r2 = schedmod.run_due_jobs(erp=erp, omni_cfg=cfg)
+            self.assertEqual([x["job"] for x in r2], ["low_stock_restock"])
+
+            ran_jobs.clear()
+            with mock.patch("core.scheduler.time.time", return_value=t_day2):
+                r3 = schedmod.run_due_jobs(erp=erp, omni_cfg=cfg)
+            self.assertEqual({x["job"] for x in r3}, {"low_stock_restock", "overdue_debt_reminder", "daily_brief"})
+            self.assertNotIn("monthly_reconcile", [x["job"] for x in r3])
 
     def test_mcp_server_exposes_only_l0_l1_and_blocks_l2_l3(self):
         init = mcp_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})

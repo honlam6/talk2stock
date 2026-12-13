@@ -20,6 +20,7 @@
       <button class="btn btn-sm btn-primary" data-status="pending">待确认</button>
       <button class="btn btn-sm btn-ghost" data-status="committed">已执行</button>
       <button class="btn btn-sm btn-ghost" data-status="dismissed">已驳回</button>
+      <button class="btn btn-sm btn-ghost" data-status="expired">已过期</button>
       <button class="btn btn-sm btn-ghost" data-status="all">全部</button>
       <span class="flex-1"></span>
       <div id="jobBtns" style="display:flex;flex-wrap:wrap;gap:6px"></div>
@@ -101,25 +102,51 @@ function renderTasks(tasks) {
       bar.className = 'row-btns';
       bar.style.marginTop = '4px';
       let codeInput = null;
-      if (risk === 'L3' && a.confirm_code) {
+      if (risk === 'L3') {
         codeInput = document.createElement('input');
         codeInput.type = 'text';
-        codeInput.placeholder = '输入 ' + a.confirm_code + ' 确认';
+        codeInput.placeholder = a.confirm_code ? ('输入 ' + a.confirm_code + ' 确认') : '输入确认码';
         codeInput.style.maxWidth = '180px';
         bar.appendChild(codeInput);
       }
+      const diffBox = document.createElement('div');
+      diffBox.style.display = 'none';
       const okBtn = document.createElement('button');
       okBtn.className = 'btn btn-sm btn-primary';
       okBtn.textContent = '确认执行 (' + risk + ')';
-      okBtn.disabled = !t.confirm_token;
+      let refreshedState = null;
       okBtn.onclick = async () => {
         okBtn.disabled = true;
         try {
+          if (!refreshedState) {
+            const rf = await api('/api/v2/tasks/refresh', {
+              method: 'POST',
+              body: { task_id: t.task_id },
+            });
+            if (!rf || !rf.ok) throw new Error((rf && rf.message) || '刷新任务失败');
+            const newDraft = (rf.task && rf.task.action_draft) || a;
+            const newRisk = String(newDraft.risk || risk).toUpperCase();
+            if (newRisk === 'L3' && !codeInput) {
+              codeInput = document.createElement('input');
+              codeInput.type = 'text';
+              codeInput.placeholder = newDraft.confirm_code ? ('输入 ' + newDraft.confirm_code + ' 确认') : '输入确认码';
+              codeInput.style.maxWidth = '180px';
+              bar.insertBefore(codeInput, okBtn);
+            }
+            refreshedState = { action: newDraft, token: rf.confirm_token || '' };
+            if (rf.changed && rf.changed.length) {
+              diffBox.style.display = 'block';
+              diffBox.innerHTML = '<div class="hint" style="color:#b45309;margin:6px 0 4px">⚠ 刷新后发现以下字段已变化，请核对后再次点击确认：</div>' + renderDiff(rf.changed);
+              okBtn.textContent = '确认变更并执行 (' + newRisk + ')';
+              okBtn.disabled = false;
+              return;
+            }
+          }
           const r = await api('/api/v2/action/commit', {
             method: 'POST',
             body: {
-              action: a,
-              confirm_token: t.confirm_token || '',
+              action: refreshedState.action,
+              confirm_token: refreshedState.token,
               confirm_code: codeInput ? codeInput.value.trim() : '',
               task_id: t.task_id,
               source: 'tasks_ui',
@@ -129,6 +156,7 @@ function renderTasks(tasks) {
           toast('任务已执行成功', 'ok');
           await loadAll();
         } catch (e) {
+          refreshedState = null;
           okBtn.disabled = false;
           toast(e.message || '执行失败', 'bad');
         }
@@ -145,6 +173,7 @@ function renderTasks(tasks) {
         } catch (e) { toast(e.message, 'bad'); }
       };
       bar.append(okBtn, disBtn);
+      card.appendChild(diffBox);
       card.appendChild(bar);
     }
     box.appendChild(card);

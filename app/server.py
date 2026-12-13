@@ -1459,6 +1459,78 @@ def api_v2_tasks_dismiss(_q, body):
     return {"ok": True, "task": hit}
 
 
+def api_v2_tasks_refresh(_q, body):
+    """刷新待确认任务：按当前请求者权限重算 ActionDraft、比对 diff 并现场签发新令牌。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core import scheduler as schedmod
+    from core.actions.base import compute_diff
+
+    task_id = str(body.get("task_id") or "").strip()
+    if not task_id:
+        return {"ok": False, "message": "缺少 task_id"}
+    item = schedmod.get_item(task_id)
+    if not item:
+        return {"ok": False, "message": "未找到该待确认任务"}
+    if item.get("status") != "pending":
+        return {"ok": False, "message": f"任务当前状态为 {item.get('status')}，无法刷新执行"}
+
+    old_draft = item.get("action_draft") or {}
+    kind = str(old_draft.get("kind") or "").strip()
+    if not kind:
+        return {"ok": False, "message": "任务缺少有效 action_draft.kind"}
+
+    re_payload = dict(old_draft.get("payload") or {})
+    if kind.endswith(".update") and "changes" not in re_payload:
+        re_payload["changes"] = {d["field"]: d["after"] for d in (old_draft.get("diff") or []) if isinstance(d, dict) and d.get("field")}
+    if "reason" not in re_payload and old_draft.get("reason"):
+        re_payload["reason"] = old_draft["reason"]
+    if kind == "finance.update" and "number" not in re_payload and re_payload.get("bill_no"):
+        re_payload["number"] = re_payload["bill_no"]
+
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    new_act = actmod.resolve_action(kind, re_payload, erp=erp)
+    prep = actmod.prepare_action(
+        new_act,
+        meta={"source": f"tasks_refresh:{task_id}", "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+    if not prep.get("ok"):
+        return {
+            "ok": False,
+            "message": prep.get("message") or "刷新任务校验失败",
+            "errors": prep.get("errors") or [],
+            "task": item,
+        }
+
+    refreshed = prep["action"]
+    changed = []
+    for d in compute_diff(old_draft.get("payload") or {}, refreshed.get("payload") or {}):
+        changed.append(d)
+    if (old_draft.get("before") or {}) != (refreshed.get("before") or {}):
+        for d in compute_diff(old_draft.get("before") or {}, refreshed.get("before") or {}):
+            changed.append({"field": f"before.{d['field']}", "before": d["before"], "after": d["after"]})
+    if old_draft.get("summary") != refreshed.get("summary"):
+        changed.append({"field": "summary", "before": old_draft.get("summary"), "after": refreshed.get("summary")})
+    if (old_draft.get("warnings") or []) != (refreshed.get("warnings") or []):
+        changed.append({"field": "warnings", "before": old_draft.get("warnings") or [], "after": refreshed.get("warnings") or []})
+
+    updated = schedmod.update_item(
+        task_id,
+        action_draft=refreshed,
+        confirm_token=prep["confirm_token"],
+        risk=refreshed.get("risk", item.get("risk", "L1")),
+        title=refreshed.get("summary") or item.get("title"),
+    )
+    return {
+        "ok": True,
+        "task": updated or item,
+        "confirm_token": prep["confirm_token"],
+        "changed": changed,
+    }
+
+
 def api_v2_events(q, _body):
     from core import events as eventsmod
     limit = 30
@@ -1501,6 +1573,10 @@ def api_config_omni(_q, body):
         clean["allow_l3_admin"] = bool(raw["allow_l3_admin"])
     if "scheduler" in raw:
         clean["scheduler"] = bool(raw["scheduler"])
+    if "scheduler_jobs" in raw and isinstance(raw["scheduler_jobs"], list):
+        from core import scheduler as schedmod
+        valid_jobs = set(schedmod.JOBS.keys())
+        clean["scheduler_jobs"] = [str(j).strip() for j in raw["scheduler_jobs"] if str(j).strip() in valid_jobs]
     if "native_tools" in raw:
         nt = str(raw["native_tools"] or "auto").strip().lower()
         clean["native_tools"] = nt if nt in ("auto", "on", "off") else "auto"
@@ -1579,6 +1655,7 @@ ROUTES = {
     ("GET", "/api/v2/tasks"): api_v2_tasks,
     ("POST", "/api/v2/tasks/run"): api_v2_tasks_run,
     ("POST", "/api/v2/tasks/dismiss"): api_v2_tasks_dismiss,
+    ("POST", "/api/v2/tasks/refresh"): api_v2_tasks_refresh,
     ("GET", "/api/v2/events"): api_v2_events,
 }
 
