@@ -120,7 +120,7 @@ def _party_statement(args, ctx):
             "party": {"type": "string", "description": "往来单位，可空"},
         },
     },
-    examples=["永辉超市哪几张单没付清", "有哪些待核销的采购欠款单"],
+    examples=["永辉超市哪几张单没付清", "有哪些待核销的采购欠款单", "查看未结清的应收应付单据明细"],
 )
 def _unpaid_bills(args, ctx):
     party = str((args or {}).get("party") or "").strip()
@@ -145,6 +145,7 @@ def _unpaid_bills(args, ctx):
             "account": {"type": "string", "description": "主结算账户名称"},
             "amount": {"type": "number", "description": "金额（正数）"},
             "target_bill_no": {"type": "string", "description": "核销关联的出入库单号，可空"},
+            "source_number": {"type": "string", "description": "核销源单号（与 target_bill_no 等价），校验不超过未结金额"},
             "to_account_id": {"type": "integer", "description": "转账/收预付款的转入账户ID"},
             "in_out_item_id": {"type": "integer", "description": "收支项目ID"},
             "discount_money": {"type": "number", "description": "优惠金额，可空"},
@@ -181,7 +182,7 @@ def _draft_finance(args, ctx):
         },
         "required": ["number", "changes"],
     },
-    examples=["修改未审核收款单 SK001 的备注", "调整财务单 SK002 摘要说明"],
+    examples=["修改未审核收款单 SK001 的备注", "调整财务单 SK002 摘要说明", "更改草稿付款单 FK001 备注"],
 )
 def _draft_finance_update(args, ctx):
     from .. import actions as actmod

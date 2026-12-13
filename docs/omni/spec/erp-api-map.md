@@ -39,6 +39,7 @@
 | `allocation_out` | 调拨出库 | `出库` | `调拨` | `DBCK` | 无 | 正 | 0 | 明细行需传 `depotId`（调出）与 `anotherDepotId`（调入），**不可相同** |
 | `assemble` | 组装单 | `其它` | `组装单` | `ZZD` | 无 | 正 | 0 | 明细行须含 `mType="组合件"` 与 `"普通子件"`；组合件入库、子件出库 |
 | `disassemble` | 拆卸单 | `其它` | `拆卸单` | `CXD` | 无 | 正 | 0 | 明细行须含 `mType="组合件"` 与 `"普通子件"`；组合件出库、子件入库 |
+| `stocktake` | 盘点录入 | `其它` | `盘点录入` | `PDLR` | 无 | 正/0 | 0 | **两段式盘点第一阶段（C1）**：仅记录实盘数量，本身不改库存；需在 jshERP 页面完成「盘点复盘」（`PDFP`/`盘点复盘`）后生效；不能含序列号/批次商品 |
 
 ### 单据状态取值（`jsh_depot_head.status`）
 - `"0"`：未审核
@@ -69,9 +70,13 @@
 ### 财务表头与明细字段
 - 表头 `info`：`type`, `organId`（转账不传）, `handsPersonId`（经手人）, `billTime`, `billNo`, `accountId`（单账户；收入/支出主账户），`changeAmount`, `discountMoney`, `totalPrice`, `remark`, `fileName`, `status`（`"0"` 未审核 / `"1"` 已审核）。
 - 明细 `rows[]`：
-  - 收款/付款：`billNumber`（被核销出入库单号，可选）, `needDebt`, `finishDebt`, `eachAmount`, `remark`；若无 `billNumber` 可传 `inOutItemId`；
+  - 收款/付款：`billId` + `billNumber`（核销出入库源单 ID/单号，可选；`actions/finance.py` 支持 `source_number` 自动查源单并校验核销金额 ≤ 未结欠款，C5）, `needDebt`, `finishDebt`, `eachAmount`, `remark`；若无 `billNumber` 可传 `inOutItemId`；
   - 收入/支出：`inOutItemId`, `eachAmount`, `remark`；
   - 转账/收预付款：`accountId`, `eachAmount`, `remark`。
+
+### 订单转入库/出库与零售核对结论（C4 / C5）
+- **订单转单（C4）**：`draft_order_to_bill` 要求源订单为已审核（`status='1'`）或部分完成（`status='3'`）的采购订单/销售订单；先统计已关联 `link_number` 下游单据的已履约数量，默认按剩余未履约数量全额生成 `purchase_in` / `sale_out` 草稿并绑定 `link_number`，显式传 `items` 时校验不超过未履约数量。
+- **零售出库/退货（C5）**：`draft_sales_order` 与 `actions/bill.py` 支持 `retail_out`/`retail_back`，支持传会员（`party`，散客可空）与收款账户（`account` 按名解析或 `account_id`）及 `pay_type`（`现收`/`预付款`）。
 
 ---
 

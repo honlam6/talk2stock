@@ -263,5 +263,6 @@ def ensure_loaded():
         from . import master    # noqa: F401
         from . import report    # noqa: F401
         from . import workflow  # noqa: F401
+        from . import system    # noqa: F401
         _LOADED = True
     return REGISTRY

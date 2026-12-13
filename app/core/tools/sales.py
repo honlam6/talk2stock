@@ -20,7 +20,7 @@ def _esc(s):
             "limit": {"type": "integer", "description": "返回上限，默认20"},
         },
     },
-    examples=["有哪些未发货的销售订单", "查永辉的销售订单"],
+    examples=["有哪些未发货的销售订单", "查永辉的销售订单", "查看已审核销售订单列表"],
 )
 def _sales_orders(args, ctx):
     party = str((args or {}).get("party") or "").strip()
@@ -101,8 +101,10 @@ def _retail_summary(args, ctx):
         "type": "object",
         "properties": {
             "biz": {"type": "string", "description": "sale_order | retail_out | retail_back | sale_out"},
-            "party": {"type": "string", "description": "客户或会员名称"},
+            "party": {"type": "string", "description": "客户或会员名称（零售散客可空）"},
             "depot": {"type": "string", "description": "仓库名，可空"},
+            "account": {"type": "string", "description": "收款账户名称（零售/销售可选）"},
+            "account_id": {"type": "integer", "description": "收款账户ID，可选"},
             "deposit": {"type": "number", "description": "定金，可空"},
             "link_number": {"type": "string", "description": "关联销售订单号，可空"},
             "pay_type": {"type": "string", "description": "现收/预付款/挂账"},
@@ -111,7 +113,12 @@ def _retail_summary(args, ctx):
         },
         "required": ["items"],
     },
-    examples=["给永辉下销售订单 100 瓶可乐", "开一张零售出库单 2 瓶可乐", "按销售订单 XSDD001 转销售出库"],
+    examples=[
+        "给永辉下销售订单 100 瓶可乐",
+        "会员张三零售购买 2 瓶可乐，微信账户收款",
+        "开一张零售退货单，会员退回 1 瓶矿泉水",
+        "按销售订单 XSDD001 转销售出库",
+    ],
 )
 def _draft_sales_order(args, ctx):
     from .. import actions as actmod
