@@ -1995,10 +1995,11 @@ document.addEventListener('keydown', e => {
 const NAV_ITEMS = [
   ['/ask', 'ERP Agent', '❝', 'Agent'],
   ['/dashboard', '经营看板', '◫', '看板'],
+  ['/tasks', '任务中心', '☑', '任务'],
   ['/new', '录单工具', '▤', '录单'],
   ['/settings', '系统设置', '⚙', '设置'],
 ];
-const PAGE_TITLE = { '/ask': 'ERP Agent', '/dashboard': '经营看板', '/new': '录单工具', '/settings': '系统设置', '/': '工作台' };
+const PAGE_TITLE = { '/ask': 'ERP Agent', '/dashboard': '经营看板', '/tasks': '任务中心', '/new': '录单工具', '/settings': '系统设置', '/': '工作台' };
 const ERP_URL = location.protocol + '//' + location.hostname + ':8080';
 
 function shell(active) {

@@ -42,6 +42,53 @@
     <div id="masterStat" class="hint" style="margin-top:10px"></div>
   </div>
 
+  <!-- Omni v5 能力开关（仅管理员） -->
+  <div class="card" id="omniCard">
+    <h2><span class="bar"></span>全能 ERP Agent (v5) 开关
+      <span class="flex-1"></span>
+      <span id="omniBadge"></span>
+    </h2>
+    <div class="hint" style="margin:-6px 0 14px">开启后主助手将切换至 48 工具注册表 + BM25 路由 + 分级闸门（L4 永久禁止）。</div>
+    <div class="field" style="margin-bottom:10px">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input id="o_enabled" type="checkbox" style="width:18px;height:18px">
+        启用 Omni ERP Agent v5（关闭时 100% 沿用 v4 经典循环）
+      </label>
+    </div>
+    <div class="grid">
+      <div class="field"><label>允许写入等级</label>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 0">
+          <label><input id="o_l1" type="checkbox" checked> L1 新建单据/档案</label>
+          <label><input id="o_l2" type="checkbox" checked> L2 审核/修改（乐观锁）</label>
+          <label><input id="o_l3" type="checkbox" checked> L3 管理员作废</label>
+        </div>
+      </div>
+      <div class="field"><label>工具调用协议</label>
+        <select id="o_native">
+          <option value="auto">auto（原生 tools 优先，失败自动回落）</option>
+          <option value="on">on（强制原生 tools）</option>
+          <option value="off">off（手写 JSON 循环）</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="field"><label>单轮注入工具上限（8–32）</label>
+        <input id="o_max_tools" type="number" min="8" max="32" value="16">
+      </div>
+      <div class="field"><label>主动巡检调度器</label>
+        <label style="display:flex;align-items:center;gap:8px;padding-top:8px;cursor:pointer">
+          <input id="o_sched" type="checkbox" style="width:18px;height:18px">
+          后台定时生成补货/预警任务（仅入待确认队列）
+        </label>
+      </div>
+    </div>
+    <div class="row-btns">
+      <button class="btn btn-primary" id="omniSave">保存 Omni 配置</button>
+      <a class="btn btn-ghost" href="/tasks">前往任务中心 →</a>
+      <span class="hint flex-1" id="omniMsg"></span>
+    </div>
+  </div>
+
   <!-- 共享模型（管理员可编辑，成员只读状态行） -->
   <div class="card" id="sharedCard">
     <h2><span class="bar"></span>共享模型
@@ -166,6 +213,7 @@ async function loadMe() {
   const admin = ME.role === 'admin';
   document.body.classList.add(admin ? 'is-admin' : 'is-member');
   $('#erpCard').style.display = admin ? '' : 'none';
+  $('#omniCard').style.display = admin ? '' : 'none';
   $('#sharedAdmin').style.display = admin ? '' : 'none';
   $('#sharedReadonly').hidden = admin;
   $('#sharedScope').textContent = admin ? '管理员可编辑 · 全员默认使用' : '由管理员配置 · 全员默认使用';
@@ -182,9 +230,57 @@ async function loadCfg() {
   $('#e_user').value = erp.user || '';
   $('#e_pass').value = '';
   renderProfs();
+  renderOmni();
   loadUsage();
   return CFG;
 }
+
+async function renderOmni() {
+  if (!ME || ME.role !== 'admin') return;
+  const o = (CFG && CFG.omni) || {};
+  $('#o_enabled').checked = !!o.enabled;
+  const lvls = o.write_levels || ['L1', 'L2'];
+  $('#o_l1').checked = lvls.includes('L1');
+  $('#o_l2').checked = lvls.includes('L2');
+  $('#o_l3').checked = o.allow_l3_admin !== false;
+  $('#o_native').value = o.native_tools || 'auto';
+  $('#o_max_tools').value = o.max_tools_injected || 16;
+  $('#o_sched').checked = !!o.scheduler;
+  try {
+    const st = await api('/api/v2/omni/status');
+    const on = !!(st && st.omni && st.omni.enabled);
+    $('#omniBadge').innerHTML = on
+      ? `<span class="tag tag-ok">已启用 · ${st.tool_count || 0} 工具</span>`
+      : `<span class="tag">经典模式 · ${st.tool_count || 0} 工具就绪</span>`;
+  } catch (_) {}
+}
+
+$('#omniSave').onclick = async () => {
+  const levels = [];
+  if ($('#o_l1').checked) levels.push('L1');
+  if ($('#o_l2').checked) levels.push('L2');
+  $('#omniMsg').textContent = '保存中…';
+  try {
+    const r = await api('/api/config/omni', {
+      method: 'POST',
+      body: {
+        enabled: $('#o_enabled').checked,
+        write_levels: levels,
+        allow_l3_admin: $('#o_l3').checked,
+        native_tools: $('#o_native').value,
+        max_tools_injected: num($('#o_max_tools').value) || 16,
+        scheduler: $('#o_sched').checked,
+      },
+    });
+    if (!r || !r.ok) throw new Error((r && r.message) || '保存失败');
+    await loadCfg();
+    $('#omniMsg').textContent = '✓ 已保存';
+    toast('Omni 配置已保存');
+  } catch (e) {
+    $('#omniMsg').textContent = '✗ ' + e.message;
+    toast(e.message, 'bad');
+  }
+};
 
 // 今日 AI 用量条：分用途 token 台账（录单/问答/洞察），成本可观测
 async function loadUsage() {

@@ -1459,9 +1459,82 @@ def api_v2_tasks_dismiss(_q, body):
     return {"ok": True, "task": hit}
 
 
+def api_v2_events(q, _body):
+    from core import events as eventsmod
+    limit = 30
+    try:
+        limit = min(max(int((q.get("limit") or ["30"])[0]), 1), 100)
+    except (TypeError, ValueError):
+        limit = 30
+    notifs = []
+    npath = os.path.join(cfgmod.data_dir(), "notifications.jsonl")
+    try:
+        with open(npath, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        for ln in reversed(lines[-limit:]):
+            try:
+                notifs.append(json.loads(ln))
+            except Exception:
+                continue
+    except OSError:
+        pass
+    return {"ok": True, "events": eventsmod.recent_events(limit), "notifications": notifs}
+
+
+_VALID_OMNI_DOMAINS = {
+    "core", "purchase", "sales", "retail", "inventory",
+    "finance", "master", "report", "workflow", "system",
+}
+
+
+def api_config_omni(_q, body):
+    """管理员更新 Omni v5 功能开关（含 L4 硬拒与参数白名单校验）。"""
+    if cfgmod.current_role() != "admin":
+        return {"ok": False, "need_admin": True, "message": "仅管理员可修改 Omni 配置"}
+    raw = body.get("omni") if isinstance(body.get("omni"), dict) else body
+    if not isinstance(raw, dict):
+        return {"ok": False, "message": "无效配置载荷"}
+    clean = {}
+    if "enabled" in raw:
+        clean["enabled"] = bool(raw["enabled"])
+    if "allow_l3_admin" in raw:
+        clean["allow_l3_admin"] = bool(raw["allow_l3_admin"])
+    if "scheduler" in raw:
+        clean["scheduler"] = bool(raw["scheduler"])
+    if "native_tools" in raw:
+        nt = str(raw["native_tools"] or "auto").strip().lower()
+        clean["native_tools"] = nt if nt in ("auto", "on", "off") else "auto"
+    if "max_tools_injected" in raw:
+        try:
+            clean["max_tools_injected"] = min(max(int(raw["max_tools_injected"]), 8), 32)
+        except (TypeError, ValueError):
+            pass
+    if "write_levels" in raw and isinstance(raw["write_levels"], list):
+        lvls = [str(x).upper().strip() for x in raw["write_levels"] if str(x).strip()]
+        if "L4" in lvls:
+            return {"ok": False, "message": "L4 高危系统操作永久禁止开放"}
+        clean["write_levels"] = [x for x in lvls if x in ("L1", "L2")]
+    if "domains" in raw and isinstance(raw["domains"], list):
+        clean["domains"] = [str(d).strip() for d in raw["domains"] if str(d).strip() in _VALID_OMNI_DOMAINS]
+    if "webhooks" in raw and isinstance(raw["webhooks"], list):
+        clean["webhooks"] = [
+            str(u).strip() for u in raw["webhooks"]
+            if isinstance(u, str) and u.strip().startswith(("http://", "https://"))
+        ][:10]
+    cfg = cfgmod.update_section("omni", clean)
+    if clean.get("scheduler"):
+        try:
+            from core import scheduler as schedmod
+            schedmod.start_background_scheduler()
+        except Exception:
+            pass
+    return {"ok": True, "omni": cfgmod.omni_config(cfg)}
+
+
 ROUTES = {
     ("GET", "/api/config"): api_config_get,
     ("POST", "/api/config/erp"): api_config_erp,
+    ("POST", "/api/config/omni"): api_config_omni,
     ("GET", "/api/config/llm"): api_llm_get,
     ("POST", "/api/config/llm"): api_llm_post,
     ("DELETE", "/api/config/llm"): api_llm_delete,
@@ -1506,6 +1579,7 @@ ROUTES = {
     ("GET", "/api/v2/tasks"): api_v2_tasks,
     ("POST", "/api/v2/tasks/run"): api_v2_tasks_run,
     ("POST", "/api/v2/tasks/dismiss"): api_v2_tasks_dismiss,
+    ("GET", "/api/v2/events"): api_v2_events,
 }
 
 # multipart/form-data 路由：_handle 里单独解析，字段字典经 body["_multipart"] 传入
@@ -1951,6 +2025,8 @@ class Handler(BaseHTTPRequestHandler):
             self._static("ask.html")
         elif path in ("/dashboard", "/dashboard.html", "/board"):
             self._static("dashboard.html")
+        elif path in ("/tasks", "/tasks.html"):
+            self._static("tasks.html")
         elif path == "/style.css":
             self._static("style.css")
         elif path == "/favicon.ico":
