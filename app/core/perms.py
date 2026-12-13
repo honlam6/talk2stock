@@ -144,6 +144,8 @@ def _fetch_basic_data(erp, key_id, ub_type):
         j = erp._req(f"/userBusiness/getBasicData?KeyId={key_id}&Type={ub_type}")
         if isinstance(j, dict) and j.get("code") == 200:
             rows = j.get("data")
+            if isinstance(rows, dict) and isinstance(rows.get("userBusinessList"), list):
+                return rows["userBusinessList"]
             if isinstance(rows, list):
                 return rows
             if isinstance(rows, dict):

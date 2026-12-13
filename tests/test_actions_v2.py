@@ -24,7 +24,10 @@ class _FakeOmniErp(object):
             "XSCK001": {"id": 101, "number": "XSCK001", "status": "0", "totalPrice": 100, "remark": "orig"},
             "XSCK002": {"id": 102, "number": "XSCK002", "status": "1", "totalPrice": 200, "remark": "audited"},
         }
-        self.masters = {"supplier": {5: {"id": 5, "supplier": "永辉超市", "telephone": "13800000000"}}}
+        self.fin_by_no = {
+            "SK001": {"id": 201, "billNo": "SK001", "status": "0", "totalPrice": 300, "remark": "old_fin"},
+        }
+        self.masters = {"supplier": {5: {"id": 5, "supplier": "永辉超市", "telephone": "13800000000", "enabled": True}}}
 
     def ensure_login(self):
         return True
@@ -52,16 +55,28 @@ class _FakeOmniErp(object):
         return self.find_depot(name)[0], False
 
     def find_material(self, name):
-        return {"id": 10, "name": name, "unit": "瓶", "barCode": "BC10"}, "exact"
+        return {"id": 10, "name": name, "unit": "瓶", "unitId": 99, "barCode": "BC10"}, "exact"
 
     def material_by_id(self, mid):
-        return {"id": mid, "name": "可乐", "unit": "瓶", "barCode": "BC10"}
+        return {"id": mid, "name": "可乐", "unit": "瓶", "unitId": 99, "barCode": "BC10"}
 
     def ensure_material(self, name, unit="个"):
-        return {"id": 10, "name": name, "unit": unit, "barCode": "BC10"}, False
+        return {"id": 10, "name": name, "unit": unit, "unitId": 99, "barCode": "BC10"}, False
+
+    def unit_group_by_id(self, uid):
+        return {"id": 99, "name": "瓶/箱", "basicUnit": "瓶", "otherUnit": "箱", "ratio": 12}
+
+    def unit_allowed(self, grp, unit):
+        return unit in ("瓶", "箱")
+
+    def unit_ratio(self, grp, unit):
+        return 12 if unit == "箱" else 1
 
     def material_barcode(self, mid, unit="个"):
-        return "BC10"
+        return "BC10_BOX" if unit == "箱" else "BC10"
+
+    def _norm(self, s):
+        return str(s or "").strip().lower()
 
     def stock(self, mid, did=None):
         return 100
@@ -103,6 +118,18 @@ class _FakeOmniErp(object):
     def master_update(self, ent, body):
         self.calls.append(("PUT", f"/{ent}/update", body))
         return {"ok": True, "entity": ent, "id": body.get("id")}
+
+    def master_set_status(self, ent, ids, enabled):
+        self.calls.append(("POST", f"/{ent}/batchSetStatus", {"ids": ids, "status": bool(enabled)}))
+        return {"ok": True, "entity": ent, "ids": ids, "enabled": bool(enabled)}
+
+    def financial_detail_by_number(self, bill_no):
+        h = self.fin_by_no.get(bill_no)
+        return {"head": dict(h), "items": []} if h else None
+
+    def update_financial(self, hid, info, rows):
+        self.calls.append(("PUT", "/accountHead/updateAccountHeadAndDetail", {"id": hid, "info": info}))
+        return {"ok": True, "id": hid, "number": info.get("billNo", "")}
 
 
 class TestActionsV2(unittest.TestCase):
@@ -251,6 +278,49 @@ class TestActionsV2(unittest.TestCase):
             res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
                                         role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
             self.assertTrue(res["ok"], f"{ftype} execute failed: {res.get('message')}")
+
+    def test_multi_unit_sub_barcode_link_conflict_finance_update_and_master_toggle(self):
+        # 1. 副单位条码应命中 BC10_BOX 而非基本单位 BC10
+        act_box = actmod.resolve_action("bill.create", {
+            "biz": "sale_out", "party": "永辉超市", "depot": "成品仓",
+            "items": [{"name": "可乐", "qty": 2, "unit": "箱", "price": 36}],
+        }, erp=self.erp)
+        prep_box = actmod.prepare_action(act_box, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep_box["ok"])
+        res_box = actmod.execute_action(prep_box["confirm_token"], prep_box["action"], erp=self.erp,
+                                        role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(res_box["ok"])
+        last_post = [c for c in self.erp.calls if c[0] == "POST" and "addDepotHeadAndDetail" in c[1]][-1]
+        rows = json.loads(last_post[2]["rows"])
+        self.assertEqual(rows[0]["unit"], "箱")
+        self.assertEqual(rows[0]["barCode"], "BC10_BOX")
+
+        # 2. 同时传入 link_number 与 link_apply 必须拒绝
+        with self.assertRaises(erpmod.ErpError):
+            self.erp.create_bill_v2("purchase_in", 5, rows, link_number="CGDD1", link_apply="QGD1")
+
+        # 3. finance.update L2
+        fin_u = actmod.resolve_action("finance.update", {
+            "number": "SK001", "changes": {"remark": "new_fin"}, "reason": "补全摘要",
+        }, erp=self.erp)
+        self.assertEqual(fin_u["errors"], [])
+        self.assertEqual(fin_u["diff"][0]["after"], "new_fin")
+        prep_fu = actmod.prepare_action(fin_u, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep_fu["ok"])
+        res_fu = actmod.execute_action(prep_fu["confirm_token"], prep_fu["action"], erp=self.erp,
+                                       role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(res_fu["ok"])
+
+        # 4. master.toggle L2
+        mt = actmod.resolve_action("master.toggle", {
+            "entity": "supplier", "id": 5, "enabled": False, "reason": "暂停合作",
+        }, erp=self.erp)
+        self.assertEqual(mt["errors"], [])
+        prep_mt = actmod.prepare_action(mt, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(prep_mt["ok"])
+        res_mt = actmod.execute_action(prep_mt["confirm_token"], prep_mt["action"], erp=self.erp,
+                                       role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertTrue(res_mt["ok"])
 
 
 if __name__ == "__main__":

@@ -26,6 +26,8 @@ def resolve_master_create(payload, erp=None):
         errors.append("往来单位必须提供名称（supplier）与类型（type=供应商/客户/会员）")
     elif entity != "supplier" and not fields.get("name"):
         errors.append(f"{ENTITY_LABELS.get(entity, entity)}必须提供名称（name）")
+    if entity == "depot" and len(str(fields.get("name") or "").strip()) > 20:
+        errors.append("仓库名称最多 20 个字符（jsh_depot.name 字段上限）")
     fields.pop("tenantId", None)
     label = ENTITY_LABELS.get(entity, entity)
     disp = fields.get("supplier") or fields.get("name") or ""
@@ -72,6 +74,37 @@ def resolve_master_update(payload, erp=None):
     )
 
 
+def resolve_master_toggle(payload, erp=None):
+    erp = erp or get_client()
+    p = dict(payload or {})
+    entity = str(p.get("entity") or "").strip().lower()
+    rid = p.get("id")
+    enabled = bool(p.get("enabled"))
+    reason = str(p.get("reason") or ("启用档案" if enabled else "停用档案")).strip()
+    if entity not in ENTITY_LABELS or entity == "category":
+        return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
+                                 errors=[f"实体 {entity} 不支持启用/停用"])
+    if not rid:
+        return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
+                                 errors=["必须指定档案 id"])
+    before = erp.master_get(entity, int(rid)) if hasattr(erp, "master_get") else None
+    if not before:
+        return make_action_draft("master.toggle", "master", "L2", f"启停{ENTITY_LABELS[entity]}", p,
+                                 reason=reason, errors=[f"未找到 {entity} ID={rid}"])
+    old_en = bool(before.get("enabled", True))
+    diff = compute_diff({"enabled": old_en}, {"enabled": enabled})
+    label = ENTITY_LABELS[entity]
+    disp = before.get("supplier") or before.get("name") or str(rid)
+    act = "启用" if enabled else "停用"
+    return make_action_draft(
+        "master.toggle", "master", "L2", f"{act}{label}「{disp}」",
+        {"entity": entity, "id": int(rid), "enabled": enabled},
+        target={"entity": entity, "id": int(rid)},
+        before=before, diff=diff, reason=reason,
+        summary=f"{act}{label}「{disp}」",
+    )
+
+
 def execute_master_action(action, erp):
     kind = action.get("kind")
     p = action.get("payload") or {}
@@ -79,4 +112,6 @@ def execute_master_action(action, erp):
         return erp.master_create(p["entity"], p["fields"])
     if kind == "master.update":
         return erp.master_update(p["entity"], p["fields"])
+    if kind == "master.toggle":
+        return erp.master_set_status(p["entity"], p["id"], p["enabled"])
     return {"ok": False, "message": f"不支持的 master 操作：{kind}"}

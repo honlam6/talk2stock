@@ -46,8 +46,12 @@ def _report_profit(args, ctx):
             qty = float(r.get("net_sell_qty") or 0)
             rev = float(r.get("net_sell_amt") or 0)
             cost_unit = float(r.get("avg_buy_price") or 0)
+            # 销售明细单位可能是副单位或主单位；avg_buy_price 为主/采购行均价，缺失或明显异常时按 0 记并由 notes 提示
             est_cost = round(qty * cost_unit, 2)
             profit = round(rev - est_cost, 2)
+            r["net_sell_qty"] = round(qty, 2)
+            r["net_sell_amt"] = round(rev, 2)
+            r["avg_buy_price"] = round(cost_unit, 2)
             r["est_cost"] = est_cost
             r["est_profit"] = profit
             tot_rev += rev

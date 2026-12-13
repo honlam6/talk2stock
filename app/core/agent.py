@@ -335,6 +335,13 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
         steps.append(rec)
         _emit(on_event, {"type": "step", "step": rec})
         history_lines.append(_hist(i, thought, name, args, data))
+        # 防止模型对同一个只读工具+完全相同参数反复空转或起草工具被重复调多次
+        if ok and len(steps) >= 2:
+            prev = steps[-2]
+            if prev.get("ok") and prev.get("tool") == name and prev.get("args") == args:
+                history_lines.append(
+                    "[系统提示] 你刚用相同参数调过 %s 且已成功拿到结果（见上方观察）；请勿重复调用同一工具，直接基于观察作答或调其他工具。" % name
+                )
         # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
         # 立即结束循环，不再多浪费一轮 LLM 调用（或触发无意义的预算耗尽 forced_final）
         if ok and tool.get("terminal"):
@@ -471,16 +478,34 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         tcs = resp.get("tool_calls") or []
         content = str(resp.get("content") or "").strip()
         if not tcs:
-            if observations and not numeric_grounded(content, observations) and round_idx < max_steps:
+            # 某些自建/兼容网关收到 tools 时返回 HTTP 200 但静默忽略 tools（tool_calls=None），
+            # 转而直接编造 <answer>/JSON 或臆测数字。首轮零观察命中此模式时自动标记 quirk 并回落 JSON 循环。
+            if round_idx == 1 and not observations:
+                looks_silent_drop = (
+                    "<answer" in content.lower()
+                    or "<tool_call" in content.lower()
+                    or (content.startswith("{") and content.endswith("}"))
+                    or bool(_numbers_in(content))
+                )
+                if looks_silent_drop:
+                    llmmod._add_quirk(prof, "no_native_tools")
+                    raise llmmod.NativeToolsUnsupportedError("端点返回 200 但静默忽略 tools，自动回落 JSON 循环")
+            if observations and not numeric_grounded(content, observations):
                 missing = sorted(_numbers_in(content) - _allow_numbers(observations))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "grounding"}
                 steps.append(rec)
                 _emit(on_event, {"type": "step", "step": rec})
-                messages.append({"role": "assistant", "content": content})
-                messages.append({"role": "user", "content": f"拦截：数字 {missing} 不在观察中，请仅引用工具返回数字重答。"})
-                continue
+                if round_idx < max_steps:
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user", "content": f"拦截：数字 {missing} 不在观察中，请仅引用工具返回数字重答。"})
+                    continue
+                answer = _fallback_answer(notes, steps)
+                steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
+                res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True)
+                res_fin["meta"]["protocol"] = "native_tools"
+                return res_fin
             steps.append({"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
             res_fin = _finish(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
                               observations, notes, prof)

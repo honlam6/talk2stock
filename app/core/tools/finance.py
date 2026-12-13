@@ -168,3 +168,31 @@ def _draft_finance(args, ctx):
            "needs_user_confirm": True}
     return obs, f"已生成财务草稿（待人工确认）：{prep['action']['summary']}。", extra
 
+
+@register_tool(
+    name="draft_finance_update", domain="finance", risk="L2", read_only=False, permission="btn:1",
+    desc="起草修改未审核财务单（仅 status='0' 可改，带 before/after diff；只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "number": {"type": "string", "description": "财务单编号，如 SK001"},
+            "changes": {"type": "object", "description": "要修改的表头字段，如 remark"},
+            "reason": {"type": "string", "description": "修改原因"},
+        },
+        "required": ["number", "changes"],
+    },
+    examples=["修改未审核收款单 SK001 的备注", "调整财务单 SK002 摘要说明"],
+)
+def _draft_finance_update(args, ctx):
+    from .. import actions as actmod
+    from ..actions import finance as finact
+    action = finact.resolve_finance_update(args or {}, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "财务改单起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
+           "needs_user_confirm": True}
+    return obs, f"已生成财务改单草稿（待人工确认）：{prep['action']['summary']}。", extra
+

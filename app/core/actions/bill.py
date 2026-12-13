@@ -93,8 +93,13 @@ def resolve_bill_create(payload, erp=None):
             warnings.append(f"将新建商品：{name}（{unit}）")
         if direction == "out" and mrow and drow:
             st = erp.stock(mrow["id"], drow["id"])
-            if st is not None and _num(st) < qty:
-                warnings.append(f"「{name}」当前库存 {st}，本次出 {qty}，将产生负库存")
+            row_cmp_qty = qty
+            if hasattr(erp, "unit_group_by_id") and hasattr(erp, "unit_allowed"):
+                grp = erp.unit_group_by_id(mrow.get("unitId") or mrow.get("unit_id"))
+                if grp and erp.unit_allowed(grp, unit):
+                    row_cmp_qty = round(qty * erp.unit_ratio(grp, unit), 6)
+            if st is not None and _num(st) < row_cmp_qty:
+                warnings.append(f"「{name}」当前库存 {st}，本次出 {row_cmp_qty}，将产生负库存")
         amt = round(qty * price, 2)
         total += amt
         resolved_items.append({
@@ -201,12 +206,22 @@ def execute_bill_action(action, erp):
             mrow = erp.material_by_id(int(it["material_id"])) if it.get("material_id") else None
             if mrow is None:
                 mrow, _ = erp.ensure_material(it["name"], it.get("unit") or "个")
-            bc = mrow.get("barCode") or erp.material_barcode(mrow["id"], it.get("unit") or mrow.get("unit") or "个")
+            req_unit = it.get("unit") or mrow.get("unit") or "个"
+            use_unit = mrow.get("unit") or req_unit
+            grp = erp.unit_group_by_id(mrow.get("unitId") or mrow.get("unit_id")) if hasattr(erp, "unit_group_by_id") else None
+            if grp and hasattr(erp, "unit_allowed") and erp.unit_allowed(grp, req_unit):
+                use_unit = req_unit
+            bc = mrow.get("barCode") or erp.material_barcode(mrow["id"], use_unit)
+            if grp and use_unit and hasattr(erp, "_norm") and erp._norm(use_unit) != erp._norm(mrow.get("unit") or ""):
+                try:
+                    bc = erp.material_barcode(mrow["id"], use_unit) or bc
+                except Exception:
+                    pass
             row = {
                 "materialId": mrow["id"], "barCode": bc,
                 "name": mrow.get("name") or it["name"],
                 "operNumber": _num(it.get("qty")),
-                "unit": it.get("unit") or mrow.get("unit") or "个",
+                "unit": use_unit,
                 "unitPrice": _num(it.get("price")),
                 "allPrice": round(_num(it.get("qty")) * _num(it.get("price")), 2),
                 "depotId": drow["id"],

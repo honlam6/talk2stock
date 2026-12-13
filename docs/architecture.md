@@ -357,4 +357,4 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 
 **背景**：ADR-1 因网关参差采用手写 JSON 动作循环；当现代模型档案支持标准 OpenAI `tools` 协议时，原生协议能显著降低 JSON 畸形率并支持单轮并发多个只读工具调用。
 
-**决策**：`llm.py` 新增 `_chat_with_tools` 与 `NativeToolsUnsupportedError`；`agent.run_agent` 新增 `native_tools="auto"|"on"|"off"` 与 `parallel_readonly=True`。`"auto"` 模式下先尝试原生 `tools` 协议，遇网关报错即记录 `no_native_tools` quirk 并自动回落至 ADR-1 手写 JSON 循环；单轮多个只读工具通过 `erp.parallel` 并发执行，写草稿工具始终串行；两种协议统一过 `numeric_grounded` 校验。
+**决策**：`llm.py` 新增 `_chat_with_tools` 与 `NativeToolsUnsupportedError`；`agent.run_agent` 新增 `native_tools="auto"|"on"|"off"` 与 `parallel_readonly=True`。`"auto"` 模式下先尝试原生 `tools` 协议，遇网关报错或首轮返回 HTTP 200 但静默忽略 `tools`（如输出 `<answer>`/JSON/未接地数字）时自动记录 `no_native_tools` quirk 并无缝回落至 ADR-1 手写 JSON 循环；单轮多个只读工具通过 `erp.parallel` 并发执行，写草稿工具始终串行；两种协议统一过 `numeric_grounded` 校验。

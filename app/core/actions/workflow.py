@@ -119,7 +119,7 @@ def fetch_live_before(action, erp):
     """在 L2/L3 提交时现查 ERP 当前状态，供 Gate v2 乐观锁比对 before_hash。"""
     kind = str((action or {}).get("kind") or "")
     target = (action or {}).get("target") or {}
-    if kind == "master.update":
+    if kind in ("master.update", "master.toggle"):
         ent, rid = target.get("entity"), target.get("id")
         if ent and rid and hasattr(erp, "master_get"):
             return erp.master_get(ent, int(rid))

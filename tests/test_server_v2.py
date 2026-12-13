@@ -102,6 +102,26 @@ class TestServerV2(unittest.TestCase):
         self.assertEqual(exportmod.safe_export_path(out["filename"]), out["path"])
         self.assertIsNone(exportmod.safe_export_path("../../etc/passwd"))
 
+    def test_config_omni_and_events(self):
+        bad_l4 = srvmod.api_config_omni({}, {"write_levels": ["L1", "L4"]})
+        self.assertFalse(bad_l4["ok"])
+        self.assertIn("L4", bad_l4["message"])
+
+        with mock.patch.object(cfgmod, "CONFIG_PATH", os.path.join(self._td.name, "cfg.json")):
+            ok = srvmod.api_config_omni({}, {"enabled": True, "write_levels": ["L1", "L2"], "max_tools_injected": 20})
+            self.assertTrue(ok["ok"])
+            self.assertTrue(ok["omni"]["enabled"])
+            self.assertEqual(ok["omni"]["max_tools_injected"], 20)
+
+        cfgmod.set_request_user("bob", "member", "普通成员", 2)
+        denied = srvmod.api_config_omni({}, {"enabled": False})
+        self.assertFalse(denied["ok"])
+        self.assertTrue(denied.get("need_admin"))
+
+        evs = srvmod.api_v2_events({}, {})
+        self.assertTrue(evs["ok"])
+        self.assertIn("events", evs)
+
 
 if __name__ == "__main__":
     unittest.main()

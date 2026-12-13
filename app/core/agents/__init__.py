@@ -26,7 +26,7 @@ L4_DENY_RE = re.compile(
 
 DOMAIN_KEYWORDS = {
     "purchase": ("采购", "进货", "请购", "供应商", "补货", "采购订单"),
-    "sales":    ("销售", "卖", "客户", "发货", "销售订单"),
+    "sales":    ("销售单", "销售订单", "销售欠款", "销售出库", "卖给", "客户", "发货"),
     "retail":   ("零售", "会员", "收银"),
     "inventory": ("库存", "仓库", "调拨", "组装", "拆卸", "盘点", "批次", "序列号", "安全库存"),
     "finance":  ("收款", "付款", "转账", "收入", "支出", "预付款", "核销", "欠款", "应收", "应付", "对账", "余额"),
@@ -189,8 +189,13 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         step_ctx = base_context
         if prior_findings:
             step_ctx += "\n\n# 前序子 Agent 已获取的事实（可直接引用）\n" + "\n".join(prior_findings)
+        sub_goal = (
+            f"{pstep['goal']}\n"
+            f"【职责范围】你当前只负责「{pstep['agent']}」分内工作（领域：{d}）；"
+            f"不要越界替其他专员起草或重复调用不属于本域的写工具，拿到本域结果或草稿后立即 final 总结。"
+        )
         sub_out = agentmod.run_agent(
-            pstep["goal"],
+            sub_goal,
             run_tools,
             max_steps=int(dprof.get("max_steps") or 4),
             context_block=step_ctx,

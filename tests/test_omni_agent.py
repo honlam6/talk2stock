@@ -93,6 +93,27 @@ class TestOmniAgentAndDualProtocol(unittest.TestCase):
         self.assertTrue(out["ok"])
         self.assertIn("8", out["answer"])
 
+    def test_native_tools_silent_drop_fallback(self):
+        tools = {
+            "stock_query": {"desc": "查库存", "args_hint": "{}", "read_only": True,
+                            "args_schema": {"type": "object", "properties": {}},
+                            "run": lambda a: ({"stock": 52}, "可乐库存 52 瓶")},
+        }
+        prof = {"model": "hy4flash-free", "base_url": "http://local-mock/v1", "api_key": "k"}
+        with mock.patch.object(cfgmod, "agent_profile", lambda: prof), \
+             mock.patch.object(llmmod, "_chat_with_tools", return_value={
+                 "content": '<answer>{"库存数量": 150}</answer>', "tool_calls": [],
+             }), \
+             mock.patch.object(llmmod, "_chat", side_effect=[
+                 json.dumps({"thought": "查库存", "tool": "stock_query", "args": {}}),
+                 json.dumps({"thought": "答", "final": "可乐库存 52 瓶"}),
+             ]):
+            out = agentmod.run_agent("可乐还有多少库存", tools, max_steps=3, native_tools="auto")
+        self.assertTrue(out["ok"])
+        self.assertTrue(out["grounded"])
+        self.assertIn("52", out["answer"])
+        self.assertTrue(llmmod._has_quirk(prof, "no_native_tools"))
+
     def test_l4_prompt_blocked_zero_tools(self):
         erp = _StubOmniErp()
         with mock.patch.object(cfgmod, "agent_profile", lambda: {"model": "mock"}):

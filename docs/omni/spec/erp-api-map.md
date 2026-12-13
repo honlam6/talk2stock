@@ -89,6 +89,7 @@
 | 商品分类 `category` | `/materialCategory/getMaterialCategoryTree` | `/materialCategory/add` | `/materialCategory/update` | — | `/materialCategory/delete` |
 
 - 商品新建必须至少包含一条 `meList`（多单位/条码/价格扩展），否则建单报 `barCode cannot be null`；期初库存通过 `stock` 数组传 `{depotId, initStock, lowSafeStock, highSafeStock}`。
+- 仓库 `jsh_depot.name` 字段上限 `varchar(20)`（最多 20 个字符，超出报写入异常）。
 - 启停用：`{"status": true|false, "ids": "1,2"}`（部分版本 `status` 传 boolean 或 `"0"/"1"`，前端统一传 boolean）。
 - `POST /log/add`：写入操作日志（已由 `server._erp_operator_log` 使用，不传 `tenantId`）。
 - `POST /msg/add`：发送站内消息 `{"msgTitle": ..., "msgContent": ..., "type": "系统消息", "userId": ...}`。
@@ -97,7 +98,7 @@
 
 ## 5. 权限模型与系统配置
 
-1. **角色与数据权限存储**：`jsh_user_business` 表，`GET /userBusiness/getBasicData?KeyId=<id>&Type=<type>`：
+1. **角色与数据权限存储**：`jsh_user_business` 表，`GET /userBusiness/getBasicData?KeyId=<id>&Type=<type>` 返回 `{"code": 200, "data": {"userBusinessList": [...]}}`：
    - `Type="UserRole"`，`KeyId=<userId>` → `value` 格式 `"[roleId]"`；
    - `Type="RoleFunctions"`，`KeyId=<roleId>` → `value` 为 `"[funcId1][funcId2]..."`，`btnStr` 为 JSON 数组 `[{"funId": 42, "btnStr": "1,2,7,3"}]`；
    - `Type="UserDepot"`，`KeyId=<userId>` → 允许访问的仓库 ID 列表 `"[1][3]"`；

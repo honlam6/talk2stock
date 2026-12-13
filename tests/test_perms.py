@@ -27,13 +27,13 @@ class _FakePermErp(object):
         if path.startswith("/systemConfig/getCurrentInfo"):
             return {"code": 200, "data": {"depotFlag": self.depot_flag, "customerFlag": self.customer_flag}}
         if "Type=UserRole" in path:
-            return {"code": 200, "data": [{"value": f"[{self.role_id}]"}]}
+            return {"code": 200, "data": {"userBusinessList": [{"value": f"[{self.role_id}]"}]}}
         if "Type=RoleFunctions" in path:
-            return {"code": 200, "data": [{"value": "[5][6]", "btnStr": self.btn}]}
+            return {"code": 200, "data": {"userBusinessList": [{"value": "[5][6]", "btnStr": self.btn}]}}
         if "Type=UserDepot" in path:
-            return {"code": 200, "data": [{"value": self.depots}]}
+            return {"code": 200, "data": {"userBusinessList": [{"value": self.depots}]}}
         if "Type=UserCustomer" in path:
-            return {"code": 200, "data": [{"value": self.customers}]}
+            return {"code": 200, "data": {"userBusinessList": [{"value": self.customers}]}}
         return {"code": 200, "data": []}
 
 

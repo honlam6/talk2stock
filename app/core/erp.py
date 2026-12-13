@@ -1004,6 +1004,8 @@ class JshERP:
         """覆盖全量 14 类单据创建，遵守 jshERP 源码符号与字段规则（不传 tenantId）。"""
         if biz not in BILL_TYPES_EXTENDED:
             raise ErpError(f"不支持的单据类型：{biz}")
+        if link_number and link_apply:
+            raise ErpError("不可同时指定 link_number 与 link_apply")
         self.ensure_login()
         btype, sub_type, _pt, _dir, neg_total, neg_change, has_acc = BILL_TYPES_EXTENDED[biz]
         if biz == "allocation_out":
@@ -1079,6 +1081,7 @@ class JshERP:
         info = {
             "type": btype,
             "subType": sub_type,
+            "defaultNumber": number,
             "operTime": oper_time or time.strftime("%Y-%m-%d %H:%M:%S"),
             "number": number,
             "accountId": acc_id,

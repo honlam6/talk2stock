@@ -18,6 +18,7 @@ ACTION_KINDS = (
     "finance.void",
     "master.create",
     "master.update",
+    "master.toggle",
 )
 
 RISK_LEVELS = ("L1", "L2", "L3")

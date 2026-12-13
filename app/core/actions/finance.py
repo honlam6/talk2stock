@@ -3,7 +3,7 @@
 import time
 
 from ..erp import FINANCIAL_TYPES, get_client
-from .base import make_action_draft
+from .base import compute_diff, make_action_draft
 
 FIN_LABEL = {
     "money_in": "收款单",
@@ -114,6 +114,54 @@ def resolve_finance_create(payload, erp=None):
         "finance.create", "finance", "L1", f"起草{label}", normalized,
         target={"ftype": ftype, "organ_id": organ_id},
         summary=summary, warnings=warnings, errors=errors,
+    )
+
+
+def resolve_finance_update(payload, erp=None):
+    erp = erp or get_client()
+    p = dict(payload or {})
+    bill_no = str(p.get("number") or p.get("bill_no") or "").strip()
+    reason = str(p.get("reason") or "修改未审核财务单").strip()
+    if not bill_no:
+        return make_action_draft(
+            "finance.update", "finance", "L2", "修改财务单", p, reason=reason,
+            errors=["缺少原财务单编号 number"],
+        )
+    det = erp.financial_detail_by_number(bill_no) if hasattr(erp, "financial_detail_by_number") else None
+    if not det or not det.get("head"):
+        return make_action_draft(
+            "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, reason=reason,
+            errors=[f"未找到财务单 {bill_no}"],
+        )
+    head = det["head"]
+    if str(head.get("status") or "") != "0":
+        return make_action_draft(
+            "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, before=head, reason=reason,
+            errors=[f"财务单 {bill_no} 状态为 {head.get('status')}（非未审核），不能直接修改，请先反审核"],
+        )
+    changes = dict(p.get("changes") or {})
+    changes.pop("tenantId", None)
+    after = dict(head, **changes)
+    diff = compute_diff(head, after, fields=list(changes.keys()))
+    if not diff and not p.get("rows"):
+        return make_action_draft(
+            "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, before=head, reason=reason,
+            errors=["未检测到任何变更字段"],
+        )
+    snap = {
+        "id": head.get("id"),
+        "number": head.get("billNo") or bill_no,
+        "status": str(head.get("status") or ""),
+        "totalPrice": head.get("totalPrice"),
+        "remark": head.get("remark") or "",
+    }
+    return make_action_draft(
+        "finance.update", "finance", "L2", f"修改财务单 {bill_no}",
+        {"head_id": head.get("id"), "bill_no": bill_no, "info": after,
+         "rows": p.get("rows") or det.get("items") or []},
+        target={"target_type": "financial", "id": head.get("id"), "number": bill_no},
+        before=snap, diff=diff, reason=reason,
+        summary=f"修改未审核财务单 {bill_no}（{len(diff)} 项变更）",
     )
 
 

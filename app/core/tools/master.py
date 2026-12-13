@@ -115,3 +115,32 @@ def _draft_master_update(args, ctx):
            "needs_user_confirm": True}
     return obs, f"已生成修改草稿（待人工确认）：{prep['action']['summary']}。", extra
 
+
+@register_tool(
+    name="draft_master_toggle", domain="master", risk="L2", read_only=False, permission="btn:1",
+    desc="起草启用或停用主数据档案（商品/往来单位/仓库/账户/经手人/收支项目/单位，只出预览绝不写库）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "entity": {"type": "string", "description": "material|supplier|depot|account|person|in_out_item|unit"},
+            "id": {"type": "integer", "description": "档案 ID"},
+            "enabled": {"type": "boolean", "description": "true 启用 / false 停用"},
+            "reason": {"type": "string", "description": "变更原因"},
+        },
+        "required": ["entity", "id", "enabled"],
+    },
+    examples=["停用老仓库", "重新启用某个停用的客户档案"],
+)
+def _draft_master_toggle(args, ctx):
+    from .. import actions as actmod
+    from ..actions import master as mact
+    action = mact.resolve_master_toggle(args or {}, ctx.erp)
+    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "主数据启停起草失败", "errors": prep.get("errors") or []}, None
+    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
+           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
+           "needs_user_confirm": True}
+    return obs, f"已生成启停草稿（待人工确认）：{prep['action']['summary']}。", extra
+

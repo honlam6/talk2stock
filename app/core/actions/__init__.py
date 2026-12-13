@@ -7,8 +7,8 @@ from .. import perms as permsmod
 from ..erp import get_client
 from .base import snapshot_hash, validate_action_draft
 from .bill import execute_bill_action, resolve_bill_create, resolve_bill_update
-from .finance import execute_finance_action, resolve_finance_create
-from .master import execute_master_action, resolve_master_create, resolve_master_update
+from .finance import execute_finance_action, resolve_finance_create, resolve_finance_update
+from .master import execute_master_action, resolve_master_create, resolve_master_toggle, resolve_master_update
 from .workflow import (
     execute_workflow_action,
     fetch_live_before,
@@ -26,10 +26,14 @@ def resolve_action(kind, payload, erp=None):
         return resolve_bill_update(payload, erp)
     if kind == "finance.create":
         return resolve_finance_create(payload, erp)
+    if kind == "finance.update":
+        return resolve_finance_update(payload, erp)
     if kind == "master.create":
         return resolve_master_create(payload, erp)
     if kind == "master.update":
         return resolve_master_update(payload, erp)
+    if kind == "master.toggle":
+        return resolve_master_toggle(payload, erp)
     if kind in ("bill.audit", "bill.unaudit", "finance.audit", "finance.unaudit"):
         p = dict(payload or {})
         p["target_type"] = "financial" if kind.startswith("finance.") else "bill"
@@ -102,9 +106,9 @@ def execute_action(token, action_draft, erp=None, confirm_code="",
     try:
         if kind in ("bill.create", "bill.update"):
             res = execute_bill_action(action_draft, erp)
-        elif kind == "finance.create":
+        elif kind in ("finance.create", "finance.update"):
             res = execute_finance_action(action_draft, erp)
-        elif kind in ("master.create", "master.update"):
+        elif kind in ("master.create", "master.update", "master.toggle"):
             res = execute_master_action(action_draft, erp)
         else:
             res = execute_workflow_action(action_draft, erp)
