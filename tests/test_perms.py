@@ -116,6 +116,31 @@ class TestPerms(unittest.TestCase):
         self.assertFalse(perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, adm, default_omni)[0])
         self.assertFalse(perms.check_action_allowed({"kind": "bill.void", "risk": "L3"}, adm, default_omni)[0])
 
+    def test_l3_requires_authenticated_admin_unless_explicitly_allowed(self):
+        from core import config as cfgmod
+        cfg_l3 = {"domains": ["workflow"], "write_levels": ["L1", "L2"], "allow_l3_admin": True, "allow_l3_without_auth": False}
+        cfg_l3_noauth = dict(cfg_l3, allow_l3_without_auth=True)
+        act_l3 = {"kind": "bill.void", "risk": "L3"}
+        # 免登录模式（current_request_user 为 None）
+        cfgmod.set_request_user(None, "admin", "", None)
+        try:
+            ctx_noauth = perms.resolve_permissions()
+            self.assertEqual(ctx_noauth.login, "__noauth__")
+            ok_deny, msg = perms.check_action_allowed(act_l3, ctx_noauth, cfg_l3)
+            self.assertFalse(ok_deny)
+            self.assertIn("免登录模式", msg)
+            # 未显式传 perm_ctx 时同样走 _effective_ctx 拦截
+            self.assertFalse(perms.check_action_allowed(act_l3, None, cfg_l3)[0])
+            # 显式打开 allow_l3_without_auth 才允许
+            self.assertTrue(perms.check_action_allowed(act_l3, ctx_noauth, cfg_l3_noauth)[0])
+            # 已登录的 admin 允许
+            cfgmod.set_request_user("admin_user", "admin", "管理员", 1)
+            ctx_auth_adm = perms.resolve_permissions()
+            self.assertEqual(ctx_auth_adm.login, "admin_user")
+            self.assertTrue(perms.check_action_allowed(act_l3, ctx_auth_adm, cfg_l3)[0])
+        finally:
+            cfgmod.set_request_user(None, "", "", None)
+
 
 if __name__ == "__main__":
     unittest.main()

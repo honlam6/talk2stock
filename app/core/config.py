@@ -71,6 +71,7 @@ DEFAULTS = {
         "enabled": False,
         "write_levels": ["L1"],
         "allow_l3_admin": False,
+        "allow_l3_without_auth": False,
         "domains": [
             "core", "purchase", "sales", "retail", "inventory",
             "finance", "master", "report", "workflow", "system",

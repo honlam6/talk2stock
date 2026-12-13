@@ -189,7 +189,8 @@ def resolve_permissions(erp=None, login=None, uid=None, role=None, force=False):
     if role is None:
         role = cfgmod.current_role() or ("admin" if not login else "member")
     if role == "admin":
-        return PermissionContext(login=login, role="admin", uid=uid)
+        eff_login = login if login else "__noauth__"
+        return PermissionContext(login=eff_login, role="admin", uid=uid)
 
     cache_key = (str(login), str(uid or ""), str(role))
     now = time.time()
@@ -291,9 +292,11 @@ def check_tool_allowed(spec, perm_ctx=None, omni_cfg=None):
         if risk not in levels:
             return False, f"当前配置未启用 {risk} 写入等级"
 
-    ctx = perm_ctx or PermissionContext(role="admin" if not cfgmod.current_request_user() else cfgmod.current_role())
+    ctx = _effective_ctx(perm_ctx)
     if risk == "L3" and not ctx.is_admin:
         return False, "L3 高危操作仅管理员可用"
+    if risk == "L3" and (ctx.login == "__noauth__" and not cfg.get("allow_l3_without_auth")):
+        return False, "L3 高危操作要求已登录的管理员（当前为免登录模式）"
     if risk == "L2" and not ctx.is_admin and ctx.degraded:
         return False, "当前用户未配置细粒度变更权限，不允许 L2 变更"
 
@@ -324,6 +327,8 @@ def check_action_allowed(action_draft, perm_ctx=None, omni_cfg=None):
     ctx = _effective_ctx(perm_ctx)
     if risk == "L3" and not ctx.is_admin:
         return False, "L3 高危操作仅限管理员执行"
+    if risk == "L3" and (ctx.login == "__noauth__" and not cfg.get("allow_l3_without_auth")):
+        return False, "L3 高危操作要求已登录的管理员（当前为免登录模式）"
     if risk == "L2" and not ctx.is_admin and ctx.degraded:
         return False, "当前成员权限不足，无法执行 L2 变更操作"
 
