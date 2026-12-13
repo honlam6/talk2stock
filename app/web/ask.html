@@ -396,11 +396,15 @@ function answerView(t) {
     body.appendChild(retry);
   }
   if (t.plan && Array.isArray(t.plan.steps) && t.plan.steps.length) {
-    const pbox = node('agent-sugg-note');
-    const title = '📋 跨域执行计划（' + (t.plan.domains || []).join(' → ') + '）：';
-    const items = t.plan.steps.map(s => '[' + s.step + '] ' + esc(s.agent || s.domain) + '：' + esc(s.goal || '')).join('<br>');
-    pbox.innerHTML = '<strong>' + esc(title) + '</strong><br>' + items;
-    body.appendChild(pbox);
+    if (t.need_plan_confirm && !t.plan_executed) {
+      body.appendChild(planEditorView(t));
+    } else {
+      const pbox = node('agent-sugg-note');
+      const title = '📋 跨域执行计划（' + (t.plan.domains || []).join(' → ') + '）：';
+      const items = t.plan.steps.map(s => '[' + s.step + '] ' + esc(s.agent || s.domain) + '：' + esc(s.goal || '')).join('<br>');
+      pbox.innerHTML = '<strong>' + esc(title) + '</strong><br>' + items;
+      body.appendChild(pbox);
+    }
   }
   const allSteps = t.steps || [];
   if (allSteps.length) {
@@ -431,6 +435,114 @@ function answerView(t) {
   body.appendChild(tools);
   row.append(avatarEl('agent'), body);
   log.appendChild(row); return row;
+}
+const PLAN_DOMAINS = [
+  ['purchase', '采购'], ['sales', '销售/零售'], ['inventory', '仓储'],
+  ['finance', '财务'], ['master', '主数据'], ['report', '报表'], ['workflow', '审核/流程'],
+];
+function planEditorView(turn) {
+  const form = document.createElement('form');
+  form.className = 'agent-draft-card';
+  form.setAttribute('aria-label', '编辑跨域执行计划');
+  const head = node('agent-draft-head');
+  head.innerHTML = '<span class="agent-draft-icon">📋</span><strong>确认或编辑执行计划</strong><span>最多 4 步</span>';
+  form.appendChild(head);
+
+  let steps = (turn.plan.steps || []).map(s => ({
+    domain: s.domain === 'retail' ? 'sales' : (s.domain || 'finance'),
+    goal: s.goal || '',
+    depends_on: Array.isArray(s.depends_on) ? s.depends_on.slice() : [],
+    needs: Array.isArray(s.needs) ? s.needs.slice() : [],
+  }));
+  const ol = document.createElement('ol');
+  ol.style.cssText = 'margin:8px 0;padding-left:20px;display:flex;flex-direction:column;gap:8px';
+  const statusEl = node('agent-draft-status', '确认步骤后点击「执行计划」');
+  statusEl.setAttribute('aria-live', 'polite');
+
+  function rerender() {
+    ol.innerHTML = '';
+    steps.forEach((st, idx) => {
+      const li = document.createElement('li');
+      li.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center';
+      const sel = document.createElement('select');
+      sel.name = 'domain_' + idx;
+      sel.setAttribute('aria-label', '第 ' + (idx + 1) + ' 步业务域');
+      PLAN_DOMAINS.forEach(([val, lbl]) => {
+        const opt = document.createElement('option');
+        opt.value = val; opt.textContent = lbl;
+        if (st.domain === val) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = () => { st.domain = sel.value; };
+
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.name = 'goal_' + idx; inp.value = st.goal; inp.required = true;
+      inp.minLength = 4; inp.maxLength = 200;
+      inp.setAttribute('aria-label', '第 ' + (idx + 1) + ' 步执行目标');
+      inp.style.cssText = 'flex:1;min-width:180px';
+      inp.oninput = () => { st.goal = inp.value; };
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button'; upBtn.className = 'btn btn-sm btn-ghost'; upBtn.textContent = '↑';
+      upBtn.setAttribute('aria-label', '上移第 ' + (idx + 1) + ' 步');
+      upBtn.disabled = idx === 0;
+      upBtn.onclick = () => { [steps[idx - 1], steps[idx]] = [steps[idx], steps[idx - 1]]; rerender(); };
+
+      const dnBtn = document.createElement('button');
+      dnBtn.type = 'button'; dnBtn.className = 'btn btn-sm btn-ghost'; dnBtn.textContent = '↓';
+      dnBtn.setAttribute('aria-label', '下移第 ' + (idx + 1) + ' 步');
+      dnBtn.disabled = idx === steps.length - 1;
+      dnBtn.onclick = () => { [steps[idx + 1], steps[idx]] = [steps[idx], steps[idx + 1]]; rerender(); };
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button'; delBtn.className = 'btn btn-sm btn-ghost'; delBtn.textContent = '删除';
+      delBtn.setAttribute('aria-label', '删除第 ' + (idx + 1) + ' 步');
+      delBtn.disabled = steps.length <= 1;
+      delBtn.onclick = () => { steps.splice(idx, 1); rerender(); };
+
+      li.append(sel, inp, upBtn, dnBtn, delBtn);
+      ol.appendChild(li);
+    });
+  }
+  rerender();
+  form.appendChild(ol);
+
+  const foot = node('agent-draft-foot');
+  const runBtn = document.createElement('button');
+  runBtn.type = 'submit'; runBtn.className = 'btn btn-primary'; runBtn.textContent = '执行计划';
+  runBtn.setAttribute('aria-label', '按编辑后的步骤执行计划');
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button'; cancelBtn.className = 'btn btn-ghost'; cancelBtn.textContent = '取消';
+  cancelBtn.setAttribute('aria-label', '取消执行计划');
+  cancelBtn.onclick = () => {
+    turn.plan_executed = true;
+    statusEl.textContent = '已取消执行';
+    runBtn.disabled = true; cancelBtn.disabled = true;
+    save(); persist();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const override = {
+      steps: steps.map((s, i) => ({
+        step: i + 1,
+        domain: s.domain,
+        goal: (s.goal || '').trim(),
+        depends_on: i > 0 ? [i] : [],
+        needs: s.needs || [],
+      })),
+    };
+    if (override.steps.some(s => s.goal.length < 4)) {
+      statusEl.textContent = '每步目标至少需要 4 个字';
+      return;
+    }
+    turn.plan_executed = true;
+    runBtn.disabled = true; cancelBtn.disabled = true;
+    save(); persist();
+    doAsk(turn.source_text || '按确认计划执行', override);
+  };
+  foot.append(runBtn, cancelBtn, statusEl);
+  form.appendChild(foot);
+  return form;
 }
 function actionCardView(payload, turn) {
   const a = (payload && payload.action_draft) || payload || {};
@@ -617,13 +729,13 @@ function setLive(text, step) {
 }
 function eventStep(s) { if (!s.tool && !s.correction) return; currentBubble.steps.push(s); const v = stepView(s); v.open = s.ok === false; currentBubble.trace.appendChild(v); scrollEnd(); }
 function compactPayload(p) { return {batch_id:p.batch_id || '',raw_text:p.raw_text || '',meta:p.meta || {},bills:(p.bills || []).map(b => ({draft:b.draft,preview:b.preview,confirm_token:b.confirm_token,attach:b.attach || []})),check:p.check ? {patches_suggested:p.check.patches_suggested || [],patches_applied:p.check.patches_applied || [],risks:p.check.risks || ''} : null,attachments:p.attachments || [],clarify:p.clarify || null}; }
-function finishWorking(r,drafts,actions,plan) {
+function finishWorking(r,drafts,actions,plan,sourceText) {
   if (!r || r.ok === false) throw new Error((r && r.message) || '这次请求没有完成');
   const elapsed = currentBubble ? Math.max(0.1, Math.round((Date.now() - currentBubble.started) / 100) / 10) : null;
   if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
   const actList = (actions && actions.length) ? actions : (r.actions || []);
   const planObj = plan || r.plan || null;
-  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload),actions:actList,plan:planObj};
+  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload),actions:actList,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
   turns.push(t); save(); persist(); const next = answerView(t); currentBubble.article.replaceWith(next); currentBubble = null;
   const last = drafts[drafts.length - 1];
   if (last) { activeDraft = last; const missing = last.clarify && last.clarify.question; $id('draftState').textContent = missing || '可继续用自然语言修改这张草稿'; if (missing) toast(missing,'warn'); else toast('草稿已生成，点卡片核对','ok'); }
@@ -678,11 +790,11 @@ async function doAskWithFiles(text) {
     setBusy(false); q.focus({preventScroll:true});
   }
 }
-async function doAsk(text) {
+async function doAsk(text, planOverride) {
   text = (text || '').trim(); if (busy) return;
-  if (pendingImages.length) return doAskWithFiles(text);
+  if (pendingImages.length && !planOverride) return doAskWithFiles(text);
   if (!text) return;
-  const user = {kind:'user',text:text || '识别这张单据'};
+  const user = {kind:'user',text:planOverride ? ('确认执行计划：' + text) : (text || '识别这张单据')};
   if (pendingImages.length) { user.images = pendingImages.map(p => p.dataUrl).filter(Boolean); user.imageCount = pendingImages.length; }
   turns.push(user); save(); persist(); enterChat(user);
   const images = pendingImages.map(p => p.dataUrl).filter(Boolean); pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true); currentBubble = workingView();
@@ -690,13 +802,15 @@ async function doAsk(text) {
   const timer = () => { clearTimeout(watchdog); watchdog = setTimeout(() => controller && controller.abort(),120000); }; timer();
   try {
     const headers = {'Content-Type':'application/json'}, pass = localStorage.getItem('t2s_pass'); if (pass) headers['X-T2S-Pass'] = pass;
-    const resp = await fetch('/api/ask/stream',{method:'POST',headers,body:JSON.stringify({text:text || '识别图片并生成单据草稿',images,history:historyPayload(),draft:currentDraftPayload()}),signal:controller.signal});
+    const reqBody = {text:text || '识别图片并生成单据草稿',images,history:historyPayload(),draft:currentDraftPayload()};
+    if (planOverride) reqBody.plan_override = planOverride;
+    const resp = await fetch('/api/ask/stream',{method:'POST',headers,body:JSON.stringify(reqBody),signal:controller.signal});
     if (resp.status === 401) { if (typeof askLogin === 'function') await askLogin(); throw new Error('登录已过期，请登录后重试'); }
     const ctype = (resp.headers.get('content-type') || '').toLowerCase();
     if (ctype.includes('application/json')) {
       const jr = await resp.json();
       if (!jr.ok) throw new Error(jr.message || '请求未完成');
-      finishWorking(jr, jr.drafts || [], jr.actions || [], jr.plan || null); completed = true;
+      finishWorking(jr, jr.drafts || [], jr.actions || [], jr.plan || null, text); completed = true;
     } else {
     if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
     const reader = resp.body.getReader(), decoder = new TextDecoder(); let buffer = '';
@@ -711,7 +825,7 @@ async function doAsk(text) {
         else if (ev.type === 'step') eventStep(ev.step);
         else if (ev.type === 'draft') { if (!drafts.some(p => p.batch_id && p.batch_id === (ev.payload || {}).batch_id)) drafts.push(ev.payload || {}); setLive('草稿已整理好…'); }
         else if (ev.type === 'action_draft') { actions.push(ev.payload || {}); setLive('操作确认卡已生成…'); }
-        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions, r.plan || activePlan); completed = true; }
+        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions, r.plan || activePlan, text); completed = true; }
         else if (ev.type === 'error') throw new Error(ev.message || '请求未完成');
       }
     }
@@ -724,7 +838,7 @@ async function doAsk(text) {
     const msg = stopped ? '已停止。已生成的内容不会自动写入。' : e.name === 'AbortError' ? '等待超时。可重试，或缩小这次任务。' : e.message;
     turns.push({kind:'answer',answer:msg,error:true,steps:[]}); save(); persist();
     if (!gotAny && !stopped && e.name !== 'AbortError' && !images.length && !/登录|未配置 AI 模型/.test(msg || '')) {
-      try { const r = await api('/api/ask',{method:'POST',body:{text,images,history:historyPayload(),draft:currentDraftPayload()}}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || []); }
+      try { const fbBody = {text,images,history:historyPayload(),draft:currentDraftPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
       catch (fallback) {
         if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
         if (currentBubble) currentBubble.article.remove(); currentBubble = null;

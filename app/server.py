@@ -1084,7 +1084,8 @@ def api_ask(_q, body):
     erp = _erp()
     from core import ask as askmod
     return askmod.ask(text, erp, history=body.get("history"),
-                      images=body.get("images"), previous_draft=body.get("draft"))
+                      images=body.get("images"), previous_draft=body.get("draft"),
+                      plan_override=body.get("plan_override"))
 
 
 def api_alerts(_q, _body):
@@ -1580,6 +1581,11 @@ def api_config_omni(_q, body):
     if "native_tools" in raw:
         nt = str(raw["native_tools"] or "auto").strip().lower()
         clean["native_tools"] = nt if nt in ("auto", "on", "off") else "auto"
+    if "planner" in raw:
+        pm = str(raw["planner"] or "llm").strip().lower()
+        clean["planner"] = pm if pm in ("llm", "keyword") else "llm"
+    if "plan_confirm" in raw:
+        clean["plan_confirm"] = bool(raw["plan_confirm"])
     if "max_tools_injected" in raw:
         try:
             clean["max_tools_injected"] = min(max(int(raw["max_tools_injected"]), 8), 32)
@@ -1833,7 +1839,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             from core import ask as askmod
             r = askmod.ask(text, _erp(), on_event=ev, history=body.get("history"),
-                           images=body.get("images"), previous_draft=body.get("draft"))
+                           images=body.get("images"), previous_draft=body.get("draft"),
+                           plan_override=body.get("plan_override"))
             ev({"type": "done", "result": r})
         except Exception as e:
             sys.stderr.write(traceback.format_exc())

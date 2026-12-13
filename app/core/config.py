@@ -77,6 +77,8 @@ DEFAULTS = {
             "finance", "master", "report", "workflow", "system",
         ],
         "native_tools": "auto",      # "auto" | "on" | "off"
+        "planner": "llm",            # "llm" | "keyword"
+        "plan_confirm": False,
         "scheduler": False,
         "scheduler_jobs": [
             "low_stock_restock",
