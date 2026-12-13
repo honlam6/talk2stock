@@ -69,14 +69,21 @@ DEFAULTS = {
     },
     "omni": {
         "enabled": False,
-        "write_levels": ["L1", "L2"],
-        "allow_l3_admin": True,
+        "write_levels": ["L1"],
+        "allow_l3_admin": False,
+        "allow_l3_without_auth": False,
         "domains": [
             "core", "purchase", "sales", "retail", "inventory",
             "finance", "master", "report", "workflow", "system",
         ],
         "native_tools": "auto",      # "auto" | "on" | "off"
         "scheduler": False,
+        "scheduler_jobs": [
+            "low_stock_restock",
+            "overdue_debt_reminder",
+            "daily_brief",
+            "monthly_reconcile",
+        ],
         "max_tools_injected": 16,
         "l3_batch_threshold": 5,
         "webhooks": [],

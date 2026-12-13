@@ -57,10 +57,10 @@
     </div>
     <div class="grid">
       <div class="field"><label>允许写入等级</label>
-        <div style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 0">
+        <div style="display:flex;flex-direction:column;gap:8px;padding:6px 0">
           <label><input id="o_l1" type="checkbox" checked> L1 新建单据/档案</label>
-          <label><input id="o_l2" type="checkbox" checked> L2 审核/修改（乐观锁）</label>
-          <label><input id="o_l3" type="checkbox" checked> L3 管理员作废</label>
+          <label><input id="o_l2" type="checkbox"> L2 审核/修改（乐观锁）<span class="hint" style="margin-left:6px">允许 Agent 起草审核、改单、改主数据，执行仍需人工确认</span></label>
+          <label><input id="o_l3" type="checkbox"> L3 管理员作废<span class="hint" style="margin-left:6px">允许管理员通过二次确认作废单据</span></label>
         </div>
       </div>
       <div class="field"><label>工具调用协议</label>
@@ -239,10 +239,10 @@ async function renderOmni() {
   if (!ME || ME.role !== 'admin') return;
   const o = (CFG && CFG.omni) || {};
   $('#o_enabled').checked = !!o.enabled;
-  const lvls = o.write_levels || ['L1', 'L2'];
+  const lvls = o.write_levels || ['L1'];
   $('#o_l1').checked = lvls.includes('L1');
   $('#o_l2').checked = lvls.includes('L2');
-  $('#o_l3').checked = o.allow_l3_admin !== false;
+  $('#o_l3').checked = !!o.allow_l3_admin;
   $('#o_native').value = o.native_tools || 'auto';
   $('#o_max_tools').value = o.max_tools_injected || 16;
   $('#o_sched').checked = !!o.scheduler;

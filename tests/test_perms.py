@@ -81,6 +81,66 @@ class TestPerms(unittest.TestCase):
         self.assertFalse(perms.check_tool_allowed(sp_l4, ctx, cfg)[0])
         self.assertFalse(perms.check_action_allowed({"risk": "L4"}, ctx, cfg)[0])
 
+    def test_action_btn_permissions_for_member_unknown_and_admin(self):
+        cfg = {"domains": ["workflow", "master"], "write_levels": ["L1", "L2"], "allow_l3_admin": True}
+        mem_edit = perms.PermissionContext(login="m1", role="member", btn_codes={"1"}, degraded=False)
+        mem_audit = perms.PermissionContext(login="m2", role="member", btn_codes={"1", "2"}, degraded=False)
+        mem_deg = perms.PermissionContext(login="m3", role="member", btn_codes={"1", "2"}, degraded=True)
+        adm = perms.PermissionContext(login="admin", role="admin")
+
+        # 仅有 btn=1 的成员不能审核（需 btn=2）
+        ok1, msg1 = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_edit, cfg)
+        self.assertFalse(ok1)
+        self.assertIn("按钮 2", msg1)
+        # 有 btn=1,2 的成员可审核
+        ok2, _ = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_audit, cfg)
+        self.assertTrue(ok2)
+        # 未知 kind 一律白名单拒绝
+        ok_unk, msg_unk = perms.check_action_allowed({"kind": "bill.unknown", "risk": "L1"}, adm, cfg)
+        self.assertFalse(ok_unk)
+        self.assertIn("未登记", msg_unk)
+        # 管理员全部已知 kind 通过
+        for k, r in (("bill.create", "L1"), ("bill.audit", "L2"), ("bill.unaudit", "L2"), ("bill.void", "L3")):
+            self.assertTrue(perms.check_action_allowed({"kind": k, "risk": r}, adm, cfg)[0], k)
+        # degraded 成员做 L2 拒绝
+        ok_deg, _ = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_deg, cfg)
+        self.assertFalse(ok_deg)
+
+    def test_default_omni_config_only_l1(self):
+        from core import config as cfgmod
+        default_omni = cfgmod.DEFAULTS["omni"]
+        self.assertEqual(default_omni["write_levels"], ["L1"])
+        self.assertFalse(default_omni["allow_l3_admin"])
+        adm = perms.PermissionContext(login="admin", role="admin")
+        self.assertTrue(perms.check_action_allowed({"kind": "bill.create", "risk": "L1"}, adm, default_omni)[0])
+        self.assertFalse(perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, adm, default_omni)[0])
+        self.assertFalse(perms.check_action_allowed({"kind": "bill.void", "risk": "L3"}, adm, default_omni)[0])
+
+    def test_l3_requires_authenticated_admin_unless_explicitly_allowed(self):
+        from core import config as cfgmod
+        cfg_l3 = {"domains": ["workflow"], "write_levels": ["L1", "L2"], "allow_l3_admin": True, "allow_l3_without_auth": False}
+        cfg_l3_noauth = dict(cfg_l3, allow_l3_without_auth=True)
+        act_l3 = {"kind": "bill.void", "risk": "L3"}
+        # 免登录模式（current_request_user 为 None）
+        cfgmod.set_request_user(None, "admin", "", None)
+        try:
+            ctx_noauth = perms.resolve_permissions()
+            self.assertEqual(ctx_noauth.login, "__noauth__")
+            ok_deny, msg = perms.check_action_allowed(act_l3, ctx_noauth, cfg_l3)
+            self.assertFalse(ok_deny)
+            self.assertIn("免登录模式", msg)
+            # 未显式传 perm_ctx 时同样走 _effective_ctx 拦截
+            self.assertFalse(perms.check_action_allowed(act_l3, None, cfg_l3)[0])
+            # 显式打开 allow_l3_without_auth 才允许
+            self.assertTrue(perms.check_action_allowed(act_l3, ctx_noauth, cfg_l3_noauth)[0])
+            # 已登录的 admin 允许
+            cfgmod.set_request_user("admin_user", "admin", "管理员", 1)
+            ctx_auth_adm = perms.resolve_permissions()
+            self.assertEqual(ctx_auth_adm.login, "admin_user")
+            self.assertTrue(perms.check_action_allowed(act_l3, ctx_auth_adm, cfg_l3)[0])
+        finally:
+            cfgmod.set_request_user(None, "", "", None)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ import uuid
 
 from . import actions as actmod
 from . import config as cfgmod
+from . import events as eventsmod
 from . import ledger as ledgermod
 from . import notify as notifymod
 from . import perms as permsmod
@@ -20,12 +21,67 @@ from . import procurement as procmod
 from .erp import get_client
 
 _QUEUE_LOCK = threading.Lock()
+_STATE_LOCK = threading.Lock()
 _SCHED_THREAD = None
 _SCHED_STOP = threading.Event()
+
+TASK_EXPIRE_SECONDS = 7 * 86400
+
+JOB_SCHEDULE = {
+    "low_stock_restock": 3600,
+    "overdue_debt_reminder": 86400,
+    "daily_brief": 86400,
+    "monthly_reconcile": 86400,
+}
 
 
 def _queue_path():
     return os.path.join(cfgmod.data_dir(), "pending_actions.jsonl")
+
+
+def _state_path():
+    return os.path.join(cfgmod.data_dir(), "scheduler_state.json")
+
+
+def _load_state():
+    path = _state_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_state(state):
+    path = _state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _parse_ts(ts_str):
+    try:
+        return time.mktime(time.strptime(str(ts_str), "%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return 0.0
+
+
+def _expire_stale_locked(rows, now=None):
+    cur = time.time() if now is None else float(now)
+    changed = False
+    for r in rows:
+        if r.get("status") == "pending":
+            created = _parse_ts(r.get("ts"))
+            if created and (cur - created) > TASK_EXPIRE_SECONDS:
+                r["status"] = "expired"
+                r["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(cur))
+                changed = True
+    if changed:
+        _save_queue(rows)
+    return rows
 
 
 def _load_queue():
@@ -49,17 +105,19 @@ def _save_queue(rows):
 
 
 def enqueue(action_draft, source="scheduler", title="", confirm_token=""):
+    # 入队不再保存确认令牌（离线保存易泄露且必过期），令牌一律在 /api/v2/tasks/refresh 时签发
+    _ = confirm_token
     with _QUEUE_LOCK:
         rows = _load_queue()
         item = {
             "task_id": uuid.uuid4().hex[:12],
-            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time())),
             "status": "pending",
             "source": str(source or "scheduler"),
             "title": str(title or (action_draft or {}).get("title") or "待确认任务"),
             "risk": str((action_draft or {}).get("risk") or "L1"),
             "action_draft": action_draft,
-            "confirm_token": confirm_token,
+            "confirm_token": "",
         }
         rows.append(item)
         _save_queue(rows[-300:])
@@ -68,7 +126,7 @@ def enqueue(action_draft, source="scheduler", title="", confirm_token=""):
 
 def list_pending(status="pending"):
     with _QUEUE_LOCK:
-        rows = _load_queue()
+        rows = _expire_stale_locked(_load_queue())
     if status == "all":
         return list(reversed(rows))
     return [r for r in reversed(rows) if r.get("status") == status]
@@ -76,10 +134,26 @@ def list_pending(status="pending"):
 
 def get_item(task_id):
     with _QUEUE_LOCK:
-        for r in _load_queue():
+        rows = _expire_stale_locked(_load_queue())
+        for r in rows:
             if r.get("task_id") == task_id:
-                return r
+                return dict(r)
     return None
+
+
+def update_item(task_id, **fields):
+    with _QUEUE_LOCK:
+        rows = _load_queue()
+        hit = None
+        for r in rows:
+            if r.get("task_id") == task_id:
+                r.update(fields)
+                r["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time()))
+                hit = dict(r)
+                break
+        if hit is not None:
+            _save_queue(rows)
+        return hit
 
 
 def mark_status(task_id, status, result=None):
@@ -89,10 +163,10 @@ def mark_status(task_id, status, result=None):
         for r in rows:
             if r.get("task_id") == task_id:
                 r["status"] = str(status)
-                r["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                r["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time()))
                 if result is not None:
                     r["result"] = result
-                hit = r
+                hit = dict(r)
                 break
         if hit is not None:
             _save_queue(rows)
@@ -114,7 +188,7 @@ def _job_low_stock_restock(erp):
                                      perm_ctx=adm_ctx, omni_cfg=cfg)
         if prep.get("ok"):
             enqueue(prep["action"], source="low_stock_restock",
-                    title=prep["action"]["summary"], confirm_token=prep["confirm_token"])
+                    title=prep["action"]["summary"], confirm_token="")
             queued += 1
     notifymod.dispatch("库存补货巡检", f"发现 {len(urgent)} 项需补货，已生成 {queued} 条采购订单草稿进待确认队列。", erp=erp)
     return {"job": "low_stock_restock", "queued": queued, "urgent": len(urgent)}
@@ -158,12 +232,46 @@ def run_job_now(job_id, erp=None):
     erp = erp or get_client()
     try:
         out = job["fn"](erp)
-        return dict(out, ok=True)
+        res = dict(out, ok=True)
     except Exception as e:
-        return {"ok": False, "job": job_id, "message": str(e)[:150]}
+        res = {"ok": False, "job": job_id, "message": str(e)[:150]}
+    try:
+        eventsmod.emit("job_run", {"job": job_id, "result": res})
+    except Exception:
+        pass
+    return res
 
 
-def start_background_scheduler(interval_sec=3600):
+def run_due_jobs(now=None, erp=None, omni_cfg=None):
+    """按每个任务的周期检查并执行到期任务，持久化上次运行时间到 data/scheduler_state.json。"""
+    cur = time.time() if now is None else float(now)
+    cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
+    enabled_jobs = cfg.get("scheduler_jobs")
+    if enabled_jobs is None:
+        enabled_jobs = list(JOBS.keys())
+    enabled_set = {str(j) for j in enabled_jobs if j in JOBS}
+    lt = time.localtime(cur)
+    ran = []
+
+    with _STATE_LOCK:
+        state = _load_state()
+        for jid, interval in JOB_SCHEDULE.items():
+            if jid not in enabled_set:
+                continue
+            if jid == "monthly_reconcile" and lt.tm_mday != 1:
+                continue
+            last_ts = float(state.get(jid) or 0.0)
+            if cur - last_ts < interval:
+                continue
+            res = run_job_now(jid, erp=erp)
+            state[jid] = cur
+            ran.append({"job": jid, "result": res})
+        if ran:
+            _save_state(state)
+    return ran
+
+
+def start_background_scheduler(check_interval_sec=60):
     global _SCHED_THREAD
     if not cfgmod.omni_config().get("scheduler"):
         return False
@@ -172,12 +280,11 @@ def start_background_scheduler(interval_sec=3600):
     _SCHED_STOP.clear()
 
     def _loop():
-        while not _SCHED_STOP.wait(interval_sec):
-            for jid in ("low_stock_restock", "overdue_debt_reminder"):
-                try:
-                    run_job_now(jid)
-                except Exception:
-                    pass
+        while not _SCHED_STOP.wait(check_interval_sec):
+            try:
+                run_due_jobs()
+            except Exception:
+                pass
 
     _SCHED_THREAD = threading.Thread(target=_loop, name="omni-scheduler", daemon=True)
     _SCHED_THREAD.start()

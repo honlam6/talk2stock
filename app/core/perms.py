@@ -28,6 +28,15 @@ BTN_AUDIT = "2"      # 审核
 BTN_UNAUDIT = "7"    # 反审核
 BTN_EXPORT = "3"     # 导出 / 打印
 
+ACTION_BTN_REQUIRED = {
+    "bill.create": BTN_EDIT, "bill.update": BTN_EDIT,
+    "finance.create": BTN_EDIT, "finance.update": BTN_EDIT,
+    "master.create": BTN_EDIT, "master.update": BTN_EDIT, "master.toggle": BTN_EDIT,
+    "bill.audit": BTN_AUDIT, "finance.audit": BTN_AUDIT, "order.close": BTN_AUDIT,
+    "bill.unaudit": BTN_UNAUDIT, "finance.unaudit": BTN_UNAUDIT,
+    "bill.void": BTN_EDIT, "finance.void": BTN_EDIT,   # 另外还要求 admin（L3）
+}
+
 _LOCK = threading.Lock()
 _CACHE = {}   # cache_key -> (ts, PermissionContext)
 _CACHE_TTL = 60.0
@@ -180,7 +189,8 @@ def resolve_permissions(erp=None, login=None, uid=None, role=None, force=False):
     if role is None:
         role = cfgmod.current_role() or ("admin" if not login else "member")
     if role == "admin":
-        return PermissionContext(login=login, role="admin", uid=uid)
+        eff_login = login if login else "__noauth__"
+        return PermissionContext(login=eff_login, role="admin", uid=uid)
 
     cache_key = (str(login), str(uid or ""), str(role))
     now = time.time()
@@ -254,6 +264,15 @@ def invalidate_permissions():
         _CACHE.clear()
 
 
+def _effective_ctx(perm_ctx):
+    if perm_ctx is not None:
+        return perm_ctx
+    if cfgmod.current_request_user():
+        return PermissionContext(role=cfgmod.current_role())
+    # 无认证的单机模式：可以做 L1/L2，但不是"认证过的管理员"
+    return PermissionContext(role="admin", login="__noauth__")
+
+
 def check_tool_allowed(spec, perm_ctx=None, omni_cfg=None):
     """判定工具是否允许对当前用户暴露。返回 (allowed: bool, reason: str)。"""
     cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
@@ -273,9 +292,11 @@ def check_tool_allowed(spec, perm_ctx=None, omni_cfg=None):
         if risk not in levels:
             return False, f"当前配置未启用 {risk} 写入等级"
 
-    ctx = perm_ctx or PermissionContext(role="admin" if not cfgmod.current_request_user() else cfgmod.current_role())
+    ctx = _effective_ctx(perm_ctx)
     if risk == "L3" and not ctx.is_admin:
         return False, "L3 高危操作仅管理员可用"
+    if risk == "L3" and (ctx.login == "__noauth__" and not cfg.get("allow_l3_without_auth")):
+        return False, "L3 高危操作要求已登录的管理员（当前为免登录模式）"
     if risk == "L2" and not ctx.is_admin and ctx.degraded:
         return False, "当前用户未配置细粒度变更权限，不允许 L2 变更"
 
@@ -303,11 +324,20 @@ def check_action_allowed(action_draft, perm_ctx=None, omni_cfg=None):
         if risk not in levels:
             return False, f"当前系统开关未开放 {risk} 写操作"
 
-    ctx = perm_ctx or PermissionContext(role="admin" if not cfgmod.current_request_user() else cfgmod.current_role())
+    ctx = _effective_ctx(perm_ctx)
     if risk == "L3" and not ctx.is_admin:
         return False, "L3 高危操作仅限管理员执行"
+    if risk == "L3" and (ctx.login == "__noauth__" and not cfg.get("allow_l3_without_auth")):
+        return False, "L3 高危操作要求已登录的管理员（当前为免登录模式）"
     if risk == "L2" and not ctx.is_admin and ctx.degraded:
         return False, "当前成员权限不足，无法执行 L2 变更操作"
+
+    kind = str((action_draft or {}).get("kind") or "")
+    need = ACTION_BTN_REQUIRED.get(kind)
+    if need is None:
+        return False, f"未登记权限映射的操作类型：{kind}"
+    if risk != "L1" and not ctx.has_btn(need):
+        return False, f"当前账号缺少该操作所需的 jshERP 功能权限（按钮 {need}）"
 
     target = (action_draft or {}).get("target") or {}
     if target.get("depot_id") and not ctx.can_depot(target["depot_id"]):

@@ -73,6 +73,45 @@ class TestGateV2(unittest.TestCase):
                                           confirm_code="XSCK009", allowed_levels=["L1", "L2", "L3"])
         self.assertTrue(ok_a, reason)
 
+    def test_l2_rejects_when_live_before_unavailable(self):
+        before = {"id": 2, "status": "0", "remark": "orig"}
+        act = {"kind": "bill.audit", "risk": "L2", "before": before, "payload": {"id": 2}}
+        tok = gatemod.issue_v2(act, risk="L2", before_hash=gatemod.digest_of(before))
+        # 现查失败 (None) 必须 fail-closed 拒绝，且不能消费 nonce
+        ok, _, reason = gatemod.check_v2(tok, act, live_before=None, role="admin", allowed_levels=["L1", "L2"])
+        self.assertFalse(ok)
+        self.assertIn("无法现查", reason)
+        # nonce 未被消费，恢复现查后用正确 live_before 应可通过
+        ok2, _, reason2 = gatemod.check_v2(tok, act, live_before=before, role="admin", allowed_levels=["L1", "L2"])
+        self.assertTrue(ok2, reason2)
+
+    def test_l2_token_without_before_hash_rejected(self):
+        import base64
+        import hashlib
+        import hmac
+        import json
+        import secrets
+        import time
+        act = {"kind": "bill.audit", "risk": "L2", "payload": {"id": 3}}
+        payload = {
+            "v": 2, "d": gatemod.digest_of(act), "r": "L2", "bh": "",
+            "rr": "", "cc": "", "e": int(time.time()) + 600, "n": secrets.token_hex(8),
+        }
+        body = base64.urlsafe_b64encode(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).decode().rstrip("=")
+        sig = hmac.new(gatemod._hmac_key(), body.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+        forged_tok = body + "." + sig
+        ok, _, reason = gatemod.check_v2(forged_tok, act, live_before={"id": 3}, role="admin", allowed_levels=["L1", "L2"])
+        self.assertFalse(ok)
+        self.assertIn("缺少 before 快照", reason)
+
+    def test_issue_v2_l2_without_before_raises(self):
+        with self.assertRaises(ValueError):
+            gatemod.issue_v2({"kind": "bill.audit", "risk": "L2"}, risk="L2", before_hash="")
+        with self.assertRaises(ValueError):
+            gatemod.issue_v2({"kind": "bill.void", "risk": "L3"}, risk="L3", before_hash="")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -94,6 +94,10 @@
 - `POST /log/add`：写入操作日志（已由 `server._erp_operator_log` 使用，不传 `tenantId`）。
 - `POST /msg/add`：发送站内消息 `{"msgTitle": ..., "msgContent": ..., "type": "系统消息", "userId": ...}`。
 
+### L3 删除/作废调研结论（A7）
+- 核对 `jshERP-latest` 源码：`DepotHeadService.batchDeleteDepotHeadByIds`（`DepotHeadMapperEx.xml:1104`）与 `AccountHeadService.batchDeleteAccountHeadByIds`（`AccountHeadMapperEx.xml:89`）均执行**逻辑删除**（`update ... set delete_flag='1'`，主表与明细子表同步置 `delete_flag='1'`），且仅允许删除未审核单据（`status='0'`）。
+- 核对全部 `controller/*.java`：**jshERP 未提供任何恢复已删除单据的 REST 接口**。遵循「所有写操作只走 jshERP REST、绝不用直写 SQL 绕过」不变量，不实现自动化撤销窗口；改为在 `ActionDraft.reverse_hint`、确认卡片（L3 红字）与审计日志中明确提示「作废后需要由管理员在 jshERP 数据层面恢复」。
+
 ---
 
 ## 5. 权限模型与系统配置
@@ -104,6 +108,7 @@
    - `Type="UserDepot"`，`KeyId=<userId>` → 允许访问的仓库 ID 列表 `"[1][3]"`；
    - `Type="UserCustomer"`，`KeyId=<userId>` → 允许访问的客户 ID 列表 `"[10][12]"`。
 2. **按钮编码**：`1`=新增/编辑，`2`=审核，`7`=反审核，`3`=导出/打印。
+   - **L1 兼容策略**：`perms.check_action_allowed` 对所有已知 `kind` 做白名单校验（未登记的 `kind` 一律拒绝），对 L2/L3 强制校验对应按钮权限（如 `bill.audit` 需按钮 `2`，`bill.unaudit` 需按钮 `7`，`bill.update`/`master.update` 需按钮 `1`）；对 L1 新建类操作暂不卡 `has_btn`，因为 jshERP 中未显式配置 `btnStr` 的普通成员 `has_btn` 返回 `False`，保持与 v4 成员录单行为一致。
 3. **系统配置**：`GET /systemConfig/getCurrentInfo` 返回：
    - `depotFlag`（是否启用仓库数据权限）、`customerFlag`（是否启用客户数据权限）
    - `minusStockFlag`（是否允许负库存）

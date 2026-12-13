@@ -87,6 +87,8 @@ class TestToolRegistryAndExport(unittest.TestCase):
         toolsmod.ensure_loaded()
         ctx = perms.PermissionContext(login="admin", role="admin")
         cfg = cfgmod.omni_config()
+        cfg["write_levels"] = ["L1", "L2"]
+        cfg["allow_l3_admin"] = True
         cfg["max_tools_injected"] = 16
         v3_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval", "ask_cases_v3.jsonl")
         with open(v3_path, encoding="utf-8") as f:

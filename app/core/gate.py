@@ -330,6 +330,8 @@ def issue_v2(action_draft, meta=None, risk="L1", before_hash="", required_role="
     r = str(risk or (action_draft or {}).get("risk") or "L1").upper()
     if r == "L4" or r not in _VALID_GATE_V2_RISKS:
         raise ValueError(f"Gate v2 拒绝签发非法或 L4 风险令牌：{r}")
+    if r in ("L2", "L3") and not str(before_hash or "").strip():
+        raise ValueError("L2/L3 必须携带 before 快照")
     payload = {
         "v": 2,
         "d": digest_of(action_draft),
@@ -379,11 +381,15 @@ def check_v2(token, action_draft, live_before=None, role="member",
     if want_cc and str(confirm_code or "").strip() != want_cc:
         return False, payload.get("m") or {}, f"二次确认码不匹配（请输入 {want_cc}）"
 
-    # L2 / L3 乐观锁：签发时记录 before_hash，提交时现查并校验未发生并发改动
+    # L2 / L3 乐观锁（fail-closed）：签发时必须带 before_hash，提交时现查失败或不一致均拒绝
+    # 置于 nonce 消费之前，避免被拒令牌失效导致无法刷新重试
     want_bh = str(payload.get("bh") or "")
-    if want_bh and live_before is not None:
-        live_bh = digest_of(live_before)
-        if live_bh != want_bh:
+    if risk in ("L2", "L3") and not want_bh:
+        return False, payload.get("m") or {}, "L2/L3 令牌缺少 before 快照，拒绝执行"
+    if want_bh:
+        if live_before is None:
+            return False, payload.get("m") or {}, "无法现查目标记录的当前状态，已阻止提交（请稍后重试或重新预览）"
+        if digest_of(live_before) != want_bh:
             return False, payload.get("m") or {}, "目标记录在预览后已被其他人修改，已阻止覆盖（请重新预览）"
 
     nonce = str(payload.get("n") or "")
@@ -404,6 +410,7 @@ def log_action_write(meta, action_draft, result, source="", raw_text="", operato
         "raw_text": raw_text if raw_text is not None else meta.get("raw_text", ""),
         "diff": (action_draft or {}).get("diff") or [],
         "reason": (action_draft or {}).get("reason", ""),
+        "reverse_hint": (action_draft or {}).get("reverse_hint", ""),
         "result": result,
         "action": action_draft,
     }

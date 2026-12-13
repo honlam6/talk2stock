@@ -5,7 +5,7 @@ from .. import events as eventsmod
 from .. import gate as gatemod
 from .. import perms as permsmod
 from ..erp import get_client
-from .base import snapshot_hash, validate_action_draft
+from .base import apply_batch_escalation, snapshot_hash, validate_action_draft
 from .bill import execute_bill_action, resolve_bill_create, resolve_bill_update
 from .finance import execute_finance_action, resolve_finance_create, resolve_finance_update
 from .master import execute_master_action, resolve_master_create, resolve_master_toggle, resolve_master_update
@@ -18,34 +18,38 @@ from .workflow import (
 )
 
 
-def resolve_action(kind, payload, erp=None):
+def resolve_action(kind, payload, erp=None, omni_cfg=None):
     erp = erp or get_client()
     if kind == "bill.create":
-        return resolve_bill_create(payload, erp)
-    if kind == "bill.update":
-        return resolve_bill_update(payload, erp)
-    if kind == "finance.create":
-        return resolve_finance_create(payload, erp)
-    if kind == "finance.update":
-        return resolve_finance_update(payload, erp)
-    if kind == "master.create":
-        return resolve_master_create(payload, erp)
-    if kind == "master.update":
-        return resolve_master_update(payload, erp)
-    if kind == "master.toggle":
-        return resolve_master_toggle(payload, erp)
-    if kind in ("bill.audit", "bill.unaudit", "finance.audit", "finance.unaudit"):
+        act = resolve_bill_create(payload, erp)
+    elif kind == "bill.update":
+        act = resolve_bill_update(payload, erp)
+    elif kind == "finance.create":
+        act = resolve_finance_create(payload, erp)
+    elif kind == "finance.update":
+        act = resolve_finance_update(payload, erp)
+    elif kind == "master.create":
+        act = resolve_master_create(payload, erp)
+    elif kind == "master.update":
+        act = resolve_master_update(payload, erp)
+    elif kind == "master.toggle":
+        act = resolve_master_toggle(payload, erp)
+    elif kind in ("bill.audit", "bill.unaudit", "finance.audit", "finance.unaudit"):
         p = dict(payload or {})
         p["target_type"] = "financial" if kind.startswith("finance.") else "bill"
         p["to_status"] = "0" if kind.endswith("unaudit") else "1"
-        return resolve_audit_action(p, erp)
-    if kind == "order.close":
-        return resolve_order_close_action(payload, erp)
-    if kind in ("bill.void", "finance.void"):
+        act = resolve_audit_action(p, erp)
+    elif kind == "order.close":
+        act = resolve_order_close_action(payload, erp)
+    elif kind in ("bill.void", "finance.void"):
         p = dict(payload or {})
         p["target_type"] = "financial" if kind.startswith("finance.") else "bill"
-        return resolve_void_action(p, erp)
-    raise ValueError(f"不支持的 ActionDraft kind：{kind}")
+        act = resolve_void_action(p, erp)
+    else:
+        raise ValueError(f"不支持的 ActionDraft kind：{kind}")
+    cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
+    threshold = int((cfg or {}).get("l3_batch_threshold") or 5)
+    return apply_batch_escalation(act, threshold)
 
 
 def prepare_action(action_draft, meta=None, perm_ctx=None, omni_cfg=None):
@@ -91,8 +95,11 @@ def execute_action(token, action_draft, erp=None, confirm_code="",
 
     risk = str((action_draft or {}).get("risk") or "L1").upper()
     live_before = None
-    if risk in ("L2", "L3") and action_draft.get("before") is not None:
-        live_before = fetch_live_before(action_draft, erp)
+    if risk in ("L2", "L3"):
+        try:
+            live_before = fetch_live_before(action_draft, erp)
+        except Exception:
+            live_before = None
 
     ok, meta, reason = gatemod.check_v2(
         token, action_draft, live_before=live_before,
