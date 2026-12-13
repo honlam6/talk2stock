@@ -5,7 +5,7 @@ DOMAIN_PROFILES = {
     "purchase": {
         "title": "采购专员 Agent",
         "domains": ["purchase", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_purchase_order", "draft_order", "draft_order_to_bill"},
         "rules": [
             "请购单（purchase_apply）不传供应商与结算账户；采购订单（purchase_order）必须指定供应商。",
@@ -18,7 +18,7 @@ DOMAIN_PROFILES = {
     "sales": {
         "title": "销售专员 Agent",
         "domains": ["sales", "retail", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_sales_order", "draft_order", "draft_order_to_bill"},
         "rules": [
             "销售订单（sale_order）、销售出库（sale_out）、销售退货（sale_return）必须指定客户名称。",
@@ -31,7 +31,7 @@ DOMAIN_PROFILES = {
     "retail": {
         "title": "零售专员 Agent",
         "domains": ["retail", "sales", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_sales_order", "draft_order"},
         "rules": [
             "零售出库（retail_out）与零售退货（retail_back）面向会员或散客，收款账户默认取系统结算账户。",
@@ -44,7 +44,7 @@ DOMAIN_PROFILES = {
     "inventory": {
         "title": "仓储专员 Agent",
         "domains": ["inventory", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_transfer", "draft_assemble", "draft_order", "draft_stocktake"},
         "rules": [
             "调拨出库（allocation_out）必须同时指定调出仓库（depot）与调入仓库（to_depot），且两者不能相同。",
@@ -57,7 +57,7 @@ DOMAIN_PROFILES = {
     "finance": {
         "title": "财务专员 Agent",
         "domains": ["finance", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_finance", "draft_finance_update"},
         "rules": [
             "付款单（money_out）表头金额为负，但明细行 eachAmount 必须传正数（jshERP 后端自动取负）。",
@@ -70,7 +70,7 @@ DOMAIN_PROFILES = {
     "master": {
         "title": "主数据专员 Agent",
         "domains": ["master", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_master_create", "draft_master_update", "draft_master_toggle"},
         "rules": [
             "支持的主数据实体：商品（material）、往来单位（supplier：客户/供应商/会员）、仓库（depot）、账户（account）、经手人（person）、收支项目（in_out_item）、计量单位（unit）、商品分类（category）。",
@@ -83,7 +83,7 @@ DOMAIN_PROFILES = {
     "report": {
         "title": "报表分析 Agent",
         "domains": ["report", "core"],
-        "max_steps": 5,
+        "max_steps": 4,
         "write_tools": set(),
         "rules": [
             "仅执行只读经营分析、官方报表查询与 CSV/XLSX 导出，禁止起草任何写单据操作。",
@@ -96,7 +96,7 @@ DOMAIN_PROFILES = {
     "workflow": {
         "title": "流程审核 Agent",
         "domains": ["workflow", "core"],
-        "max_steps": 4,
+        "max_steps": 3,
         "write_tools": {"draft_bill_audit", "draft_bill_update", "draft_order_close", "draft_bill_void"},
         "rules": [
             "审核（status 0→1）仅允许对未审核单据执行；反审核（status 1→0）仅允许对已审核单据执行。",

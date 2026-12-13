@@ -16,6 +16,11 @@ from .. import retrieve as rmod
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,48}$")
 _VALID_RISKS = ("L0", "L1", "L2", "L3")
+_WRITE_INTENT_RE = re.compile(
+    r"起草|开|下单|下采购|下销售|录|收款|付款|收.{0,12}(?:货款|预付款)|付.{0,12}货款|转账|记一笔|"
+    r"退货|转销售|转采购|转入库|转出库|转单|审核|反审核|作废|删除|删单|结案|新建|修改|改|"
+    r"停用|启用|调拨|组装|拆卸|盘点|买|卖|进货|出库|入库|建档|添加"
+)
 
 
 class ToolContext(object):
@@ -140,9 +145,19 @@ class ToolRegistry(object):
 
     def route(self, query, perm_ctx=None, omni_cfg=None, top_k=10, domains=None,
               include_core=True):
-        """按权限 + 业务域过滤，再以 core 工具 + BM25 Top-K 返回精简工具子集。"""
+        """按权限 + 业务域过滤，再以 core 工具 + BM25 分数阈值（≥0.35×最高分）返回精简工具子集。
+
+        D1 规则：
+        - 不整域全塞（domains 仅作为过滤条件）；
+        - 不补位填充（无关问句只返回核心工具）；
+        - 写工具（risk != L0）仅在问句含写意图且 BM25 命中时注入；
+        - 默认上限 max_tools_injected = 12。
+        """
         cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
-        max_total = int(cfg.get("max_tools_injected") or 16)
+        max_total = int(cfg.get("max_tools_injected") or 12)
+        q_text = str(query or "")
+        has_write_intent = bool(_WRITE_INTENT_RE.search(q_text))
+
         specs = self.all_specs()
         allowed = {}
         for sp in specs:
@@ -157,33 +172,37 @@ class ToolRegistry(object):
         if include_core:
             for sp in allowed.values():
                 if sp.core and sp.name not in seen:
-                    selected.append(sp)
-                    seen.add(sp.name)
-
-        if domains:
-            for sp in allowed.values():
-                if sp.domain in domains and sp.name not in seen:
+                    if sp.risk != "L0" and not has_write_intent:
+                        continue
                     selected.append(sp)
                     seen.add(sp.name)
 
         idx = self._ensure_index()
-        hits = idx.search(str(query or ""), top_k=max(top_k * 2, 20))
-        for h in hits:
+        raw_hits = idx.search(q_text, top_k=max(len(specs), 30))
+        filtered_hits = []
+        for h in raw_hits:
             name = h.get("title")
             sp = allowed.get(name)
-            if sp and name not in seen:
-                selected.append(sp)
-                seen.add(name)
-                if len(selected) >= max_total:
-                    break
+            if not sp:
+                continue
+            if sp.risk != "L0" and not has_write_intent:
+                continue
+            filtered_hits.append((float(h.get("score") or 0.0), sp))
 
-        if len(selected) < min(max_total, len(allowed)):
-            for sp in allowed.values():
+        if filtered_hits:
+            max_score = filtered_hits[0][0]
+            min_score = max_score * 0.35
+            bm25_added = 0
+            for score, sp in filtered_hits:
+                if score < min_score or bm25_added >= top_k:
+                    break
                 if sp.name not in seen:
                     selected.append(sp)
                     seen.add(sp.name)
+                    bm25_added += 1
                     if len(selected) >= max_total:
                         break
+
         return selected[:max_total]
 
 

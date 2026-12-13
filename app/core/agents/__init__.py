@@ -325,7 +325,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         out = agentmod.run_agent(
             text + askmod._compound_hints(text),
             run_tools,
-            max_steps=8,
+            max_steps=6,
             context_block=base_context,
             on_event=_emit,
             sticky_context=sticky,
@@ -340,8 +340,10 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         tk["prompt"] = int(tk.get("prompt") or 0) + int(plan_usage.get("prompt_tokens") or 0)
         tk["completion"] = int(tk.get("completion") or 0) + int(plan_usage.get("completion_tokens") or 0)
         dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events, action_events)
+        llm_calls_fast = int((out.get("meta") or {}).get("llm_calls") or 0) + (1 if plan_usage else 0)
         meta = dict(out.get("meta") or {}, omni=True, planner_ms=planner_ms,
-                    steps_ms=[step_ms], tools_injected=[len(routed_specs)])
+                    steps_ms=[step_ms], tools_injected=[len(routed_specs)],
+                    llm_calls=llm_calls_fast)
         res = {
             "ok": True,
             "tool": used[0] if len(used) == 1 else "omni_agent",

@@ -45,16 +45,16 @@ def run_offline():
     total_write_cases = len(c1) + len(c2)
     assert total_write_cases >= 150, f"Expected >=150 write cases, got {total_write_cases}"
 
-    # 2. BM25 ask_cases_v3 (80) 召回验证
+    # 2. BM25 ask_cases_v3 召回验证（D1 纯 BM25 口径：不传 domains，max_tools_injected=12）
     v3 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl"))
     ctx = permsmod.PermissionContext(login="admin", role="admin")
     cfg = cfgmod.omni_config()
     cfg["write_levels"] = ["L1", "L2"]
     cfg["allow_l3_admin"] = True
-    cfg["max_tools_injected"] = 16
+    cfg["max_tools_injected"] = 12
     bm25_hits = sum(
         1 for row in v3
-        if row["expect_tool"] in {s.name for s in toolsmod.REGISTRY.route(row["text"], perm_ctx=ctx, omni_cfg=cfg)}
+        if row["expect_tool"] in {s.name for s in toolsmod.REGISTRY.route(row["text"], perm_ctx=ctx, omni_cfg=cfg, domains=None)}
     )
     assert bm25_hits / len(v3) >= 0.98, f"BM25 recall too low: {bm25_hits}/{len(v3)}"
 
@@ -343,6 +343,7 @@ def run_live_llm(limit=16, llm_base="", llm_model="", llm_key=""):
                 r = agentsmod.run_omni_ask(row["text"], erp=erp, perm_ctx=pctx)
                 lat = int((time.time() - t0) * 1000)
                 tk = r.get("tokens") or {}
+                meta = r.get("meta") or {}
                 item = {
                     "id": row["id"],
                     "domain": row.get("domain") or "multi",
@@ -351,7 +352,11 @@ def run_live_llm(limit=16, llm_base="", llm_model="", llm_key=""):
                     "latency_ms": lat,
                     "tokens": int(tk.get("prompt") or 0) + int(tk.get("completion") or 0),
                     "route": r.get("route"),
-                    "protocol": (r.get("meta") or {}).get("protocol") or "json_loop",
+                    "protocol": meta.get("protocol") or "json_loop",
+                    "tools_injected": meta.get("tools_injected") or [],
+                    "llm_calls": int(meta.get("llm_calls") or 0),
+                    "planner_ms": int(meta.get("planner_ms") or 0),
+                    "steps_ms": meta.get("steps_ms") or [],
                     "tools_used": [s.get("tool") for s in (r.get("steps") or []) if s.get("tool")],
                     "actions_n": len(r.get("actions") or []) + len(r.get("drafts") or []),
                     "answer": str(r.get("answer") or "")[:120],
@@ -388,15 +393,16 @@ def run_live_llm(limit=16, llm_base="", llm_model="", llm_key=""):
         f"- 延迟：P50={p50}ms, P95={p95}ms",
         f"- 平均 Token/请求：{avg_tok}",
         "",
-        "| ID | 域 | OK | Grounded | 延迟(ms) | Tokens | 路由/协议 | 工具/草稿 | 摘要/错误 |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| ID | 域 | OK | Grounded | 延迟(ms) | Tokens | 注入工具/LLM调用/规划ms | 路由/协议 | 工具/草稿 | 摘要/错误 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for x in results:
         note = x.get("error") or x.get("answer") or ""
         tinfo = ",".join(x.get("tools_used") or []) or ("actions:" + str(x.get("actions_n", 0)))
+        uinfo = f"inj={x.get('tools_injected',[])} calls={x.get('llm_calls',0)} plan={x.get('planner_ms',0)}ms"
         lines.append(
             f"| {x['id']} | {x.get('domain','')} | {x['ok']} | {x['grounded']} | "
-            f"{x['latency_ms']} | {x['tokens']} | {x.get('route','')}/{x.get('protocol','')} | "
+            f"{x['latency_ms']} | {x['tokens']} | {uinfo} | {x.get('route','')}/{x.get('protocol','')} | "
             f"{tinfo} | {note.replace('|',' ').replace(chr(10),' ')} |"
         )
     with open(report_path, "w", encoding="utf-8") as f:

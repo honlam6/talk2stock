@@ -173,10 +173,28 @@ def _fallback_answer(notes, steps):
     return "查询了 %d 步但没有得到可用的数据，请稍后再试。" % len(steps or [])
 
 
+def _trim_lists_for_llm(obj, max_rows=30):
+    """递归截断观察里的长列表：超过 max_rows 仅保留前 max_rows 项并附加 {"_truncated": 原始行数}。"""
+    if isinstance(obj, list):
+        if len(obj) > max_rows:
+            return [_trim_lists_for_llm(x, max_rows) for x in obj[:max_rows]] + [{"_truncated": len(obj)}]
+        return [_trim_lists_for_llm(x, max_rows) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _trim_lists_for_llm(v, max_rows) for k, v in obj.items()}
+    return obj
+
+
+def _truncate_obs_for_llm(obs, max_chars=OBS_MAX_CHARS, max_rows=30):
+    """序列化喂给模型的观察文本（列表≤30行+截断标记，总长≤3000字符）；不影响完整 observations 接地。"""
+    trimmed = _trim_lists_for_llm(obs, max_rows=max_rows)
+    s = json.dumps(trimmed, ensure_ascii=False, default=str)
+    if len(s) > max_chars:
+        s = s[:max_chars] + "…（截断）"
+    return s
+
+
 def _hist(i, thought, name, args, obs):
-    o = json.dumps(obs, ensure_ascii=False)
-    if len(o) > OBS_MAX_CHARS:
-        o = o[:OBS_MAX_CHARS] + "…（截断）"
+    o = _truncate_obs_for_llm(obs)
     a = json.dumps(args if args else {}, ensure_ascii=False)
     return "[第%d步] 思考：%s；调用 %s(%s)；观察：%s" % (i, thought, name, a, o)
 
@@ -232,8 +250,13 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
     observations = []     # 所有成功观察（数字接地的合法数字池）
     started = time.time()
     budget_out = False
+    llm_calls = 0
+    last_call_sig = None
+    last_call_cache = None
 
     def decide(extra=""):
+        nonlocal llm_calls
+        llm_calls += 1
         u = {}
         prompt = (prompt_template or LOOP_PROMPT).format(
             tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
@@ -293,11 +316,11 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 steps.append({"step": len(steps) + 1, "tool": None,
                               "fallback": True, "final": answer})
                 return _finish(goal, answer, steps, tokens, started,
-                               observations, notes, prof, forced=True)
+                               observations, notes, prof, forced=True, llm_calls=llm_calls)
             steps.append({"step": i, "thought": thought, "tool": None,
                           "final": final_text, "ok": True})
             return _finish(goal, final_text, steps, tokens, started,
-                           observations, notes, prof)
+                           observations, notes, prof, llm_calls=llm_calls)
 
         name = str(act.get("tool") or "").strip()
         tool = tools.get(name)
@@ -311,6 +334,17 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             continue   # 错误作为观察喂回，让下一轮自我纠正
 
         args = act.get("args") if isinstance(act.get("args"), dict) else {}
+        call_sig = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
+        if last_call_sig == call_sig and last_call_cache is not None:
+            data, note, ok = last_call_cache
+            lat = 0
+            rec = {"step": i, "thought": thought, "tool": name, "args": args,
+                   "ok": ok, "latency_ms": lat, "reused": True, "observation": data}
+            steps.append(rec)
+            _emit(on_event, {"type": "step", "step": rec})
+            history_lines.append(_hist(i, thought, name, args, data) + " 【重复调用，已复用结果，请直接给出结论】")
+            continue
+
         _emit(on_event, {"type": "action", "tool": name, "args": args})
         t0 = time.time()
         try:
@@ -330,23 +364,18 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
         except Exception as e:
             data, note, ok = {"error": str(e)[:200]}, None, False
         lat = int((time.time() - t0) * 1000)
+        last_call_sig = call_sig
+        last_call_cache = (data, note, ok)
         rec = {"step": i, "thought": thought, "tool": name, "args": args,
                "ok": ok, "latency_ms": lat, "observation": data}
         steps.append(rec)
         _emit(on_event, {"type": "step", "step": rec})
         history_lines.append(_hist(i, thought, name, args, data))
-        # 防止模型对同一个只读工具+完全相同参数反复空转或起草工具被重复调多次
-        if ok and len(steps) >= 2:
-            prev = steps[-2]
-            if prev.get("ok") and prev.get("tool") == name and prev.get("args") == args:
-                history_lines.append(
-                    "[系统提示] 你刚用相同参数调过 %s 且已成功拿到结果（见上方观察）；请勿重复调用同一工具，直接基于观察作答或调其他工具。" % name
-                )
         # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
         # 立即结束循环，不再多浪费一轮 LLM 调用（或触发无意义的预算耗尽 forced_final）
         if ok and tool.get("terminal"):
             return _finish(goal, str(note or ""), steps, tokens, started,
-                           observations, notes, prof, terminal=True)
+                           observations, notes, prof, terminal=True, llm_calls=llm_calls)
 
     # ---- 预算耗尽（步数 / token）：只准作答的收尾机会，不再执行任何工具 ----
     try:
@@ -359,7 +388,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             steps.append({"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
                           "tool": None, "forced_final": True, "final": str(final)})
             return _finish(goal, str(final), steps, tokens, started,
-                           observations, notes, prof)
+                           observations, notes, prof, llm_calls=llm_calls)
     except Exception:
         pass
 
@@ -367,7 +396,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
     answer = _fallback_answer(notes, steps)
     steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
     return _finish(goal, answer, steps, tokens, started, observations, notes, prof,
-                   forced=True)
+                   forced=True, llm_calls=llm_calls)
 
 
 def _emit(on_event, evt):
@@ -380,7 +409,8 @@ def _emit(on_event, evt):
         pass
 
 
-def _finish(goal, final, steps, tokens, started, observations, notes, prof, forced=False, terminal=False):
+def _finish(goal, final, steps, tokens, started, observations, notes, prof,
+            forced=False, terminal=False, llm_calls=0):
     """数字接地校验 + 汇总。final 不可信时退回模板句拼接（保留原 final 供审计）。
 
     没有任何观察（越界出口 / 只读拒绝等无工具 final）时跳过数字接地：
@@ -401,6 +431,7 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof, forc
         "meta": {
             "model": prof.get("model", ""),
             "steps_used": len([s for s in steps if s.get("tool")]),
+            "llm_calls": int(llm_calls or 0),
             "latency_ms": int((time.time() - started) * 1000),
             "forced": forced,
             "terminal": terminal,
@@ -462,11 +493,15 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     steps, notes, observations = [], [], []
     tokens = {"prompt": 0, "completion": 0, "estimated": False}
     started = time.time()
+    llm_calls = 0
+    last_call_sig = None
+    last_call_cache = None
 
     for round_idx in range(1, max_steps + 1):
         if tokens["prompt"] + tokens["completion"] >= max_tokens:
             break
         u = {}
+        llm_calls += 1
         resp = llmmod._chat_with_tools(
             prof, messages, openai_tools, purpose="agent", collect=u,
             reasoning_effort="low", decision_max_tokens=decision_max_tokens,
@@ -503,12 +538,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     continue
                 answer = _fallback_answer(notes, steps)
                 steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-                res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True)
+                res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
                 res_fin["meta"]["protocol"] = "native_tools"
                 return res_fin
             steps.append({"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
             res_fin = _finish(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
-                              observations, notes, prof)
+                              observations, notes, prof, llm_calls=llm_calls)
             res_fin["meta"]["protocol"] = "native_tools"
             return res_fin
 
@@ -526,6 +561,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             parallel_readonly and len(tcs) > 1
             and all((tools.get(tc["name"]) or {}).get("read_only") for tc in tcs)
         )
+        reused_flags = []
         if all_ro:
             for tc in tcs:
                 _emit(on_event, {"type": "action", "tool": tc["name"], "args": tc["arguments"]})
@@ -533,32 +569,45 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 (lambda tc=tc: _exec_single_tool(tc["name"], tc["arguments"], tools[tc["name"]], None))
                 for tc in tcs
             ], workers=4)
+            reused_flags = [False] * len(tcs)
         else:
             exec_res = []
             for tc in tcs:
                 tool = tools.get(tc["name"])
+                sig = (tc["name"], json.dumps(tc.get("arguments") or {}, sort_keys=True, ensure_ascii=False))
                 if not tool:
                     exec_res.append(({"error": f"未知工具：{tc['name']}"}, None, None, False, 0))
+                    reused_flags.append(False)
+                elif last_call_sig == sig and last_call_cache is not None:
+                    d_c, n_c, ok_c = last_call_cache
+                    exec_res.append((d_c, n_c, None, ok_c, 0))
+                    reused_flags.append(True)
                 else:
-                    exec_res.append(_exec_single_tool(tc["name"], tc["arguments"], tool, on_event))
+                    res_item = _exec_single_tool(tc["name"], tc["arguments"], tool, on_event)
+                    exec_res.append(res_item)
+                    reused_flags.append(False)
+                    last_call_sig = sig
+                    last_call_cache = (res_item[0], res_item[1], res_item[3])
 
         terminal_hit = None
-        for tc, item in zip(tcs, exec_res):
+        for tc, item, is_reused in zip(tcs, exec_res, reused_flags):
             data, note, extra, ok, lat = item
             name = tc["name"]
             tool = tools.get(name) or {}
-            if ok:
+            if ok and not is_reused:
                 observations.append(data)
                 if note and not tool.get("internal"):
                     notes.append(str(note))
             _emit_extra(on_event, name, extra)
             rec = {"step": len(steps) + 1, "thought": "", "tool": name, "args": tc["arguments"],
                    "ok": ok, "latency_ms": lat, "observation": data}
+            if is_reused:
+                rec["reused"] = True
             steps.append(rec)
             _emit(on_event, {"type": "step", "step": rec})
-            obs_text = json.dumps(data, ensure_ascii=False)
-            if len(obs_text) > OBS_MAX_CHARS:
-                obs_text = obs_text[:OBS_MAX_CHARS] + "…（截断）"
+            obs_text = _truncate_obs_for_llm(data)
+            if is_reused:
+                obs_text += "\n【重复调用，已复用结果，请直接给出结论】"
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": obs_text})
             if ok and tool.get("terminal"):
                 terminal_hit = str(note or "")
@@ -566,12 +615,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         if sticky_context and round_idx == 1:
             messages.append({"role": "user", "content": sticky_context})
         if terminal_hit is not None:
-            res_fin = _finish(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True)
+            res_fin = _finish(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)
             res_fin["meta"]["protocol"] = "native_tools"
             return res_fin
 
     answer = _fallback_answer(notes, steps)
     steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-    res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True)
+    res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
     res_fin["meta"]["protocol"] = "native_tools"
     return res_fin
