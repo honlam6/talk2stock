@@ -106,6 +106,16 @@ class TestPerms(unittest.TestCase):
         ok_deg, _ = perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, mem_deg, cfg)
         self.assertFalse(ok_deg)
 
+    def test_default_omni_config_only_l1(self):
+        from core import config as cfgmod
+        default_omni = cfgmod.DEFAULTS["omni"]
+        self.assertEqual(default_omni["write_levels"], ["L1"])
+        self.assertFalse(default_omni["allow_l3_admin"])
+        adm = perms.PermissionContext(login="admin", role="admin")
+        self.assertTrue(perms.check_action_allowed({"kind": "bill.create", "risk": "L1"}, adm, default_omni)[0])
+        self.assertFalse(perms.check_action_allowed({"kind": "bill.audit", "risk": "L2"}, adm, default_omni)[0])
+        self.assertFalse(perms.check_action_allowed({"kind": "bill.void", "risk": "L3"}, adm, default_omni)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

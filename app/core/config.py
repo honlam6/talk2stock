@@ -69,8 +69,8 @@ DEFAULTS = {
     },
     "omni": {
         "enabled": False,
-        "write_levels": ["L1", "L2"],
-        "allow_l3_admin": True,
+        "write_levels": ["L1"],
+        "allow_l3_admin": False,
         "domains": [
             "core", "purchase", "sales", "retail", "inventory",
             "finance", "master", "report", "workflow", "system",

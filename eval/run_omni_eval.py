@@ -49,6 +49,8 @@ def run_offline():
     v3 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl"))
     ctx = permsmod.PermissionContext(login="admin", role="admin")
     cfg = cfgmod.omni_config()
+    cfg["write_levels"] = ["L1", "L2"]
+    cfg["allow_l3_admin"] = True
     cfg["max_tools_injected"] = 16
     bm25_hits = sum(
         1 for row in v3
