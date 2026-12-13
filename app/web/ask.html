@@ -410,6 +410,7 @@ function answerView(t) {
     body.appendChild(trace);
   }
   (t.drafts || []).forEach(p => body.appendChild(draftView(p,t)));
+  (t.actions || []).forEach(a => body.appendChild(actionCardView(a, t)));
   const tools = node('agent-msg-tools');
   const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'agent-msg-act'; cp.textContent = '复制';
   cp.onclick = () => copyText(t.answer || '', cp);
@@ -422,6 +423,66 @@ function answerView(t) {
   body.appendChild(tools);
   row.append(avatarEl('agent'), body);
   log.appendChild(row); return row;
+}
+function actionCardView(payload, turn) {
+  const a = (payload && payload.action_draft) || payload || {};
+  const tok = (payload && payload.confirm_token) || '';
+  const wrap = node('agent-draft-card');
+  const head = node('agent-draft-head');
+  const risk = String(a.risk || 'L1').toUpperCase();
+  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>' + esc(a.title || a.kind || '操作确认') + '</strong><span>' + esc(risk) + ' · ' + esc(a.domain || '') + '</span>';
+  wrap.appendChild(head);
+  if (a.summary) wrap.appendChild(node('agent-draft-row', a.summary));
+  if (a.reason) wrap.appendChild(node('agent-sugg-note', '变更原因：' + a.reason));
+  const diffs = a.diff || [];
+  if (diffs.length) {
+    const dbox = node('agent-sugg-note');
+    dbox.innerHTML = diffs.map(d => '<div><code>' + esc(d.field) + '</code>: ' + esc(String(d.before ?? '')) + ' → <b>' + esc(String(d.after ?? '')) + '</b></div>').join('');
+    wrap.appendChild(dbox);
+  }
+  if ((a.warnings || []).length) wrap.appendChild(node('agent-risk-note', '⚠ ' + a.warnings.join('；')));
+  const foot = node('agent-draft-foot');
+  let codeInput = null;
+  if (risk === 'L3' && a.confirm_code) {
+    codeInput = document.createElement('input');
+    codeInput.type = 'text';
+    codeInput.className = 'input';
+    codeInput.placeholder = '输入 ' + a.confirm_code + ' 确认';
+    codeInput.style.maxWidth = '180px';
+    foot.appendChild(codeInput);
+  }
+  const btn = document.createElement('button');
+  btn.className = 'btn btn-primary';
+  const done = !!(payload && payload.committed);
+  btn.textContent = done ? '已执行' : '确认执行 (' + risk + ')';
+  btn.disabled = done || !tok;
+  const st = node('agent-draft-status', done ? '✓ 已写入 ERP' : '等待人工确认');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/v2/action/commit', {
+        method: 'POST',
+        body: {
+          action: a,
+          confirm_token: tok,
+          confirm_code: codeInput ? codeInput.value.trim() : '',
+          source: 'ask_v2',
+        },
+      });
+      if (!r || !r.ok) throw new Error((r && r.message) || '执行失败');
+      payload.committed = true;
+      btn.textContent = '已执行';
+      st.textContent = '✓ 已写入 ERP' + (r.number ? ' · ' + r.number : '');
+      save(); persist();
+      toast('操作已执行成功', 'ok');
+    } catch (e) {
+      btn.disabled = false;
+      toast(e.message || '执行失败', 'bad');
+    }
+  };
+  foot.append(btn, st);
+  wrap.appendChild(foot);
+  return wrap;
 }
 function draftSummary(payload) {
   return (payload.bills || []).map(b => { const d = b.draft || {}, p = b.preview || {}; return {biz:(BIZ[d.biz] || {}).label || d.biz || '业务草稿',party:d.party || '待补往来单位',depot:d.depot || (p.depot || {}).name || '',oper_time:d.oper_time || p.oper_time || '',pay_amount:d.pay_amount ?? null,remark:d.remark || '',to_create:p.to_create || [],total:p.total || 0,items:d.items || [],attachments:(b.attach || payload.attachments || []).map(a => a.name || a).filter(Boolean),warnings:p.warnings || [],errors:p.errors || []}; });
@@ -542,11 +603,12 @@ function setLive(text, step) {
 }
 function eventStep(s) { if (!s.tool && !s.correction) return; currentBubble.steps.push(s); const v = stepView(s); v.open = s.ok === false; currentBubble.trace.appendChild(v); scrollEnd(); }
 function compactPayload(p) { return {batch_id:p.batch_id || '',raw_text:p.raw_text || '',meta:p.meta || {},bills:(p.bills || []).map(b => ({draft:b.draft,preview:b.preview,confirm_token:b.confirm_token,attach:b.attach || []})),check:p.check ? {patches_suggested:p.check.patches_suggested || [],patches_applied:p.check.patches_applied || [],risks:p.check.risks || ''} : null,attachments:p.attachments || [],clarify:p.clarify || null}; }
-function finishWorking(r,drafts) {
+function finishWorking(r,drafts,actions) {
   if (!r || r.ok === false) throw new Error((r && r.message) || '这次请求没有完成');
   const elapsed = currentBubble ? Math.max(0.1, Math.round((Date.now() - currentBubble.started) / 100) / 10) : null;
   if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
-  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload)};
+  const actList = (actions && actions.length) ? actions : (r.actions || []);
+  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload),actions:actList};
   turns.push(t); save(); persist(); const next = answerView(t); currentBubble.article.replaceWith(next); currentBubble = null;
   const last = drafts[drafts.length - 1];
   if (last) { activeDraft = last; const missing = last.clarify && last.clarify.question; $id('draftState').textContent = missing || '可继续用自然语言修改这张草稿'; if (missing) toast(missing,'warn'); else toast('草稿已生成，点卡片核对','ok'); }
@@ -609,7 +671,7 @@ async function doAsk(text) {
   if (pendingImages.length) { user.images = pendingImages.map(p => p.dataUrl).filter(Boolean); user.imageCount = pendingImages.length; }
   turns.push(user); save(); persist(); enterChat(user);
   const images = pendingImages.map(p => p.dataUrl).filter(Boolean); pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true); currentBubble = workingView();
-  controller = new AbortController(); let gotAny = false, completed = false; const drafts = [];
+  controller = new AbortController(); let gotAny = false, completed = false; const drafts = [], actions = [];
   const timer = () => { clearTimeout(watchdog); watchdog = setTimeout(() => controller && controller.abort(),120000); }; timer();
   try {
     const headers = {'Content-Type':'application/json'}, pass = localStorage.getItem('t2s_pass'); if (pass) headers['X-T2S-Pass'] = pass;
@@ -619,7 +681,7 @@ async function doAsk(text) {
     if (ctype.includes('application/json')) {
       const jr = await resp.json();
       if (!jr.ok) throw new Error(jr.message || '请求未完成');
-      finishWorking(jr, jr.drafts || []); completed = true;
+      finishWorking(jr, jr.drafts || [], jr.actions || []); completed = true;
     } else {
     if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
     const reader = resp.body.getReader(), decoder = new TextDecoder(); let buffer = '';
@@ -629,10 +691,12 @@ async function doAsk(text) {
         const chunk = buffer.slice(0,idx); buffer = buffer.slice(idx + 2); const line = chunk.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; } gotAny = true;
         if (ev.type === 'start') setLive('正在理解你的需求…');
+        else if (ev.type === 'plan') setLive('已制定 ' + ((ev.plan && ev.plan.steps && ev.plan.steps.length) || 2) + ' 步跨域执行计划…');
         else if (ev.type === 'action') setLive((TOOL_VERB[ev.tool] || '正在处理') + '…', ++currentBubble.stepNo);
         else if (ev.type === 'step') eventStep(ev.step);
         else if (ev.type === 'draft') { if (!drafts.some(p => p.batch_id && p.batch_id === (ev.payload || {}).batch_id)) drafts.push(ev.payload || {}); setLive('草稿已整理好…'); }
-        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r,r.drafts && r.drafts.length ? r.drafts : drafts); completed = true; }
+        else if (ev.type === 'action_draft') { actions.push(ev.payload || {}); setLive('操作确认卡已生成…'); }
+        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions); completed = true; }
         else if (ev.type === 'error') throw new Error(ev.message || '请求未完成');
       }
     }

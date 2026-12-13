@@ -14,7 +14,7 @@ from . import register_tool
         },
         "required": ["entity"],
     },
-    examples=["查一下所有仓库列表", "有哪些经手人", "找名称里带可乐的商品"],
+    examples=["查一下所有仓库列表", "有哪些经手人", "找名称里带可乐的商品", "查找客户信息", "查询零售客户档案", "查会员信息"],
 )
 def _master_search(args, ctx):
     ent = str((args or {}).get("entity") or "material").strip().lower()

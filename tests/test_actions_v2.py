@@ -216,6 +216,42 @@ class TestActionsV2(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("修改", res["message"])
 
+    def test_all_14_bill_types_and_6_financial_types_resolve_and_execute(self):
+        for biz in erpmod.BILL_TYPES_EXTENDED:
+            payload = {
+                "biz": biz,
+                "party": "测试往来单位",
+                "depot": "原料仓",
+                "to_depot": "成品仓",
+                "items": [{"name": "可乐", "qty": 2, "price": 5, "m_type": "组合件"}],
+            }
+            if biz in ("assemble", "disassemble"):
+                payload["items"].append({"name": "瓶盖", "qty": 2, "price": 1, "m_type": "普通子件"})
+            act = actmod.resolve_action("bill.create", payload, erp=self.erp)
+            self.assertEqual(act["errors"], [], f"{biz} errors: {act['errors']}")
+            prep = actmod.prepare_action(act, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+            self.assertTrue(prep["ok"], f"{biz} prepare failed: {prep.get('message')}")
+            res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                        role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+            self.assertTrue(res["ok"], f"{biz} execute failed: {res.get('message')}")
+
+        for ftype in erpmod.FINANCIAL_TYPES:
+            payload = {
+                "ftype": ftype,
+                "party": "测试往来单位",
+                "account": "基本户",
+                "to_account_id": 26,
+                "in_out_item_id": 7,
+                "amount": 50,
+            }
+            act = actmod.resolve_action("finance.create", payload, erp=self.erp)
+            self.assertEqual(act["errors"], [], f"{ftype} errors: {act['errors']}")
+            prep = actmod.prepare_action(act, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+            self.assertTrue(prep["ok"], f"{ftype} prepare failed: {prep.get('message')}")
+            res = actmod.execute_action(prep["confirm_token"], prep["action"], erp=self.erp,
+                                        role="admin", perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+            self.assertTrue(res["ok"], f"{ftype} execute failed: {res.get('message')}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """工具注册表、BM25 路由与零依赖导出单测。"""
+import json
 import os
 import sys
 import tempfile
@@ -81,6 +82,22 @@ class TestToolRegistryAndExport(unittest.TestCase):
                 self.assertIsNotNone(exportmod.safe_export_path(res_x["filename"]))
             finally:
                 cfgmod.DATA_DIR = old_dir
+
+    def test_bm25_recall_on_ask_cases_v3(self):
+        toolsmod.ensure_loaded()
+        ctx = perms.PermissionContext(login="admin", role="admin")
+        cfg = cfgmod.omni_config()
+        cfg["max_tools_injected"] = 16
+        v3_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval", "ask_cases_v3.jsonl")
+        with open(v3_path, encoding="utf-8") as f:
+            cases = [json.loads(ln) for ln in f if ln.strip()]
+        self.assertGreaterEqual(len(cases), 80)
+        hits = 0
+        for row in cases:
+            routed = toolsmod.REGISTRY.route(row["text"], perm_ctx=ctx, omni_cfg=cfg)
+            if row["expect_tool"] in {s.name for s in routed}:
+                hits += 1
+        self.assertGreaterEqual(hits / len(cases), 0.98, f"BM25 Top-16 recall too low: {hits}/{len(cases)}")
 
 
 if __name__ == "__main__":

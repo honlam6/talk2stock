@@ -635,6 +635,11 @@ def api_commit_batch(_q, body):
                 erp.invalidate("")
             except Exception:
                 pass
+            try:
+                from core import events as eventsmod
+                eventsmod.emit("bill.committed", {"number": res.get("number", ""), "biz": d.get("biz", ""), "operator": operator})
+            except Exception:
+                pass
         if not res.get("ok") and not res.get("message"):
             res["message"] = "写入失败，请检查数据后重试"
         results.append({"index": i, "ok": bool(res.get("ok")),
@@ -953,6 +958,11 @@ def api_commit(_q, body):
         # 留痕失败不阻断业务（Agent 侧 audit.jsonl 有完整记录），静默即可。
         try:
             _erp_operator_log(erp, operator, d, res)
+        except Exception:
+            pass
+        try:
+            from core import events as eventsmod
+            eventsmod.emit("bill.committed", {"number": res.get("number", ""), "biz": d.get("biz", ""), "operator": operator})
         except Exception:
             pass
     # 写库后主数据/单据可能变了，清缓存让下次预览和看板拿到最新
@@ -1343,6 +1353,112 @@ def api_upload(q, body):
             pass
 
 
+# --------------------------------------------------------------------------
+# Omni v5 新增接口（/api/v2/*）
+# --------------------------------------------------------------------------
+def api_v2_omni_status(_q, _body):
+    from core import perms as permsmod
+    from core import tools as toolsmod
+    toolsmod.ensure_loaded()
+    cfg = cfgmod.omni_config()
+    pctx = permsmod.resolve_permissions()
+    return {
+        "ok": True,
+        "omni": cfg,
+        "tool_count": len(toolsmod.REGISTRY.all_specs()),
+        "permissions": pctx.to_dict(),
+    }
+
+
+def api_v2_tools(q, _body):
+    from core import perms as permsmod
+    from core import tools as toolsmod
+    toolsmod.ensure_loaded()
+    cfg = cfgmod.omni_config()
+    pctx = permsmod.resolve_permissions()
+    dom = ((q.get("domain") or [""])[0] or "").strip()
+    specs = toolsmod.REGISTRY.all_specs()
+    items = []
+    for sp in specs:
+        if dom and sp.domain != dom:
+            continue
+        allowed, reason = permsmod.check_tool_allowed(sp, perm_ctx=pctx, omni_cfg=cfg)
+        items.append({
+            "name": sp.name, "domain": sp.domain, "desc": sp.desc,
+            "risk": sp.risk, "read_only": sp.read_only, "core": sp.core,
+            "allowed": allowed, "reason": reason,
+        })
+    return {"ok": True, "count": len(items), "tools": items}
+
+
+def api_v2_action_resolve(_q, body):
+    from core import actions as actmod
+    from core import perms as permsmod
+    kind = str(body.get("kind") or "").strip()
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
+    if not kind:
+        return {"ok": False, "message": "缺少 action kind"}
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    action = actmod.resolve_action(kind, payload, erp=erp)
+    return actmod.prepare_action(
+        action,
+        meta={"source": str(body.get("source") or "api_v2"), "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+
+
+def api_v2_action_commit(_q, body):
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core import scheduler as schedmod
+    action = body.get("action") or body.get("action_draft")
+    token = str(body.get("confirm_token") or "").strip()
+    confirm_code = str(body.get("confirm_code") or "").strip()
+    task_id = str(body.get("task_id") or "").strip()
+    if not isinstance(action, dict) or not action.get("kind"):
+        return {"ok": False, "message": "缺少有效 action_draft"}
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    res = actmod.execute_action(
+        token, action, erp=erp, confirm_code=confirm_code,
+        source=str(body.get("source") or "api_v2"),
+        raw_text=str(body.get("raw_text") or ""),
+        operator=str(body.get("_operator") or body.get("operator") or cfgmod.current_username() or ""),
+        role=cfgmod.current_role() or ("admin" if not cfgmod.current_request_user() else "member"),
+        perm_ctx=pctx,
+    )
+    if res.get("ok") and task_id:
+        try:
+            schedmod.mark_status(task_id, "committed", res)
+        except Exception:
+            pass
+    return res
+
+
+def api_v2_tasks(q, _body):
+    from core import scheduler as schedmod
+    status = ((q.get("status") or ["pending"])[0] or "pending").strip()
+    return {"ok": True, "tasks": schedmod.list_pending(status=status), "jobs": list(schedmod.JOBS.keys())}
+
+
+def api_v2_tasks_run(_q, body):
+    from core import scheduler as schedmod
+    if cfgmod.current_role() != "admin":
+        return {"ok": False, "need_admin": True, "message": "仅管理员可手动触发巡检任务"}
+    job_id = str(body.get("job_id") or "").strip()
+    return schedmod.run_job_now(job_id, erp=_erp())
+
+
+def api_v2_tasks_dismiss(_q, body):
+    from core import scheduler as schedmod
+    task_id = str(body.get("task_id") or "").strip()
+    hit = schedmod.mark_status(task_id, "dismissed")
+    if not hit:
+        return {"ok": False, "message": "未找到该待确认任务"}
+    return {"ok": True, "task": hit}
+
+
 ROUTES = {
     ("GET", "/api/config"): api_config_get,
     ("POST", "/api/config/erp"): api_config_erp,
@@ -1383,6 +1499,13 @@ ROUTES = {
     ("POST", "/api/sheet/transform"): api_sheet_transform,
     ("POST", "/api/sheet/repair"): api_sheet_repair,
     ("POST", "/api/sheet/resolve"): api_sheet_resolve,
+    ("GET", "/api/v2/omni/status"): api_v2_omni_status,
+    ("GET", "/api/v2/tools"): api_v2_tools,
+    ("POST", "/api/v2/action/resolve"): api_v2_action_resolve,
+    ("POST", "/api/v2/action/commit"): api_v2_action_commit,
+    ("GET", "/api/v2/tasks"): api_v2_tasks,
+    ("POST", "/api/v2/tasks/run"): api_v2_tasks_run,
+    ("POST", "/api/v2/tasks/dismiss"): api_v2_tasks_dismiss,
 }
 
 # multipart/form-data 路由：_handle 里单独解析，字段字典经 body["_multipart"] 传入
@@ -1725,6 +1848,19 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._diagnose_stream(body)
                 return
+            if method == "GET" and path.startswith("/api/v2/exports/"):
+                from core import export as exportmod
+                fname = urllib.parse.unquote(path[len("/api/v2/exports/"):])
+                full = exportmod.safe_export_path(fname)
+                if not full or not os.path.isfile(full):
+                    self._json({"ok": False, "message": "导出文件不存在或文件名非法"}, 404)
+                    return
+                with open(full, "rb") as f:
+                    data = f.read()
+                ctype = ("text/csv; charset=utf-8" if full.endswith(".csv")
+                         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self._send(200, data, ctype, extra={"Content-Disposition": f'attachment; filename="{os.path.basename(full)}"'})
+                return
             fn = ROUTES.get((method, path))
             if not fn:
                 self._json({"ok": False, "message": "接口不存在：%s %s" % (method, path)}, 404)
@@ -1845,6 +1981,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     os.makedirs(WEB_DIR, exist_ok=True)
+    try:
+        from core import scheduler as schedmod
+        schedmod.start_background_scheduler()
+    except Exception:
+        pass
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     httpd.daemon_threads = True
     cfg = cfgmod.load()

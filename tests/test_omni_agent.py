@@ -142,6 +142,18 @@ class TestOmniAgentAndDualProtocol(unittest.TestCase):
         self.assertEqual(res["answer"], "legacy")
         m_run.assert_called_once()
 
+    def test_multi_domain_planner_covers_eval_cases(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval", "multi_domain_cases.jsonl")
+        with open(path, encoding="utf-8") as f:
+            cases = [json.loads(ln) for ln in f if ln.strip()]
+        self.assertEqual(len(cases), 30)
+        for row in cases:
+            plan = agentsmod.plan_task(row["text"])
+            self.assertIsNotNone(plan, f"Missing plan for {row['id']}: {row['text']}")
+            self.assertTrue(plan["multi_domain"])
+            for exp_dom in row["expect_domains"]:
+                self.assertIn(exp_dom, plan["domains"], f"{row['id']} missing domain {exp_dom}")
+
 
 if __name__ == "__main__":
     unittest.main()

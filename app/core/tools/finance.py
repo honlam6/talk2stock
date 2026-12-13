@@ -61,7 +61,7 @@ def _financial_bills(args, ctx):
         },
         "required": ["party"],
     },
-    examples=["拉一份永辉超市的对账单", "和华南原料厂对账"],
+    examples=["拉一份永辉超市的对账单", "和华南原料厂对账", "会员预付款余额有多少", "查客户预付款和对账单"],
 )
 def _party_statement(args, ctx):
     party = str((args or {}).get("party") or "").strip()
