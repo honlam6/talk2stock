@@ -16,7 +16,7 @@ def _unpaid_rows_scoped(ctx):
         return ledgermod._unpaid_rows()
     pctx = getattr(ctx, "perm_ctx", None)
     sql = (
-        "SELECT h.id, h.sub_type, h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, "
+        "SELECT h.id, h.number, h.sub_type, h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, "
         "DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
         "DATEDIFF(CURDATE(), DATE(h.oper_time)) AS age_days, "
         f"GREATEST(({ledgermod._gross_expr('h')} + IFNULL(h.other_money,0) - IFNULL(h.deposit,0) "
@@ -96,7 +96,7 @@ def _financial_bills(args, ctx):
         "required": ["party"],
     },
     examples=["拉一份永辉超市的对账单", "和华南原料厂对账", "会员预付款余额有多少", "查客户预付款和对账单"],
-    domains=["finance", "sales", "core", "analytics"],
+    domains=["finance", "sales", "purchase", "core", "analytics"],
 )
 def _party_statement(args, ctx):
     party = str((args or {}).get("party") or "").strip()
@@ -159,7 +159,7 @@ def _party_statement(args, ctx):
         },
     },
     examples=["永辉超市哪几张单没付清", "有哪些待核销的采购欠款单", "查看未结清的应收应付单据明细"],
-    domains=["finance"],
+    domains=["finance", "sales", "purchase"],
 )
 def _unpaid_bills(args, ctx):
     party = str((args or {}).get("party") or "").strip()

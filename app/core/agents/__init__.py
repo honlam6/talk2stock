@@ -340,6 +340,8 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             if budget.exhausted():
                 break
             prior_block = bb.slice_for_step([], max_chars=2400, include_escalations=True)
+            no_repeat_esc = "【重路由约束】本轮已完成重路由（已达上限），禁止再次调用 escalate_routing，请直接使用当前域工具查证并作答。"
+            prior_block = (prior_block + "\n" + no_repeat_esc).strip() if prior_block else no_repeat_esc
             cur_dom = "sales" if str(cur.domain) == "retail" else str(cur.domain or "core")
             cur_mode = cur.mode if cur.mode in ("single", "analytics", "revision") else "single"
             base_steps = 5 if cur_mode == "analytics" else max(4, int(_profile_for(cur_dom).get("max_steps") or 4))
@@ -432,7 +434,7 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
         if g not in grounding:
             grounding.append(g)
     answer = str(last_out.get("answer") or "")
-    grounded = agentmod.numeric_grounded(answer, grounding) if grounding else True
+    grounded = agentmod.numeric_grounded(answer, grounding, goal=text) if grounding else True
     dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events or [], action_events or [])
     meta = dict(last_out.get("meta") or {})
     meta.setdefault("empty_retries", 0)
@@ -745,7 +747,12 @@ def _execute_dag_step(pstep, common):
                 step_no, d or "", mode, "请求级 Token 预算已耗尽，已跳过该子步骤",
                 error_code="TOKEN_BUDGET_EXHAUSTED",
             )
-        step_max_tokens = max(1000, budget.remaining()) if budget is not None else agentmod.DEFAULT_MAX_TOKENS
+        if budget is not None:
+            wave_n = max(1, int(common.get("wave_parallel_size") or 1))
+            rem = budget.remaining()
+            step_max_tokens = max(2000, rem // wave_n) if wave_n > 1 else max(1000, rem)
+        else:
+            step_max_tokens = agentmod.DEFAULT_MAX_TOKENS
 
         t0 = time.time()
         sub_out = agentmod.run_agent(
@@ -859,7 +866,7 @@ def _execute_dag_step(pstep, common):
         # 下游数字接地：黑板依赖池 + 本步完整观察池
         sub_g_obs = agentmod._grounding_pool(raw_obs, raw_steps)
         if answer and (prior_obs or sub_g_obs):
-            if not agentmod.numeric_grounded(answer, prior_obs + sub_g_obs):
+            if not agentmod.numeric_grounded(answer, prior_obs + sub_g_obs, goal=common.get("text")):
                 # 保留原答案，最终整体接地会复核；不阻断其他分支
                 pass
 
@@ -913,11 +920,12 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
             "max_workers": max_workers if run_parallel else 1,
         })
         if run_parallel:
+            step_common = dict(common, wave_parallel_size=len(wave_steps))
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
                 futs = []
                 for pstep in wave_steps:
                     ctx = contextvars.copy_context()
-                    futs.append((pstep, pool.submit(ctx.run, _execute_dag_step, pstep, common)))
+                    futs.append((pstep, pool.submit(ctx.run, _execute_dag_step, pstep, step_common)))
                 for pstep, fut in futs:
                     step_no = int(pstep.get("step") or 0)
                     try:
@@ -930,9 +938,10 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
                         )
                     results_by_step[step_no] = res
         else:
+            step_common = dict(common, wave_parallel_size=1)
             for pstep in wave_steps:
                 step_no = int(pstep.get("step") or 0)
-                results_by_step[step_no] = _execute_dag_step(pstep, common)
+                results_by_step[step_no] = _execute_dag_step(pstep, step_common)
         # 同波次按 step 编号升序提交黑板，保证确定性
         for pstep in wave_steps:
             step_no = int(pstep.get("step") or 0)
@@ -1006,9 +1015,13 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
     ungrounded_numbers = []
     grounded_all = True
     if grounding_all:
-        if not agentmod.numeric_grounded(combined, grounding_all):
+        if not agentmod.numeric_grounded(combined, grounding_all, goal=common.get("text")):
             grounded_all = False
-            ungrounded_numbers = sorted(agentmod._numbers_in(combined) - agentmod._allow_numbers(grounding_all))
+            ungrounded_numbers = sorted(
+                agentmod._numbers_in(combined)
+                - agentmod._allow_numbers(grounding_all)
+                - agentmod._numbers_in(str(common.get("text") or ""))
+            )
 
     dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(
         ordered_draft_events, ordered_action_events,

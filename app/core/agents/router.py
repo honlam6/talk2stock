@@ -683,9 +683,12 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
         dec.llm_used = False
         return dec
 
+    hints = list(suggested_domains or [])
+    if not hints:
+        hints = _norm_domains(detect_domains(text))
     dec = _llm_route(
         text, prof, erp=erp, perm_ctx=perm_ctx, omni_cfg=cfg,
-        escalated_from=escalated_from, suggested_domains=suggested_domains,
+        escalated_from=escalated_from, suggested_domains=hints or None,
         usage_out=usage_out, source="llm_planner",
     )
     dec.abstain_reason = fast.get("reason") or ""

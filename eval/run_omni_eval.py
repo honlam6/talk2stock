@@ -442,7 +442,8 @@ if __name__ == "__main__":
     if args.offline or (not args.live_erp and not args.live_llm):
         rc |= run_offline()
     if args.live_erp:
-        rc |= run_live_erp()
+        rc |= run_live_erp(tag=args.tag)
     if args.live_llm:
-        rc |= run_live_llm(limit=args.limit, llm_base=args.llm_base, llm_model=args.llm_model, llm_key=args.llm_key)
+        rc |= run_live_llm(limit=args.limit, llm_base=args.llm_base, llm_model=args.llm_model,
+                           llm_key=args.llm_key, sleep_sec=args.sleep, tag=args.tag)
     sys.exit(rc)

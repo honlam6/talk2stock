@@ -243,7 +243,20 @@ def _draft_stocktake(args, ctx):
     from ..actions import bill as billact
     p = dict(args or {}, biz="stocktake")
     action = billact.resolve_bill_create(p, ctx.erp)
-    return draft_result(action, ctx, "盘点录入草稿",
-                        obs_extra={"reverse_hint": action.get("reverse_hint", "")})
+    res = draft_result(
+        action, ctx, "盘点录入草稿",
+        obs_extra={"reverse_hint": action.get("reverse_hint", "")},
+    )
+    if not isinstance(res, tuple) or len(res) < 3:
+        return res
+    obs, note, extra = res
+    if (
+        note
+        and isinstance(extra, dict)
+        and isinstance(extra.get("action_draft"), dict)
+        and not action.get("errors")
+    ):
+        note = note + " 注意：盘点录入不能直接修改库存，需人工确认草稿并在 ERP 后台完成盘点复盘后才生效。"
+    return obs, note, extra
 
 

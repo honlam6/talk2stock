@@ -323,8 +323,8 @@ def top_parties(top=5):
             cus[name] = cus.get(name, 0.0) - amt
 
     def topn(d):
-        return [{"name": k, "amount": round(v, 2)}
-                for k, v in sorted(d.items(), key=lambda x: -x[1])[:top] if v > 0]
+        return [{"rank": i, "name": k, "amount": round(v, 2)}
+                for i, (k, v) in enumerate(sorted(d.items(), key=lambda x: -x[1])[:top], 1) if v > 0]
 
     return {"suppliers": topn(sup), "customers": topn(cus)}
 
@@ -335,7 +335,7 @@ def top_parties(top=5):
 def _unpaid_rows():
     t = tenant_subquery()
     sql = (
-        "SELECT h.id, h.sub_type, h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, "
+        "SELECT h.id, h.number, h.sub_type, h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, "
         "DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
         f"DATEDIFF(CURDATE(), DATE(h.oper_time)) AS age_days, "
         f"GREATEST(({_gross_expr('h')} + IFNULL(h.other_money,0) - IFNULL(h.deposit,0) "

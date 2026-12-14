@@ -8,7 +8,7 @@ from . import register_tool
 
 @register_tool(
     name="system_logs", domain="system", risk="L0", read_only=True,
-    desc="查询 jshERP 最近系统操作日志（谁在什么时候登录、录入、审核或修改了单据）",
+    desc="查询 jshERP 系统审计操作日志（仅查登录与后台操作审计日志；查最近业务出入库单据请用 recent_bills 或 query_bills）",
     args_schema={
         "type": "object",
         "properties": {"limit": {"type": "integer", "description": "返回条数，默认 20，最大 100"}},

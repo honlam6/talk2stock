@@ -88,7 +88,7 @@ def _t_low_stock(args, ctx):
     desc="今天买了多少/卖了多少",
     args_schema=_obj_schema(),
     examples=["今天买了多少钱", "今天卖了多少", "今日采购和销售总额"],
-    domains=["report"],
+    domains=["report", "purchase", "sales", "core"],
 )
 def _t_today_stats(args, ctx):
     denied = _deny_if_scoped(ctx, "今日采购销售汇总")
@@ -102,7 +102,7 @@ def _t_today_stats(args, ctx):
     desc="本月采购、销售、差额",
     args_schema=_obj_schema(),
     examples=["本月销售额多少", "这个月采购了多少钱", "查看当月采购销售汇总"],
-    domains=["report"],
+    domains=["report", "purchase", "sales", "core"],
 )
 def _t_month_stats(args, ctx):
     denied = _deny_if_scoped(ctx, "本月采购销售汇总")
@@ -234,7 +234,7 @@ def _t_search_history(args, ctx):
     }),
     args_hint='{"party":"往来单位，可空","date":"YYYY-MM-DD或今天/昨天，可空","material":"商品名，可空"}',
     examples=["永辉超市一共买了多少", "昨天有哪些采购单", "查某供应商的累计交易单数和退货净额"],
-    domains=["core", "purchase", "sales", "workflow", "analytics"],
+    domains=["core", "purchase", "sales", "workflow", "report", "analytics"],
 )
 def _t_query_bills(args, ctx):
     ok, reason = clamp_rest_args(ctx, party=str((args or {}).get("party") or "").strip(),

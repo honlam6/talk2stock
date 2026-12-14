@@ -225,10 +225,12 @@ def _stock_query_single(args, erp, mrow, kind):
         safe_val = _safe_stock_map(erp).get(int(mrow["id"]))
     except Exception:
         safe_val = None
-    data = {"material": mrow.get("name"), "unit": unit, "by_depot": rows,
+    data = {"material": mrow.get("name"), "model": mrow.get("model") or "", "unit": unit, "by_depot": rows,
             "total": round(total, 2), "matched": kind or "exact",
             "initial": flow.get("initial"), "in_sum": flow.get("in_sum"),
             "out_sum": flow.get("out_sum")}
+    if mrow.get("standard"):
+        data["standard"] = mrow.get("standard")
     if safe_val:
         data["safe_stock"] = safe_val
     if depot_filter:

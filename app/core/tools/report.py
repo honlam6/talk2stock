@@ -46,7 +46,8 @@ def _report_profit(args, ctx):
     try:
         rows = dbmod._run(sql, limit=limit)["rows"]
         tot_rev, tot_cost = 0.0, 0.0
-        for r in rows:
+        for idx, r in enumerate(rows, 1):
+            r["rank"] = idx
             qty = float(r.get("net_sell_qty") or 0)
             rev = float(r.get("net_sell_amt") or 0)
             cost_unit = float(r.get("avg_buy_price") or 0)
@@ -149,8 +150,8 @@ def _top_parties_scoped(ctx, top):
             cus[name] = cus.get(name, 0.0) - amt
 
     def topn(d):
-        return [{"name": k, "amount": round(v, 2)}
-                for k, v in sorted(d.items(), key=lambda x: -x[1])[:top] if v > 0]
+        return [{"rank": i, "name": k, "amount": round(v, 2)}
+                for i, (k, v) in enumerate(sorted(d.items(), key=lambda x: -x[1])[:top], 1) if v > 0]
 
     return {"suppliers": topn(sup), "customers": topn(cus)}
 
@@ -163,7 +164,7 @@ def _top_parties_scoped(ctx, top):
         "properties": {"top": {"type": "integer", "description": "默认10"}},
     },
     examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
-    domains=["report"],
+    domains=["report", "purchase", "sales"],
 )
 def _report_party_rank(args, ctx):
     top = min(max(int((args or {}).get("top") or 10), 1), 30)

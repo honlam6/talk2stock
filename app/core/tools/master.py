@@ -64,7 +64,15 @@ def _master_search(args, ctx):
         rows = [r for r in rows if any(kw in str(r.get(f) or "").lower() for f in key_fields)]
     slim = []
     for r in rows[:30]:
-        slim.append({k: r.get(k) for k in ("id", "name", "supplier", "model", "unit", "mBarCode", "type", "serialNo", "enabled") if r.get(k) not in (None, "")})
+        slim.append({
+            k: r.get(k)
+            for k in (
+                "id", "name", "supplier", "model", "unit", "mBarCode", "type", "serialNo", "enabled",
+                "purchaseDecimal", "commodityDecimal", "wholesaleDecimal", "lowDecimal",
+                "contacts", "telephone", "phoneNum", "address",
+            )
+            if r.get(k) not in (None, "")
+        })
     return {"entity": ent, "count": len(rows), "items": slim}, f"共匹配到 {len(rows)} 条{ent}记录。"
 
 

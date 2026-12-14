@@ -70,7 +70,7 @@ DOMAIN_PROFILES = {
             "付款单（money_out）表头金额为负，但明细行 eachAmount 必须传正数（jshERP 后端自动取负）。",
             "转账单（giro）必须指定转出与转入两个不同的结算账户，且不能相同。",
             "收款/付款必须由用户明确金额与交易对手；若未给出金额，严禁根据当前欠款擅自起草，应调用工具返回 ClarificationRequest，并可将未结欠款单放入 suggestions 供用户选择。",
-            "核销指定欠款单时在明细指定源单号（source_number），且不超过未结欠款；历史核销金额只作为建议，绝不替用户填金额。",
+            "仅当用户明确指定要核销的源单号时才填 source_number（且金额不超过该源单未结欠款）；若用户仅给出收/付款金额并在备注中注明用途而未指定源单号，则只传 party、amount 与 remark，不填写 source_number。历史核销金额只作为建议，绝不替用户填金额。",
             "收预付款（advance_in）面向会员，收入单/支出单需指定收支项目；缺项时澄清。",
             "财务单修改（draft_finance_update）仅允许修改未审核（status='0'）单据并填写原因；不越界起草出入库单；发现错域调用 escalate_routing。",
             '问「会员/客户预付款有多少、余额」用 party_statement，不要用 financial_bills 列表代替。',

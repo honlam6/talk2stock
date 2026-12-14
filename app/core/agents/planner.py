@@ -20,9 +20,9 @@ READ_ONLY_DOMAINS = {"report", "analytics", "system"}
 MULTI_CONJUNCTION_RE = re.compile(r"先|再|然后|并且|同时|之后|并|后向|后再|后生成|后下")
 
 PLANNER_PROMPT = """你是 ERP 合并式 Router + DAG Planner。一次调用同时完成业务域路由与任务拆分。
-可用业务域：purchase(采购) sales(销售/零售) inventory(仓储) finance(财务) master(主数据) report(报表) workflow(审核/结案/作废) analytics(自由SQL统计) system(权限/日志/消息)
+可用业务域：purchase(采购单据/供应商采购排行/采购欠款查询与采购起草) sales(销售/零售单据/客户销售排行/销售欠款查询与销售起草) inventory(仓储/库存/调拨/盘点) finance(资金账户/收付款/对账与财务起草) master(主数据档案) report(经营汇总/官方报表/最近单据/毛利/进销存) workflow(审核/反审核/结案/作废) analytics(仅限明确要求自由SQL或自定义跨表分组统计) system(我的权限/系统审计日志/站内消息/操作文档，不含业务单据查询)
 规则：
-1. 只拆真正需要的域；单一业务域返回 1 步；跨两个以上不同业务域或“先查后写”的复合请求拆成 2-4 步。
+1. 只拆真正需要的域；单一业务域返回 1 步；跨两个以上不同业务域或“先查后写”的复合请求拆成 2-4 步。若“提示域”已给出多个相关业务域（例如先查销售/采购欠款再起草财务收付款，或查业务排行再拉官方报表），应按职责拆分对应读域与写域（读域在写域前），不要随意合并为单域，也不要把标准业务查询误派给 analytics。
 2. 每步 goal 只写该域要做的那一部分，改写成独立完整的指令，不要复制整句原话（4-200 字）。
 3. 每步必须给 mode: "read"（只读查询）或 "write"（起草/修改/审核/作废/主数据变更）；report/analytics/system 只能是 read。
 4. 写操作只能出现在其所属域的那一步；后一步依赖前一步结果时，depends_on 写前序 step 编号，needs 写需要的事实。
