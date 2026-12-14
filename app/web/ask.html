@@ -47,6 +47,8 @@
 </div>
 <script src="/common.js"></script>
 <script src="/import.js"></script>
+<script src="/action_editor_core.js"></script>
+<script src="/action_editor.js"></script>
 <script>
 (() => {
 'use strict';
@@ -127,6 +129,12 @@ function leanTurns() {
       bills: (p.bills || []).map(b => ({draft: b.draft, preview: b.preview, attach: b.attach || []})),
       check: p.check ? {patches_suggested: p.check.patches_suggested || [], patches_applied: p.check.patches_applied || [], risks: p.check.risks || ''} : null,
       attachments: p.attachments || [], clarify: p.clarify || null}));
+    if (t.actions && t.actions.length) o.actions = ActionEditorCore.stripTokens(t.actions).slice(0, 8);
+    if (t.action_slots && t.action_slots.length) o.action_slots = ActionEditorCore.stripTokens(t.action_slots).slice(0, 8);
+    if (t.clarifications && t.clarifications.length) o.clarifications = ActionEditorCore.stripTokens(t.clarifications).slice(0, 6);
+    if (t.plan) o.plan = ActionEditorCore.stripTokens(t.plan);
+    if (t.need_plan_confirm) o.need_plan_confirm = true;
+    if (t.source_text) o.source_text = t.source_text;
     return o;
   });
 }
@@ -197,7 +205,7 @@ function save() {
           preview:Object.assign({}, b.preview || {}, {confirm_token:''})})),
       }))});
     });
-    sessionStorage.setItem(KEY, JSON.stringify(lean));
+    sessionStorage.setItem(KEY, JSON.stringify(ActionEditorCore.stripTokens(lean)));
   } catch (_) { /* 本地会话超限时，不阻断本轮工作 */ }
 }
 function restore() {
@@ -357,7 +365,7 @@ async function retryAsk(user) {
   currentBubble = workingView();
   setLive('正在重试…');
   try {
-    const r = await api('/api/ask', {method:'POST', signal:controller.signal, body:{text:user.text, images:user.images || [], history:historyPayload(), draft:currentDraftPayload()}});
+    const r = await api('/api/ask', {method:'POST', signal:controller.signal, body:{text:user.text, images:user.images || [], history:historyPayload(), draft:currentDraftPayload(), previous_actions:previousActionsPayload()}});
     finishWorking(r, r.drafts || []);
   } catch (e) {
     if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
@@ -422,7 +430,13 @@ function answerView(t) {
     body.appendChild(trace);
   }
   (t.drafts || []).forEach(p => body.appendChild(draftView(p,t)));
-  (t.actions || []).forEach(a => body.appendChild(actionCardView(a, t)));
+  const acts = t.actions || [];
+  if (acts.length) {
+    const isV6 = a => { const d = (a && a.action_draft) || a || {}; return !!d.kind && ActionEditorCore.ACTION_KINDS.indexOf(d.kind) >= 0; };
+    const v6 = acts.filter(isV6);
+    if (v6.length) body.appendChild(actionWorkspaceView(v6, t));
+    acts.filter(a => !isV6(a)).forEach(a => body.appendChild(actionCardView(a, t)));
+  }
   const tools = node('agent-msg-tools');
   const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'agent-msg-act'; cp.textContent = '复制';
   cp.onclick = () => copyText(t.answer || '', cp);
@@ -448,11 +462,12 @@ function planEditorView(turn) {
   head.innerHTML = '<span class="agent-draft-icon">📋</span><strong>确认或编辑执行计划</strong><span>最多 4 步</span>';
   form.appendChild(head);
 
-  let steps = (turn.plan.steps || []).map(s => ({
+  let steps = (turn.plan.steps || []).map((s, i) => ({
     domain: s.domain === 'retail' ? 'sales' : (s.domain || 'finance'),
     goal: s.goal || '',
     depends_on: Array.isArray(s.depends_on) ? s.depends_on.slice() : [],
     needs: Array.isArray(s.needs) ? s.needs.slice() : [],
+    origNo: (typeof s.step === 'number' ? s.step : i + 1),   // 原始 1-based 步骤号，用于保留 DAG
   }));
   const ol = document.createElement('ol');
   ol.style.cssText = 'margin:8px 0;padding-left:20px;display:flex;flex-direction:column;gap:8px';
@@ -507,6 +522,19 @@ function planEditorView(turn) {
   rerender();
   form.appendChild(ol);
 
+  const addStepBtn = document.createElement('button');
+  addStepBtn.type = 'button'; addStepBtn.className = 'btn btn-sm btn-ghost';
+  addStepBtn.textContent = '＋ 添加步骤';
+  addStepBtn.setAttribute('aria-label', '添加一个执行步骤（最多 4 步）');
+  addStepBtn.disabled = steps.length >= 4;
+  addStepBtn.onclick = () => {
+    if (steps.length >= 4) return;
+    steps.push({domain: 'inventory', goal: '', depends_on: [], needs: [], origNo: null});
+    rerender();
+    addStepBtn.disabled = steps.length >= 4;
+  };
+  form.appendChild(addStepBtn);
+
   const foot = node('agent-draft-foot');
   const runBtn = document.createElement('button');
   runBtn.type = 'submit'; runBtn.className = 'btn btn-primary'; runBtn.textContent = '执行计划';
@@ -522,12 +550,15 @@ function planEditorView(turn) {
   };
   form.onsubmit = (e) => {
     e.preventDefault();
+    /* 保留 DAG：把原始步骤号映射到编辑后的新序号，绝不暴力覆写成串行 [i] */
+    const origToNew = {};
+    steps.forEach((s, i) => { if (s.origNo) origToNew[s.origNo] = i + 1; });
     const override = {
       steps: steps.map((s, i) => ({
         step: i + 1,
         domain: s.domain,
         goal: (s.goal || '').trim(),
-        depends_on: i > 0 ? [i] : [],
+        depends_on: (s.depends_on || []).map(d => origToNew[d]).filter(d => d !== undefined && d !== i + 1),
         needs: s.needs || [],
       })),
     };
@@ -728,6 +759,75 @@ function setLive(text, step) {
   if (st) st.textContent = step ? '第 ' + step + ' 步' : '';
 }
 function eventStep(s) { if (!s.tool && !s.correction) return; currentBubble.steps.push(s); const v = stepView(s); v.open = s.ok === false; currentBubble.trace.appendChild(v); scrollEnd(); }
+/* ---------- v6 多草稿工作区（ActionSlot）与零信任透传 ---------- */
+let activeActions = [];
+function slotsFromActions(actList) {
+  return (actList || []).map(function (a, i) {
+    var d = (a && a.action_draft) || a || {};
+    return {slot_index: i, kind: d.kind || '', domain: d.domain || '',
+            status: (a && a.status) || (a && a.committed ? 'committed' : 'draft'),
+            action_draft: d, clarification: (a && a.clarification) || null,
+            partial_failures: (a && a.partial_failures) || []};
+  });
+}
+function previousActionsPayload() {
+  /* 零信任：只透传槽位与草稿结构，绝不带 confirm_token / before / risk / diff */
+  return (activeActions || []).map(function (s) {
+    return {slot_index: s.slot_index || 0, kind: s.kind || '', domain: s.domain || '',
+            status: s.status || 'draft',
+            action_draft: ActionEditorCore.stripZeroTrust(s.action_draft || {}),
+            clarification: s.clarification || null};
+  });
+}
+function syncActiveActions(slots) {
+  activeActions = (slots || []).map(function (s, i) {
+    return {slot_index: (typeof s.slot_index === 'number' ? s.slot_index : i), kind: s.kind || '',
+            domain: s.domain || '', status: s.status || 'draft',
+            action_draft: ActionEditorCore.stripTokens(s.action_draft || {}),
+            clarification: s.clarification || null,
+            partial_failures: s.partial_failures || []};
+  });
+}
+function actionWorkspaceView(actList, turn) {
+  const wrap = node('agent-draft-card');
+  const head = node('agent-draft-head');
+  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>待确认操作</strong><span>' + actList.length + ' 个草稿 · 可逐项编辑</span>';
+  wrap.appendChild(head);
+  const host = document.createElement('div');
+  host.className = 'ae-host';
+  wrap.appendChild(host);
+  const ed = ActionEditor.mount(host, {
+    slots: slotsFromActions(actList),
+    onPatch: function (req) {
+      return api('/api/v2/action/patch', {method: 'POST', body: {action: req.action, edits: req.edits, source: 'ask_v2'}});
+    },
+    onRefresh: function (req) {
+      return api('/api/v2/action/refresh', {method: 'POST', body: {action: req.action, source: 'ask_v2'}});
+    },
+    onCommit: function (req) {
+      return api('/api/v2/action/commit', {method: 'POST', body: {action: req.action,
+        confirm_token: req.confirm_token, confirm_code: req.confirm_code, source: 'ask_v2'}})
+        .then(function (r) {
+          if (r && r.ok) { toast('操作已执行成功', 'ok'); }
+          else if (r && r.message) { toast(r.message, 'bad'); }
+          return r;
+        });
+    }
+  });
+  function sync() {
+    syncActiveActions(ed.store.slots());
+    if (turn) {
+      turn.actions = ed.store.slots().map(function (sl) {
+        return {action_draft: sl.action_draft, confirm_token: '', status: sl.status,
+                clarification: sl.clarification, partial_failures: sl.partial_failures,
+                committed: sl.status === 'committed'};
+      });
+    }
+  }
+  ed.store.subscribe(function () { sync(); save(); persist(); });
+  sync();
+  return wrap;
+}
 function compactPayload(p) { return {batch_id:p.batch_id || '',raw_text:p.raw_text || '',meta:p.meta || {},bills:(p.bills || []).map(b => ({draft:b.draft,preview:b.preview,confirm_token:b.confirm_token,attach:b.attach || []})),check:p.check ? {patches_suggested:p.check.patches_suggested || [],patches_applied:p.check.patches_applied || [],risks:p.check.risks || ''} : null,attachments:p.attachments || [],clarify:p.clarify || null}; }
 function finishWorking(r,drafts,actions,plan,sourceText) {
   if (!r || r.ok === false) throw new Error((r && r.message) || '这次请求没有完成');
@@ -735,6 +835,7 @@ function finishWorking(r,drafts,actions,plan,sourceText) {
   if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
   const actList = (actions && actions.length) ? actions : (r.actions || []);
   const planObj = plan || r.plan || null;
+  syncActiveActions((r.action_slots && r.action_slots.length) ? r.action_slots : slotsFromActions(actList));
   const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload),actions:actList,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
   turns.push(t); save(); persist(); const next = answerView(t); currentBubble.article.replaceWith(next); currentBubble = null;
   const last = drafts[drafts.length - 1];
@@ -803,6 +904,7 @@ async function doAsk(text, planOverride) {
   try {
     const headers = {'Content-Type':'application/json'}, pass = localStorage.getItem('t2s_pass'); if (pass) headers['X-T2S-Pass'] = pass;
     const reqBody = {text:text || '识别图片并生成单据草稿',images,history:historyPayload(),draft:currentDraftPayload()};
+    reqBody.previous_actions = previousActionsPayload();
     if (planOverride) reqBody.plan_override = planOverride;
     const resp = await fetch('/api/ask/stream',{method:'POST',headers,body:JSON.stringify(reqBody),signal:controller.signal});
     if (resp.status === 401) { if (typeof askLogin === 'function') await askLogin(); throw new Error('登录已过期，请登录后重试'); }
@@ -838,7 +940,7 @@ async function doAsk(text, planOverride) {
     const msg = stopped ? '已停止。已生成的内容不会自动写入。' : e.name === 'AbortError' ? '等待超时。可重试，或缩小这次任务。' : e.message;
     turns.push({kind:'answer',answer:msg,error:true,steps:[]}); save(); persist();
     if (!gotAny && !stopped && e.name !== 'AbortError' && !images.length && !/登录|未配置 AI 模型/.test(msg || '')) {
-      try { const fbBody = {text,images,history:historyPayload(),draft:currentDraftPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
+      try { const fbBody = {text,images,history:historyPayload(),draft:currentDraftPayload(),previous_actions:previousActionsPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
       catch (fallback) {
         if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
         if (currentBubble) currentBubble.article.remove(); currentBubble = null;

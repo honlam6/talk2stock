@@ -1437,6 +1437,149 @@ def api_v2_action_commit(_q, body):
     return res
 
 
+# --------------------------------------------------------------------------
+# Omni v6 · WP-5 U1：零信任补丁 /api/v2/action/patch 与真行级合并 /api/v2/action/refresh
+# --------------------------------------------------------------------------
+_V2_DROP_KEYS = ("confirm_token", "before", "before_hash", "risk", "confirm_code", "diff",
+                 "dedupe_hits", "ops")
+
+
+def _v2_clean_draft(action):
+    """零信任：剥离客户端可伪造 / 不该回传的服务端字段（risk/before/confirm_* 一律重算）。"""
+    if not isinstance(action, dict):
+        return {}
+    out = dict(action)
+    for k in _V2_DROP_KEYS:
+        out.pop(k, None)
+    return out
+
+
+def _v2_rebuild_payload(draft):
+    """refresh 用：按 kind 重建可重解析的 payload（保留 ops 行级编辑意图）。"""
+    kind = str((draft or {}).get("kind") or "")
+    src = dict((draft or {}).get("payload") or {})
+    target = dict((draft or {}).get("target") or {})
+    ops = (draft or {}).get("ops") if isinstance((draft or {}).get("ops"), dict) else {}
+    if kind.endswith(".update") and (ops.get("header_ops") or ops.get("item_ops")):
+        payload = {}
+        for k in ("number", "numbers", "bill_no", "id", "ids", "entity", "name"):
+            v = src.get(k) if src.get(k) not in (None, "") else target.get(k)
+            if v not in (None, ""):
+                payload[k] = v
+        if ops.get("header_ops"):
+            payload["header_ops"] = ops["header_ops"]
+        if ops.get("item_ops"):
+            payload["item_ops"] = ops["item_ops"]
+        reason = src.get("reason") or (draft or {}).get("reason")
+        if reason:
+            payload["reason"] = reason
+        return payload
+    return src
+
+
+def api_v2_action_patch(_q, body):
+    """零信任补丁：丢弃客户端 before/risk/confirm_code/diff，L2/L3 必现查 live_before 重算后重签。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core.actions.base import is_clarification
+
+    action = body.get("action") or body.get("action_draft")
+    edits = body.get("edits") if isinstance(body.get("edits"), dict) else {}
+    if not isinstance(action, dict) or not action.get("kind"):
+        return {"ok": False, "message": "缺少有效 action_draft"}
+    if not edits:
+        return {"ok": False, "message": "缺少 edits（没有可提交的改动）"}
+    erp = _erp()
+    draft = _v2_clean_draft(action)
+    try:
+        patched = actmod.patch_action(draft, edits, erp=erp)
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc)}
+    if is_clarification(patched):
+        return {"ok": True, "status": "needs_clarification", "clarification": patched,
+                "action": None, "confirm_token": ""}
+    risk = str(patched.get("risk") or "L1").upper()
+    pctx = permsmod.resolve_permissions(erp=erp, force=risk in ("L2", "L3"))
+    prep = actmod.prepare_action(
+        patched,
+        meta={"source": str(body.get("source") or "action_patch"),
+              "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+    if not prep.get("ok"):
+        return {"ok": False, "message": prep.get("message") or "补丁校验失败",
+                "errors": prep.get("errors") or [], "action": patched}
+    return {"ok": True, "status": "patched", "action": prep["action"],
+            "confirm_token": prep["confirm_token"],
+            "diff_from_prev": patched.get("diff_from_prev") or [],
+            "risk": prep["action"].get("risk")}
+
+
+def api_v2_action_refresh(_q, body):
+    """恢复历史 / 乐观锁冲突：真行级合并（无重叠自动合并、同行冲突三方对照、失效标 obsolete）。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core.actions.base import is_clarification
+    from core.actions.workflow import fetch_live_before
+
+    action = body.get("action") or body.get("action_draft")
+    if not isinstance(action, dict) or not action.get("kind"):
+        return {"ok": False, "message": "缺少有效 action_draft"}
+    erp = _erp()
+    draft = dict(action)
+    draft.pop("confirm_token", None)          # 令牌永不由客户端回传
+    kind = str(draft.get("kind") or "")
+    ops = draft.get("ops") if isinstance(draft.get("ops"), dict) else {}
+    has_ops = bool(ops.get("header_ops") or ops.get("item_ops"))
+
+    live = None
+    if has_ops:
+        try:
+            live = fetch_live_before(draft, erp)
+        except Exception:
+            live = None
+        if live is None:
+            return {"ok": False, "obsolete": True, "merge_status": "obsolete",
+                    "message": "无法现查 ERP 当前状态，目标可能已被删除或已审核"}
+        merge = actmod.merge_concurrent_ops(draft, live)
+        if merge.get("obsolete"):
+            return {"ok": False, "obsolete": True, "merge_status": "obsolete",
+                    "message": merge.get("message") or "目标单据已失效",
+                    "concurrent_diff": merge.get("concurrent_diff") or []}
+        if merge.get("merge_status") == "conflict_requires_choice":
+            return {"ok": True, "merge_status": "conflict_requires_choice",
+                    "conflicts": merge.get("conflicts") or [],
+                    "concurrent_diff": merge.get("concurrent_diff") or [],
+                    "your_diff": merge.get("your_diff") or [],
+                    "message": merge.get("message") or "",
+                    "action": None, "confirm_token": ""}
+    else:
+        merge = None
+
+    payload = _v2_rebuild_payload(draft)
+    new_act = actmod.resolve_action(kind, payload, erp=erp)
+    if is_clarification(new_act):
+        return {"ok": True, "status": "needs_clarification", "clarification": new_act,
+                "action": None, "confirm_token": ""}
+    risk = str(new_act.get("risk") or "L1").upper()
+    pctx = permsmod.resolve_permissions(erp=erp, force=risk in ("L2", "L3"))
+    prep = actmod.prepare_action(
+        new_act,
+        meta={"source": str(body.get("source") or "action_refresh"),
+              "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+    if not prep.get("ok"):
+        return {"ok": False, "message": prep.get("message") or "刷新校验失败",
+                "errors": prep.get("errors") or [], "action": new_act}
+    return {"ok": True, "status": "refreshed",
+            "merge_status": (merge or {}).get("merge_status") or "no_concurrent_change",
+            "concurrent_diff": (merge or {}).get("concurrent_diff") or [],
+            "your_diff": (merge or {}).get("your_diff") or [],
+            "merged": (merge or {}).get("merged"),
+            "action": prep["action"], "confirm_token": prep["confirm_token"]}
+
+
 def api_v2_tasks(q, _body):
     from core import scheduler as schedmod
     status = ((q.get("status") or ["pending"])[0] or "pending").strip()
@@ -1488,6 +1631,13 @@ def api_v2_tasks_refresh(_q, body):
         re_payload["reason"] = old_draft["reason"]
     if kind == "finance.update" and "number" not in re_payload and re_payload.get("bill_no"):
         re_payload["number"] = re_payload["bill_no"]
+    override = body.get("payload_override")
+    if isinstance(override, dict) and override:
+        # U4：任务中心微调草稿；零信任——一律丢弃客户端伪造的 before/risk/confirm_code/diff/令牌
+        for k, v in override.items():
+            if k in _V2_DROP_KEYS or k == "confirm_token":
+                continue
+            re_payload[k] = v
 
     erp = _erp()
     pctx = permsmod.resolve_permissions(erp=erp)
@@ -1658,6 +1808,8 @@ ROUTES = {
     ("GET", "/api/v2/tools"): api_v2_tools,
     ("POST", "/api/v2/action/resolve"): api_v2_action_resolve,
     ("POST", "/api/v2/action/commit"): api_v2_action_commit,
+    ("POST", "/api/v2/action/patch"): api_v2_action_patch,
+    ("POST", "/api/v2/action/refresh"): api_v2_action_refresh,
     ("GET", "/api/v2/tasks"): api_v2_tasks,
     ("POST", "/api/v2/tasks/run"): api_v2_tasks_run,
     ("POST", "/api/v2/tasks/dismiss"): api_v2_tasks_dismiss,
