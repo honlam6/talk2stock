@@ -2,11 +2,41 @@
 """财务域只读工具（财务单查询、客户/供应商对账单、待核销欠款单）。"""
 from .. import dbread as dbmod
 from .. import ledger as ledgermod
-from . import register_tool
+from .. import perms as permsmod
+from . import draft_result, register_tool, scoped
 
 
 def _esc(s):
     return str(s or "").replace("\\", "\\\\").replace("'", "''")
+
+
+def _unpaid_rows_scoped(ctx):
+    """未结清欠款行；受限成员走带 3 维度过滤的隔离 SQL 路径（不改 ledger 口径）。"""
+    if not scoped(ctx):
+        return ledgermod._unpaid_rows()
+    pctx = getattr(ctx, "perm_ctx", None)
+    sql = (
+        "SELECT h.id, h.sub_type, h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, "
+        "DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
+        "DATEDIFF(CURDATE(), DATE(h.oper_time)) AS age_days, "
+        f"GREATEST(({ledgermod._gross_expr('h')} + IFNULL(h.other_money,0) - IFNULL(h.deposit,0) "
+        "- ABS(IFNULL(h.change_amount,0)) - IFNULL(fin.settled,0)), 0) AS unpaid "
+        "FROM jsh_depot_head h "
+        "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
+        "LEFT JOIN ("
+        "  SELECT ai.bill_id, SUM(ABS(IFNULL(ai.each_amount,0))) AS settled "
+        "  FROM jsh_account_item ai "
+        "  JOIN jsh_account_head ah ON ah.id = ai.header_id "
+        "  WHERE ai.bill_id IS NOT NULL "
+        f"    AND IFNULL(ai.delete_flag,'0')!='1' AND {ledgermod._fin_posted_where('ah')} "
+        "  GROUP BY ai.bill_id"
+        ") fin ON fin.bill_id = h.id "
+        f"WHERE {ledgermod._posted_where('h')} AND h.sub_type IN ('采购','销售','零售')"
+        f"{permsmod.sql_depot_head_clause(pctx, 'h')}"
+        f"{permsmod.sql_customer_clause(pctx, 'h.organ_id', 'h.sub_type')} "
+        "HAVING unpaid > 0.005"
+    )
+    return dbmod._run(sql, limit=10000)["rows"]
 
 
 @register_tool(
@@ -21,8 +51,8 @@ def _esc(s):
         },
     },
     examples=["最近有哪些收款单", "查付款单记录", "本月转账记录"],
-
-    domains=['finance', 'workflow'],)
+    domains=["finance", "workflow"],
+)
 def _financial_bills(args, ctx):
     ftype = str((args or {}).get("ftype") or "").strip()
     party = str((args or {}).get("party") or "").strip()
@@ -33,6 +63,9 @@ def _financial_bills(args, ctx):
         conds.append(f"ah.type='{_esc(ftype)}'")
     if party:
         conds.append(f"s.supplier LIKE '%{_esc(party)}%'")
+    fin_clause = permsmod.sql_customer_clause(ctx.perm_ctx, "ah.organ_id", "ah.type", mode="account_head")
+    if fin_clause:
+        conds.append(fin_clause[5:] if fin_clause.startswith(" AND ") else fin_clause)
     sql = (
         "SELECT ah.id, ah.type, ah.bill_no, DATE_FORMAT(ah.bill_time,'%Y-%m-%d %H:%i') AS bill_time, "
         "IFNULL(s.supplier,'') AS party, IFNULL(a.name,'') AS account, "
@@ -63,8 +96,8 @@ def _financial_bills(args, ctx):
         "required": ["party"],
     },
     examples=["拉一份永辉超市的对账单", "和华南原料厂对账", "会员预付款余额有多少", "查客户预付款和对账单"],
-
-    domains=['finance', 'sales'],)
+    domains=["finance", "sales"],
+)
 def _party_statement(args, ctx):
     party = str((args or {}).get("party") or "").strip()
     if not party:
@@ -77,7 +110,8 @@ def _party_statement(args, ctx):
             "SELECT id, supplier, type, IFNULL(begin_need_get,0) AS begin_get, "
             "IFNULL(begin_need_pay,0) AS begin_pay, IFNULL(advance_in,0) AS advance_in "
             f"FROM jsh_supplier WHERE IFNULL(delete_flag,'0')!='1' AND tenant_id={t} "
-            f"AND supplier LIKE '%{_esc(party)}%' LIMIT 5",
+            f"AND supplier LIKE '%{_esc(party)}%'"
+            f"{permsmod.sql_customer_clause(ctx.perm_ctx, 'id', 'type', mode='supplier')} LIMIT 5",
             limit=5,
         )["rows"]
         if not sup_rows:
@@ -93,11 +127,13 @@ def _party_statement(args, ctx):
             "SELECT h.number, h.sub_type, DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS oper_date, "
             f"{ledgermod._gross_expr('h')} AS amount, ABS(IFNULL(h.change_amount,0)) AS settled_now "
             "FROM jsh_depot_head h "
-            f"WHERE {ledgermod._posted_where('h')} AND h.organ_id={oid}{date_cond} "
+            f"WHERE {ledgermod._posted_where('h')} AND h.organ_id={oid}{date_cond}"
+            f"{permsmod.sql_depot_head_clause(ctx.perm_ctx, 'h')}"
+            f"{permsmod.sql_customer_clause(ctx.perm_ctx, 'h.organ_id', 'h.sub_type')} "
             "ORDER BY h.oper_time DESC LIMIT 50",
             limit=50,
         )["rows"]
-        unpaid = [r for r in ledgermod._unpaid_rows() if int(r.get("organ_id") or 0) == oid]
+        unpaid = [r for r in _unpaid_rows_scoped(ctx) if int(r.get("organ_id") or 0) == oid]
         unpaid_total = round(sum(float(r.get("unpaid") or 0) for r in unpaid), 2)
         data = {
             "party": sp.get("supplier"), "type": sp.get("type"),
@@ -123,12 +159,12 @@ def _party_statement(args, ctx):
         },
     },
     examples=["永辉超市哪几张单没付清", "有哪些待核销的采购欠款单", "查看未结清的应收应付单据明细"],
-
-    domains=['finance'],)
+    domains=["finance"],
+)
 def _unpaid_bills(args, ctx):
     party = str((args or {}).get("party") or "").strip()
     try:
-        rows = ledgermod._unpaid_rows()
+        rows = _unpaid_rows_scoped(ctx)
         if party:
             rows = [r for r in rows if party in str(r.get("organ_name") or "")]
         tot = round(sum(float(r.get("unpaid") or 0) for r in rows), 2)
@@ -158,22 +194,14 @@ def _unpaid_bills(args, ctx):
         "required": ["ftype"],
     },
     examples=["收永辉超市货款 500 元", "给华南原料厂付 1000 元货款", "从基本户转账 2000 到微信账户", "记一笔水电费支出 300 元"],
-
-    domains=['finance'],
-    aliases=['收款', '付款', '转账', '核销'],
-    terminal_on_draft=True,)
+    domains=["finance"],
+    aliases=["收款", "付款", "转账", "核销"],
+    terminal_on_draft=True,
+)
 def _draft_finance(args, ctx):
-    from .. import actions as actmod
     from ..actions import finance as finact
     action = finact.resolve_finance_create(args or {}, ctx.erp)
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "财务单起草失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
-           "needs_user_confirm": True}
-    return obs, f"已生成财务草稿（待人工确认）：{prep['action']['summary']}。", extra
+    return draft_result(action, ctx, "财务草稿")
 
 
 @register_tool(
@@ -182,27 +210,20 @@ def _draft_finance(args, ctx):
     args_schema={
         "type": "object",
         "properties": {
-            "number": {"type": "string", "description": "财务单编号，如 SK001"},
+            "number": {"type": "string", "description": "财务单编号，如 SK001（也可用 bill_no）"},
+            "bill_no": {"type": "string", "description": "财务单编号别名，与 number 等价"},
             "changes": {"type": "object", "description": "要修改的表头字段，如 remark"},
-            "reason": {"type": "string", "description": "修改原因"},
+            "reason": {"type": "string", "description": "修改原因（必填，WP-1 已升为 HARD_REQUIRED）"},
         },
-        "required": ["number", "changes"],
+        "required": ["number", "changes", "reason"],
     },
     examples=["修改未审核收款单 SK001 的备注", "调整财务单 SK002 摘要说明", "更改草稿付款单 FK001 备注"],
-
-    domains=['finance', 'workflow'],
-    aliases=['改财务单', '修改收款单'],
-    terminal_on_draft=True,)
+    domains=["finance", "workflow"],
+    aliases=["改财务单", "修改收款单"],
+    terminal_on_draft=True,
+)
 def _draft_finance_update(args, ctx):
-    from .. import actions as actmod
     from ..actions import finance as finact
     action = finact.resolve_finance_update(args or {}, ctx.erp)
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "财务改单起草失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
-           "needs_user_confirm": True}
-    return obs, f"已生成财务改单草稿（待人工确认）：{prep['action']['summary']}。", extra
+    return draft_result(action, ctx, "财务改单草稿", obs_extra={"diff": action.get("diff") or []})
 

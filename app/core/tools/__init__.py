@@ -358,6 +358,93 @@ def to_openai_tools(specs, compact=False):
 
 
 # --------------------------------------------------------------------------
+# WP-2 T2：写工具统一返回（ClarificationRequest 包装）与 REST 权限双层过滤助手
+# --------------------------------------------------------------------------
+def draft_result(action, ctx, desc_word="草稿", obs_extra=None):
+    """写工具统一出口。
+
+    - `resolve_*` 返回 ClarificationRequest（status="needs_clarification"）时：
+      返回 `(obs, question, {"clarification": clar})`，**extra 绝不含 action_draft / confirm_token**；
+    - 正常草稿：返回 `(obs, note, {"action_draft": ..., "confirm_token": ...})`；
+    - 校验失败：返回 `(obs_with_error, None)`。
+    """
+    from .. import actions as actmod
+    if actmod.is_clarification(action):
+        clar = dict(action or {})
+        question = str(clar.get("question") or clar.get("summary") or "需要补充关键信息")
+        obs = {
+            "needs_clarification": True,
+            "status": "needs_clarification",
+            "kind": clar.get("kind") or "",
+            "question": question,
+            "missing_fields": clar.get("missing_fields") or [],
+            "candidates": clar.get("candidates") or [],
+            "suggestions": clar.get("suggestions") or [],
+        }
+        return obs, question, {"clarification": clar}
+    prep = actmod.prepare_action(
+        action, meta={"source": "omni_tool", "operator": getattr(ctx, "operator", "")},
+        perm_ctx=getattr(ctx, "perm_ctx", None),
+    )
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "起草校验失败",
+                "errors": prep.get("errors") or []}, None
+    act = prep["action"]
+    extra = {"action_draft": act, "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": act["kind"], "risk": act["risk"],
+           "summary": act["summary"], "warnings": act.get("warnings") or [],
+           "needs_user_confirm": True}
+    if obs_extra:
+        obs.update(obs_extra)
+    return obs, f"已生成{desc_word}（待人工确认）：{act['summary']}。", extra
+
+
+def clamp_rest_args(ctx, depot="", party="", is_customer=False):
+    """REST 请求前参数钳制：把仓库/往来单位名称解析成 ID 后校验是否越权。"""
+    pctx = getattr(ctx, "perm_ctx", None)
+    if pctx is None or pctx.is_admin:
+        return True, ""
+    erp = getattr(ctx, "erp", None)
+    depot_id = organ_id = None
+    if depot and erp is not None and hasattr(erp, "find_depot"):
+        try:
+            row, _ = erp.find_depot(str(depot))
+            depot_id = (row or {}).get("id")
+        except Exception:
+            depot_id = None
+    if party and erp is not None and hasattr(erp, "find_party"):
+        for ptype in (("客户", "会员") if is_customer else ("供应商", "客户", "会员")):
+            try:
+                row, _ = erp.find_party(str(party), ptype)
+            except Exception:
+                row = None
+            if row and row.get("id"):
+                organ_id = row.get("id")
+                break
+    return permsmod.check_rest_params(pctx, depot_id=depot_id, organ_id=organ_id,
+                                      is_customer=is_customer)
+
+
+def scope_rows(rows, ctx, depot_key="depotId", organ_key="organId", customer_only=False):
+    """REST 返回后行级过滤（受限成员 fail-closed：缺维度键的行一律丢弃）。"""
+    return permsmod.filter_rest_rows(rows, getattr(ctx, "perm_ctx", None),
+                                     depot_key=depot_key, organ_key=organ_key,
+                                     customer_only=customer_only)
+
+
+def aggregate_denied(ctx, what=""):
+    """聚合型接口无法按行拆分权限范围时，受限成员直接拒绝（spec §6.2b）。"""
+    return permsmod.rest_aggregate_denied(getattr(ctx, "perm_ctx", None), what)
+
+
+def scoped(ctx):
+    """当前上下文是否受仓库/客户行级数据权限限制。"""
+    pctx = getattr(ctx, "perm_ctx", None)
+    return bool(pctx is not None and not pctx.is_admin
+                and (pctx.depot_flag or pctx.customer_flag))
+
+
+# --------------------------------------------------------------------------
 # Mode A 单域逃生出口（spec/multi-agent-runtime.md §2.1；签名由 WP-1 K0 冻结）
 # --------------------------------------------------------------------------
 def escalate_routing(reason, suggested_domains=None, ctx=None):

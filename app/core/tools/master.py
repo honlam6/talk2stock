@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """主数据域只读工具。"""
-from . import register_tool
+from . import draft_result, register_tool, scope_rows
 
 
 @register_tool(
@@ -15,8 +15,8 @@ from . import register_tool
         "required": ["entity"],
     },
     examples=["查一下所有仓库列表", "有哪些经手人", "找名称里带可乐的商品", "查找客户信息", "查询零售客户档案", "查会员信息"],
-
-    domains=['master'],)
+    domains=["master"],
+)
 def _master_search(args, ctx):
     ent = str((args or {}).get("entity") or "material").strip().lower()
     kw = str((args or {}).get("keyword") or "").strip().lower()
@@ -50,10 +50,16 @@ def _master_search(args, ctx):
         key_fields = ("name", "type")
     elif ent in ("unit", "单位"):
         rows = erp.units() or []
-        key_fields = ("name",)
+        key_fields = ("name",
+)
     else:
         return {"error": f"不支持的主数据类型：{ent}"}, None
 
+    # T2⑤：主数据行级权限 —— 客户/会员按客户白名单、仓库按仓库白名单过滤
+    if ent in ("customer", "客户", "member", "会员"):
+        rows = scope_rows(rows, ctx, depot_key=None, organ_key="id", customer_only=True)
+    elif ent in ("depot", "仓库"):
+        rows = scope_rows(rows, ctx, depot_key="id", organ_key=None)
     if kw:
         rows = [r for r in rows if any(kw in str(r.get(f) or "").lower() for f in key_fields)]
     slim = []
@@ -74,21 +80,14 @@ def _master_search(args, ctx):
         "required": ["entity", "fields"],
     },
     examples=["新建一个客户叫天河商贸", "添加一个新仓库叫冷链仓", "新建商品雪碧 330ml"],
-
-    domains=['master'],
-    aliases=['建档', '新增档案'],
-    terminal_on_draft=True,)
+    domains=["master"],
+    aliases=["建档", "新增档案"],
+    terminal_on_draft=True,
+)
 def _draft_master_create(args, ctx):
-    from .. import actions as actmod
     from ..actions import master as mact
     action = mact.resolve_master_create(args or {}, ctx.erp)
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "新建主数据起草失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "needs_user_confirm": True}
-    return obs, f"已生成主数据草稿（待人工确认）：{prep['action']['summary']}。", extra
+    return draft_result(action, ctx, "主数据草稿")
 
 
 @register_tool(
@@ -98,29 +97,22 @@ def _draft_master_create(args, ctx):
         "type": "object",
         "properties": {
             "entity": {"type": "string", "description": "material|supplier|depot|account|person|in_out_item|unit|category"},
-            "id": {"type": "integer", "description": "档案 ID"},
+            "id": {"type": "integer", "description": "档案 ID（与 name 二选一；不确定 ID 时直接传 name，禁止先跑 SQL 查 ID）"},
+            "name": {"type": "string", "description": "档案名称（与 id 二选一，自动解析；同名多条会返回澄清候选）"},
             "changes": {"type": "object", "description": "需要修改的字段键值对"},
-            "reason": {"type": "string", "description": "变更原因"},
+            "reason": {"type": "string", "description": "变更原因（必填，WP-1 已升为 HARD_REQUIRED）"},
         },
-        "required": ["entity", "id", "changes"],
+        "required": ["entity", "changes", "reason"],
     },
     examples=["把可乐的备注改一下", "修改永辉超市的联系电话", "更新供应商档案的联系人信息"],
-
-    domains=['master'],
-    aliases=['改为', '改成', '修改档案', '更新档案', '地址', '联系电话'],
-    terminal_on_draft=True,)
+    domains=["master"],
+    aliases=["改为", "改成", "修改档案", "更新档案", "地址", "联系电话"],
+    terminal_on_draft=True,
+)
 def _draft_master_update(args, ctx):
-    from .. import actions as actmod
     from ..actions import master as mact
     action = mact.resolve_master_update(args or {}, ctx.erp)
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "主数据修改起草失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
-           "needs_user_confirm": True}
-    return obs, f"已生成修改草稿（待人工确认）：{prep['action']['summary']}。", extra
+    return draft_result(action, ctx, "主数据修改草稿", obs_extra={"diff": action.get("diff") or []})
 
 
 @register_tool(
@@ -130,27 +122,20 @@ def _draft_master_update(args, ctx):
         "type": "object",
         "properties": {
             "entity": {"type": "string", "description": "material|supplier|depot|account|person|in_out_item|unit"},
-            "id": {"type": "integer", "description": "档案 ID"},
+            "id": {"type": "integer", "description": "档案 ID（与 name 二选一；不确定 ID 时直接传 name）"},
+            "name": {"type": "string", "description": "档案名称（与 id 二选一，自动解析；同名多条会返回澄清候选）"},
             "enabled": {"type": "boolean", "description": "true 启用 / false 停用"},
-            "reason": {"type": "string", "description": "变更原因"},
+            "reason": {"type": "string", "description": "变更原因（必填，WP-1 已升为 HARD_REQUIRED）"},
         },
-        "required": ["entity", "id", "enabled"],
+        "required": ["entity", "enabled", "reason"],
     },
     examples=["停用老仓库", "重新启用某个停用的客户档案", "把不再合作的供应商档案停用"],
-
-    domains=['master'],
-    aliases=['停用', '启用', '关停'],
-    terminal_on_draft=True,)
+    domains=["master"],
+    aliases=["停用", "启用", "关停"],
+    terminal_on_draft=True,
+)
 def _draft_master_toggle(args, ctx):
-    from .. import actions as actmod
     from ..actions import master as mact
     action = mact.resolve_master_toggle(args or {}, ctx.erp)
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "主数据启停起草失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "diff": prep["action"]["diff"],
-           "needs_user_confirm": True}
-    return obs, f"已生成启停草稿（待人工确认）：{prep['action']['summary']}。", extra
+    return draft_result(action, ctx, "主数据启停草稿", obs_extra={"diff": action.get("diff") or []})
 

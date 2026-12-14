@@ -2,7 +2,8 @@
 """销售与零售域只读工具。"""
 from .. import dbread as dbmod
 from .. import ledger as ledgermod
-from . import register_tool
+from .. import perms as permsmod
+from . import draft_result, register_tool, scope_rows, scoped
 
 
 def _esc(s):
@@ -21,8 +22,8 @@ def _esc(s):
         },
     },
     examples=["有哪些未发货的销售订单", "查永辉的销售订单", "查看已审核销售订单列表"],
-
-    domains=['sales', 'workflow'],)
+    domains=["sales", "workflow"],
+)
 def _sales_orders(args, ctx):
     party = str((args or {}).get("party") or "").strip()
     status = str((args or {}).get("status") or "").strip()
@@ -33,6 +34,11 @@ def _sales_orders(args, ctx):
         conds.append(f"s.supplier LIKE '%{_esc(party)}%'")
     if status in ("0", "1", "2", "3"):
         conds.append(f"h.status='{status}'")
+    # T2④：仓库维度（表头 EXISTS 明细）+ 客户维度（销售订单恒为客户单）
+    for clause in (permsmod.sql_depot_head_clause(ctx.perm_ctx, "h"),
+                   permsmod.sql_customer_clause(ctx.perm_ctx, "h.organ_id", "h.sub_type")):
+        if clause:
+            conds.append(clause[5:] if clause.startswith(" AND ") else clause)
     sql = (
         "SELECT h.id, h.number, DATE_FORMAT(h.oper_time,'%Y-%m-%d %H:%i') AS oper_time, "
         "IFNULL(s.supplier,'') AS customer, ABS(IFNULL(h.total_price,0)) AS amount, "
@@ -44,10 +50,17 @@ def _sales_orders(args, ctx):
         rows = dbmod._run(sql, limit=limit)["rows"]
         return {"count": len(rows), "orders": rows}, f"查到 {len(rows)} 张销售订单。"
     except Exception:
+        # X04：REST 降级必须先过行级过滤（仓库 + 客户双维度）
         erp = ctx.erp
         if erp is not None and hasattr(erp, "bills"):
             rows = erp.bills(btype="其它", sub_type="销售订单", page_size=limit) or []
-            out = [r for r in rows if (not party or party in str(r.get("organName") or "")) and (not status or str(r.get("status")) == status)]
+            out = [r for r in rows if (not party or party in str(r.get("organName") or ""))
+                   and (not status or str(r.get("status")) == status)]
+            if scoped(ctx):
+                kept = scope_rows(out, ctx, depot_key="depotId", organ_key="organId")
+                if out and not kept:
+                    return {"error": "当前账号受仓库/客户数据权限限制，REST 降级路径无法按行校验归属，已拒绝返回"}, None
+                out = kept
             return {"count": len(out[:limit]), "orders": out[:limit]}, f"查到 {len(out[:limit])} 张销售订单。"
         return {"error": "无法查询销售订单"}, None
 
@@ -63,8 +76,8 @@ def _sales_orders(args, ctx):
         },
     },
     examples=["本月零售卖了多少钱", "零售退货有多少", "会员零售消费记录"],
-
-    domains=['retail', 'sales', 'report'],)
+    domains=["retail", "sales", "report"],
+)
 def _retail_summary(args, ctx):
     month = str((args or {}).get("month") or "").strip()
     member = str((args or {}).get("member") or "").strip()
@@ -73,6 +86,11 @@ def _retail_summary(args, ctx):
         cond.append(f"DATE_FORMAT(h.oper_time,'%Y-%m')='{_esc(month)}'")
     if member:
         cond.append(f"s.supplier LIKE '%{_esc(member)}%'")
+    # T2④：零售/零售退货恒为客户单，仓库与客户两个维度都要约束
+    for clause in (permsmod.sql_depot_head_clause(ctx.perm_ctx, "h"),
+                   permsmod.sql_customer_clause(ctx.perm_ctx, "h.organ_id", "h.sub_type")):
+        if clause:
+            cond.append(clause[5:] if clause.startswith(" AND ") else clause)
     sql = (
         "SELECT h.sub_type, COUNT(*) AS bill_count, "
         f"SUM({ledgermod._gross_expr('h')}) AS amount "
@@ -98,7 +116,7 @@ def _retail_summary(args, ctx):
 
 @register_tool(
     name="draft_sales_order", domain="sales", risk="L1", read_only=False,
-    desc="起草销售订单、零售出库单或零售退货单（支持订单转销售出库 link_number；只出预览绝不写库）",
+    desc="起草销售订单、零售出库单或零售退货单（只出预览绝不写库）",
     args_schema={
         "type": "object",
         "properties": {
@@ -119,25 +137,16 @@ def _retail_summary(args, ctx):
         "给永辉下销售订单 100 瓶可乐",
         "会员张三零售购买 2 瓶可乐，微信账户收款",
         "开一张零售退货单，会员退回 1 瓶矿泉水",
-        "按销售订单 XSDD001 转销售出库",
     ],
-
-    domains=['sales'],
-    aliases=['下达订单', '开单', '卖货', '销售单'],
-    terminal_on_draft=True,)
+    domains=["sales"],
+    aliases=["下达订单", "开单", "卖货", "销售单"],
+    terminal_on_draft=True,
+)
 def _draft_sales_order(args, ctx):
-    from .. import actions as actmod
     from ..actions import bill as billact
     p = dict(args or {})
     if p.get("biz") not in ("sale_order", "retail_out", "retail_back", "sale_out"):
         p["biz"] = "sale_order"
     action = billact.resolve_bill_create(p, ctx.erp)
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "起草校验失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
-           "needs_user_confirm": True}
-    return obs, f"已生成草稿（待人工确认）：{prep['action']['summary']}。", extra
+    return draft_result(action, ctx, "销售草稿")
 
