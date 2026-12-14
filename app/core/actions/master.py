@@ -7,7 +7,7 @@ K1：所有用户字段必须先过 `schema.normalize_master_fields()`（Java ca
 from ..erp import get_client
 from .base import compute_diff, make_action_draft, master_before_snapshot
 from .resolver import master_clarification, resolve_master_target
-from .schema import ENTITY_LABELS, MASTER_FIELD_SCHEMAS, normalize_master_fields
+from .schema import ENTITY_LABELS, normalize_master_fields
 
 
 def _l3_confirm_code(norm):

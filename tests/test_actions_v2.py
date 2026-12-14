@@ -1068,5 +1068,31 @@ class TestOfficialReportK6(unittest.TestCase):
         self.assertNotIn("mpList", urls[0])
 
 
+class TestKernelContractConformance(unittest.TestCase):
+    """WP-1 收口：内核实现必须与 K0 冻结签名/契约一致，防止跨包接口漂移。"""
+
+    def test_patch_action_matches_frozen_signature(self):
+        from core import contracts as cmod
+        self.assertTrue(cmod.assert_signature(actmod.patch_action, "patch_action"))
+        self.assertTrue(cmod.assert_signature(actmod.merge_concurrent_ops,
+                                              cmod.inspect.Signature([
+                                                  cmod.inspect.Parameter("action", cmod.inspect.Parameter.POSITIONAL_OR_KEYWORD),
+                                                  cmod.inspect.Parameter("live_before", cmod.inspect.Parameter.POSITIONAL_OR_KEYWORD),
+                                              ])))
+
+    def test_resolve_action_returns_contract_shapes(self):
+        from core import contracts as cmod
+        clar = actmod.resolve_action("bill.create", {"biz": "purchase_order", "items": []}, erp=_FakeOmniErp())
+        self.assertTrue(cmod.is_clarification(clar))
+        self.assertEqual(cmod.ClarificationRequest.from_dict(clar).validate(), [])
+        draft = actmod.resolve_action("bill.create", {
+            "biz": "purchase_in", "party": "永辉超市", "depot": "原料仓",
+            "items": [{"name": "可乐", "qty": 2, "price": 5}],
+        }, erp=_FakeOmniErp())
+        self.assertFalse(cmod.is_clarification(draft))
+        self.assertEqual(cmod.ActionDraftV2.from_dict(draft).validate(), [])
+        self.assertTrue(draft["semantic_key"].startswith("bill.create:purchase_in"))
+
+
 if __name__ == "__main__":
     unittest.main()
