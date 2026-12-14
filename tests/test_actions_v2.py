@@ -522,5 +522,147 @@ class TestContractsK0(unittest.TestCase):
             cmod.assert_signature(drifted, "patch_action")
 
 
+class _MasterFakeErp(object):
+    """K1 主数据白名单测试专用假 ERP（不碰真实 ERP / DB）。"""
+
+    def __init__(self):
+        self.masters = {
+            "supplier": {5: {"id": 5, "supplier": "永辉超市", "type": "客户",
+                             "phoneNum": "13800000000", "telephone": "020-8888",
+                             "description": "老客户", "enabled": True,
+                             "allNeedGet": 100, "beginNeedGet": 0}},
+            "depot": {3: {"id": 3, "name": "退货仓", "address": "旧地址", "enabled": True}},
+            "account": {25: {"id": 25, "name": "基本户", "currentAmount": 5000,
+                             "initialAmount": 1000, "enabled": True}},
+            "material": {7: {"id": 7, "name": "可乐", "unit": "瓶", "unitId": 99,
+                             "enableSerialNumber": "0", "enableBatchNumber": "0",
+                             "meList": [
+                                 {"barCode": "B1", "commodityUnit": "瓶", "purchaseDecimal": "2",
+                                  "commodityDecimal": "3", "wholesaleDecimal": "2.5",
+                                  "lowDecimal": "2", "defaultFlag": "1"},
+                                 {"barCode": "B2", "commodityUnit": "箱", "purchaseDecimal": "24",
+                                  "commodityDecimal": "36", "wholesaleDecimal": "30",
+                                  "lowDecimal": "24", "defaultFlag": "0"},
+                             ]}},
+        }
+        self.stock_value = 0
+        self.flow_count = 0
+        self.updated = []
+
+    def master_get(self, ent, rid):
+        row = (self.masters.get(ent) or {}).get(int(rid))
+        return dict(row) if row else None
+
+    def master_update(self, ent, body):
+        self.updated.append((ent, body))
+        return {"ok": True, "entity": ent, "id": body.get("id")}
+
+    def stock(self, mid, did=None):
+        return self.stock_value
+
+    def material_flow_count(self, mid):
+        return self.flow_count
+
+
+class TestMasterSchemaK1(unittest.TestCase):
+    """K1：8 大主数据 Java 字段白名单、别名规范化、只读/未知拦截与 L3 升级。"""
+
+    def setUp(self):
+        self.erp = _MasterFakeErp()
+
+    def _update(self, entity, rid, changes, **extra):
+        payload = {"entity": entity, "id": rid, "changes": changes, "reason": "测试变更"}
+        payload.update(extra)
+        return actmod.resolve_action("master.update", payload, erp=self.erp)
+
+    def test_w5_061_alias_normalization_to_java_camel_case(self):
+        """w5_061：snake_case / 中文别名必须规范化为真实 Java 字段，杜绝静默假成功。"""
+        act = self._update("supplier", 5, {
+            "phone_num": "13900139000", "联系电话": "020-9999", "remark": "新备注",
+        })
+        self.assertEqual(act["errors"], [], act["errors"])
+        fields = act["payload"]["fields"]
+        self.assertEqual(fields["phoneNum"], "13900139000")
+        self.assertEqual(fields["telephone"], "020-9999")
+        self.assertEqual(fields["description"], "新备注")
+        self.assertNotIn("phone_num", fields)
+        changed = {d["field"] for d in act["diff"]}
+        self.assertEqual(changed, {"phoneNum", "telephone", "description"})
+
+    def test_readonly_and_unknown_fields_hard_rejected(self):
+        """B01/B02：只读汇总字段与未知字段必须硬拦截，不得生成可提交草稿。"""
+        ro = self._update("account", 25, {"currentAmount": 99999})
+        self.assertTrue(any("只读" in e for e in ro["errors"]), ro["errors"])
+        sup = self._update("supplier", 5, {"allNeedGet": 0})
+        self.assertTrue(any("只读" in e for e in sup["errors"]), sup["errors"])
+        unknown = self._update("supplier", 5, {"phone_num_x": "1"})
+        self.assertTrue(any("不支持字段" in e for e in unknown["errors"]), unknown["errors"])
+        sys_field = self._update("supplier", 5, {"tenantId": 63})
+        self.assertTrue(any("系统字段" in e for e in sys_field["errors"]), sys_field["errors"])
+
+    def test_initial_amount_fields_auto_escalate_to_l3(self):
+        """B03：期初余额类字段自动升 L3，并强制 confirm_code。"""
+        acc = self._update("account", 25, {"initial_amount": 2000})
+        self.assertEqual(acc["errors"], [], acc["errors"])
+        self.assertEqual(acc["risk"], "L3")
+        self.assertEqual(acc["confirm_code"], "initialAmount")
+        self.assertEqual(acc["payload"]["fields"]["initialAmount"], 2000)
+
+        sup = self._update("supplier", 5, {"beginNeedGet": 500})
+        self.assertEqual(sup["risk"], "L3")
+        self.assertEqual(sup["confirm_code"], "beginNeedGet")
+
+    def test_multi_unit_price_change_requires_unit_or_barcode(self):
+        """B11：多单位商品改价缺 unit/barCode 必须澄清，严禁静默写默认行。"""
+        act = self._update("material", 7, {"进价": "25"})
+        self.assertEqual(act.get("status"), "needs_clarification")
+        self.assertEqual(act.get("confirm_token"), "")
+        self.assertIsNone(act.get("before"))
+        opts = act["candidates"][0]["options"]
+        self.assertEqual({o["unit"] for o in opts}, {"瓶", "箱"})
+
+        ok = self._update("material", 7, {"purchase_price": "25", "unit": "箱"})
+        self.assertEqual(ok["errors"], [], ok["errors"])
+        me = ok["payload"]["fields"]["meList"]
+        self.assertEqual(me[1]["purchaseDecimal"], "25")
+        self.assertEqual(me[0]["purchaseDecimal"], "2")     # 瓶价未被污染
+        self.assertNotIn("unit", {d["field"] for d in ok["diff"]})   # 定位符不写回主表
+
+    def test_serial_batch_unit_guard_rejects_with_flow_and_escalates_when_clean(self):
+        """B11：有库存/流水硬拒；零库存零流水自动升 L3。"""
+        self.erp.stock_value = 12
+        self.erp.flow_count = 3
+        blocked = self._update("material", 7, {"enableSerialNumber": "1"})
+        self.assertTrue(any("禁止修改" in e for e in blocked["errors"]), blocked["errors"])
+
+        self.erp.stock_value = 0
+        self.erp.flow_count = 0
+        clean = self._update("material", 7, {"enableBatchNumber": "1"})
+        self.assertEqual(clean["errors"], [], clean["errors"])
+        self.assertEqual(clean["risk"], "L3")
+        self.assertIn("enableBatchNumber", clean["confirm_code"])
+
+    def test_depot_name_over_20_chars_rejected(self):
+        """B04：仓库名超过 20 字符在 resolve 阶段直接拦截。"""
+        bad = self._update("depot", 3, {"name": "超长仓库名称一二三四五六七八九十甲乙丙丁戊"})
+        self.assertTrue(any("20" in e for e in bad["errors"]), bad["errors"])
+        good = self._update("depot", 3, {"地址": "天河路88号"})
+        self.assertEqual(good["errors"], [], good["errors"])
+        self.assertEqual(good["payload"]["fields"]["address"], "天河路88号")
+
+    def test_master_create_normalizes_and_rejects_unknown(self):
+        act = actmod.resolve_action("master.create", {
+            "entity": "supplier", "fields": {"name": "天河商贸", "type": "客户", "phone_num": "13800001111"},
+        }, erp=self.erp)
+        self.assertEqual(act["errors"], [], act["errors"])
+        self.assertEqual(act["payload"]["fields"]["supplier"], "天河商贸")
+        self.assertEqual(act["payload"]["fields"]["phoneNum"], "13800001111")
+
+        bad = actmod.resolve_action("master.create", {
+            "entity": "depot", "fields": {"name": "冷链仓", "未知字段": 1},
+        }, erp=self.erp)
+        self.assertTrue(any("不支持字段" in e for e in bad["errors"]), bad["errors"])
+
+
 if __name__ == "__main__":
     unittest.main()
