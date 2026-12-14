@@ -470,12 +470,15 @@
         return {ok: true};
       },
       buildCommitRequest: function (i) {
+        /* 提交必须原样回传服务端签发的那份草稿：Gate v2 令牌绑定 digest_of(action_draft)，
+           任何字段增删都会导致「内容被篡改」而拒签（fail-closed）。
+           零信任只作用于 patch/refresh 入参（服务端一律重算 risk/before/confirm_code）。 */
         var s = slot(i);
         if (!s) { return null; }
         var gate = api.canCommit(i);
         if (!gate.ok) { return {error: gate.reason}; }
         return {
-          action: stripZeroTrust(s.action_draft),
+          action: clone(s.action_draft),
           confirm_token: s.confirm_token,
           confirm_code: str(s.confirm_code)
         };

@@ -40,6 +40,8 @@
 </div>
 
 <script src="/common.js"></script>
+<script src="/action_editor_core.js"></script>
+<script src="/action_editor.js"></script>
 <script>
 shell('/tasks');
 $('#ph').innerHTML = pageHead('TASKS', '任务中心', '主动巡检队列 · 待确认操作 · 事件与通知');
@@ -179,7 +181,54 @@ function renderTasks(tasks) {
           await loadAll();
         } catch (e) { toast(e.message, 'bad'); }
       };
-      bar.append(okBtn, disBtn);
+      // U4：编辑草稿（微调后以 payload_override 重新签发；风控升 L3 时动态出现确认码）
+      const editBtn = document.createElement('button');
+      editBtn.className = 'btn btn-sm btn-ghost';
+      editBtn.textContent = '编辑草稿';
+      editBtn.setAttribute('aria-label', '编辑该任务的草稿');
+      const host = document.createElement('div');
+      host.className = 'ae-host';
+      host.hidden = true;
+      let ed = null;
+      editBtn.onclick = () => {
+        if (ed) {
+          host.hidden = !host.hidden;
+          editBtn.textContent = host.hidden ? '编辑草稿' : '收起编辑';
+          return;
+        }
+        if (!(a.kind && window.ActionEditorCore && ActionEditorCore.ACTION_KINDS.indexOf(a.kind) >= 0)) {
+          toast('该任务草稿类型暂不支持可视化编辑', 'warn');
+          return;
+        }
+        host.hidden = false;
+        editBtn.textContent = '收起编辑';
+        ed = ActionEditor.mount(host, {
+          slots: [{slot_index: 0, kind: a.kind, domain: a.domain || '', status: 'draft', action_draft: a}],
+          onPatch: req => api('/api/v2/tasks/refresh', {
+            method: 'POST', body: {task_id: t.task_id, payload_override: req.edits},
+          }).then(rf => {
+            if (!rf || !rf.ok) return {ok: false, message: (rf && rf.message) || '刷新任务失败'};
+            const nd = (rf.task && rf.task.action_draft) || a;
+            if (rf.changed && rf.changed.length) toast('已按修改重新签发，' + rf.changed.length + ' 项有变化', 'warn');
+            return {ok: true, status: 'patched', action: nd, confirm_token: rf.confirm_token || ''};
+          }),
+          onRefresh: req => api('/api/v2/tasks/refresh', {method: 'POST', body: {task_id: t.task_id}}).then(rf => {
+            if (!rf || !rf.ok) return {ok: false, message: (rf && rf.message) || '刷新任务失败'};
+            return {ok: true, merge_status: 'no_concurrent_change',
+                    action: (rf.task && rf.task.action_draft) || a, confirm_token: rf.confirm_token || ''};
+          }),
+          onCommit: req => api('/api/v2/action/commit', {
+            method: 'POST',
+            body: {action: req.action, confirm_token: req.confirm_token, confirm_code: req.confirm_code,
+                   task_id: t.task_id, source: 'tasks_ui'},
+          }).then(r => {
+            if (r && r.ok) { toast('任务已执行成功', 'ok'); setTimeout(() => loadAll(), 500); }
+            return r;
+          }),
+        });
+      };
+      bar.append(editBtn, okBtn, disBtn);
+      card.appendChild(host);
       card.appendChild(diffBox);
       card.appendChild(bar);
     }

@@ -196,14 +196,27 @@ C.ACTION_KINDS.forEach(function (kind) {
     var s = storeWith(kind);
     eq(s.buildCommitRequest(0), {error: 'no_token'});
   });
-  test(kind + ' · buildCommitRequest 不回传 before/risk/diff', function () {
+  test(kind + ' · buildCommitRequest 原样回传已签发草稿（令牌绑定摘要）', function () {
     var s = storeWith(kind, {risk: 'L1'});
     s.slot(0).confirm_token = 'T';
     var req = s.buildCommitRequest(0);
-    ['before', 'risk', 'diff', 'confirm_token'].forEach(function (k) {
-      notOk(Object.prototype.hasOwnProperty.call(req.action, k), 'leaked ' + k);
-    });
+    eq(req.action, s.slot(0).action_draft);          // 摘要必须一致，否则 Gate 判「被篡改」
     eq(req.confirm_token, 'T');
+  });
+  test(kind + ' · buildCommitRequest 不把令牌塞进 action（令牌单独传递）', function () {
+    var s = storeWith(kind, {risk: 'L1'});
+    s.slot(0).confirm_token = 'T';
+    s.slot(0).action_draft = Object.assign({}, s.slot(0).action_draft, {confirm_token: ''});
+    var req = s.buildCommitRequest(0);
+    eq(req.action.confirm_token, '');
+    eq(req.confirm_token, 'T');
+  });
+  test(kind + ' · patch/refresh 请求才是零信任剥离', function () {
+    var s = storeWith(kind);
+    var pr = s.buildPatchRequest(0);
+    ['before', 'risk', 'confirm_code', 'diff', 'confirm_token'].forEach(function (k) {
+      notOk(Object.prototype.hasOwnProperty.call(pr.action, k), 'patch leaked ' + k);
+    });
   });
   test(kind + ' · markCommitted 清空令牌', function () {
     var s = storeWith(kind);
