@@ -1,7 +1,8 @@
 # Talk2Stock 架构决策记录（ADR）
 
-> 本文件记录 Agent 升级批次（feature/agent-loop，2026-10）的关键架构决策：
-> 每条含背景、备选方案、取舍理由、被否决的原因。配套的运行时失败证据见
+> 本文件记录 Talk2Stock Agent 从 v5 到 Omni v6 的关键架构决策：每条含背景、
+> 决策、取舍理由与落地代码位置。v6 收口范围：ADR-18~22 修订、ADR-24~29 新增；
+> ADR-17/23 的 v6 增量只做最小补充。配套运行时证据见
 > `docs/失败案例与迭代证据-agent升级.md`。
 
 ---
@@ -320,54 +321,83 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 
 ---
 
-## ADR-17 · 声明式工具注册表替代硬编码字典（2026-12，Omni v5）
+## ADR-17 · 声明式工具注册表替代硬编码字典（2026-12，Omni v5 起；v6 沿用）
 
-**背景**：原 `ask._tools()` 在单函数内硬编码 17 个工具，随着扩展至采购/销售/零售/仓储/财务/主数据/报表/单据流转全业务域（40+ 工具），硬编码字典无法支持权限裁剪、结构化 Schema 与启动自检。
+**背景**：原 `ask._tools()` 在单函数内硬编码 17 个工具，随着扩展至采购/销售/零售/仓储/财务/主数据/报表/单据流转全业务域，硬编码字典无法支持权限裁剪、结构化 Schema 与启动自检。
 
-**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / desc / args_schema / risk / permission / read_only / core / examples`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。
+**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / domains / desc / args_schema / risk / permission / read_only / mutates / core / compact_schema / terminal_on_draft / examples / aliases`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。v5 为 53 个工具，v6 扩展为 **54 个工具**（含 `escalate_routing` 与默认禁用的自由 SQL 工具）。
 
-## ADR-18 · BM25 动态工具检索路由（2026-12，Omni v5，WP-D 修订）
+**落地代码**：`app/core/tools/__init__.py`（`ToolRegistry` / `ToolSpec` / `register_tool` / `self_check`）、`app/core/contracts.py`（`ToolMeta`）。
 
-**背景**：全量工具扩展至 53 个后，若全量塞入或按域整域倾倒/低分补位，会导致无关工具挤占提示词上下文、升高 token 成本并拉低首选工具准确率。
+## ADR-18 · 分层域路由替代扁平 BM25（2026-12，Omni v6，重大修订）
 
-**决策**：沿用纯标准库 `retrieve.BM25`（与 ADR-3 同一零依赖路线）对工具元数据（`name + domain + desc + examples`，每个工具不少于 3 条示例）建立索引：
-1. **固定核心 + 分数阈值截断**：每轮注入权限允许的 `core=True` 核心工具，其余仅纳入 BM25 命中且得分 `>= 0.35 × 最高分` 的工具，**不整域全塞、不补位填充**（无关问句只返回核心工具）；
-2. **写意图门控**：风险等级为 `L1/L2/L3` 的写工具仅在问句命中写意图正则且 BM25 命中时注入，纯查询问句不注入写工具；
-3. **单域快路径全表检索 + 上限收敛**：单域快路径跨全量权限内工具走纯 BM25（避免关键词误判单域漏工具），多域子 Agent 按域白名单过滤；默认注入上限 `omni.max_tools_injected = 12`（实测 94 条问答纯 BM25 召回 100.0%、平均注入 9.38 个）。
+**背景**：v5 将全量工具塞入扁平 BM25 检索，并以 `core=True` 固定核心工具、用写意图正则门控写工具。工具扩展到 54 个后，这会让无关工具挤占上下文、把写工具误杀或误放，也无法保证域内全量召回。
 
-## ADR-19 · L0–L4 风险分级写入边界（2026-12，Omni v5，修订 ADR-10，WP-A 加固）
+**决策**：
+1. **专家域全量注入**：`ToolRegistry.for_domain()` 按 `ToolSpec.domains` 返回该域权限允许的全部工具；`include_writes=False` 时只返回 L0 只读工具；`retail` 归一化为 `sales`。Mode A 单域专家默认挂载轻量 `escalate_routing` 逃生工具。
+2. **BM25 仅作未知域兜底**：`ToolRegistry.route()` 只服务 `core` / 未识别域；保留 BM25 分数阈值（最高分 × 0.35），不再整域倾倒、不补位填充；无关问句只回落只读核心工具。
+3. **禁止写意图正则门控**：工具可见性只由域归属、`step.mode` 与 `check_tool_allowed` 决定，不再按问句关键词屏蔽写工具（AGENTS R11）。
+4. **消除 core 占坑**：`route()` 只把只读 `core` 工具作为安全网放在 BM25 命中之后；`internal` 元工具不占检索槽位；`omni.max_tools_injected` 默认 12（上限 32）。
+5. **域档案一致性**：`profiles.py` 的 `write_tools` 白名单与 `ToolSpec.domains` 一致，启动/单测可校验越界写工具；`_filter_domain_specs` 在子 Agent 启动前再次剔除越界写工具。
 
-**背景**：ADR-10 将写权限冻结在「仅新建 6 类出入库草稿」，无法覆盖请购/订单/调拨/组装拆卸/盘点/财务收付款/核销/主数据维护/审核与作废等 ERP 全场景；同时放开变更/作废必须堵住 TOCTOU 乐观锁绕过、批量放大、无鉴权越权等缺口。
+**落地代码**：`app/core/tools/__init__.py`（`route` / `for_domain` / `self_check`）、`app/core/agents/router.py`（`classify_fast` / `route_request` / `reroute_after_escalation`）、`app/core/agents/profiles.py`（`DOMAIN_PROFILES` / `validate_profiles`）、`app/core/agents/__init__.py`（`_select_specs` / `_filter_domain_specs`）。
 
-**决策**：引入 5 级写风险边界与默认最小权限：
-- **默认最小权限**：`omni.write_levels` 默认仅开放 `["L1"]`，`omni.allow_l3_admin` 默认 `False`；L2/L3 须由管理员在设置页明确开启；
-- **L0 只读**：查询、报表、导出、诊断（数字接地校验，含已执行工具错误观察）；
-- **L1 新建**：15 类出入库/盘点单、6 类财务单、新建主数据（人工确认卡 + 一次性令牌）；
-- **L2 变更**：审核/反审核、强制结案、修改未审核单、改/启停主数据——强制附带非空 `before` 快照、`diff`、原因与**动作级按钮权限白名单**（`ACTION_BTN_REQUIRED`，如审核验按钮 `2`、反审核验按钮 `7`、改单验按钮 `1`，未登记 `kind` 一律拒绝）；提交时执行 **fail-closed 乐观锁**：现查 ERP 异常（`live_before is None`）或 `before_hash` 为空/不一致时**在消费 nonce 前直接拒绝**；
-- **L3 高危与批量升级**：删除/作废未审核单据，或批量操作（审核/反审核/结案/作废）影响记录数超过 `batch_confirm_threshold`（默认 5，硬上限 50）时自动升级为 L3（确认码 `"批量{n}条"`）；L3 必须满足**已登录且经鉴权的管理员**（无鉴权模式默认使用 `login="__noauth__"` 并拒绝 L3，除非服务端配置文件显式 `allow_l3_without_auth=True`，且不暴露在 `/api/config/omni` 白名单中）+ 逐字 `confirm_code` + fail-closed 乐观锁；附带 `reverse_hint` 明确告知 jshERP 逻辑删除无 REST 恢复接口；
-- **L4 禁止**：用户/角色/租户/密码/系统配置写入、物理删表、绕过审核，工具层禁止注册并在入口正则硬拒绝。
+## ADR-19 · L0–L4 风险分级写入边界（2026-12，Omni v5；v6 增量强化）
 
-## ADR-20 · 通用 ActionDraft 与 Gate v2 契约（2026-12，Omni v5）
+**背景**：ADR-10 仅覆盖新建草稿，无法承载票据修改、审核、作废、主数据维护与批量操作；v6 又发现期初余额、只读汇总字段、商品序列号/批次/单位组与多单位改价可被静默篡改。
 
-**背景**：原有 `draft.py` / `gate.py` 仅针对出入库单据结构，无法承载财务单、主数据修改、审核或作废操作。
+**决策**：
+- **默认最小权限**：`omni.write_levels` 默认仅 `["L1"]`，`omni.allow_l3_admin=False`；L2/L3 必须由管理员显式开启。
+- **L0 只读**：查询、报表、导出、诊断；所有数字必须过 `numeric_grounded` 数字接地校验，错误观察也要进入审计轨迹。
+- **L1 新建**：15 类出入库/盘点单、6 类财务单与主数据新建；只能产出待确认草稿，经人工确认卡 + Gate v2 一次性令牌写入。
+- **L2 变更**：审核/反审核、强制结案、修改未审核单、修改/启停主数据；必须有非空 `before` 快照、`diff`、原因与动作级按钮权限（`ACTION_BTN_REQUIRED`）；提交时 fail-closed 现查 `live_before`，异常或哈希不一致在消费 nonce 前拒绝。
+- **L3 高危与敏感升级**：作废/逻辑删除未审核单，或批量操作影响记录数超过阈值（默认 5，硬上限 50）自动升级 L3；`initialAmount`、`beginNeedGet`、`beginNeedPay` 修改自动升 L3；商品 `enableSerialNumber` / `enableBatchNumber` / `unitId` 修改前查库存与流水，有库存/流水硬拒，零库存零流水升 L3。L3 仅限已登录且经鉴权的管理员 + 逐字 `confirm_code` + fail-closed 乐观锁；附带不可逆风险提示。
+- **L4 永久禁止**：用户/角色/租户/密码/系统配置写入、物理删表、绕过审核；工具层禁止注册，路由入口正则硬拒绝。
 
-**决策**：抽象通用 `ActionDraft` 结构（`{id, kind, domain, risk, title, target, payload, before, diff, reason, summary, warnings, errors, confirm_code}`），放入 `app/core/actions/`；`gate.py` 新增 `issue_v2` / `check_v2` 对完整 `ActionDraft` 规范化哈希并叠加 `risk / required_role / before_hash / confirm_code` 校验，原 `issue` / `check` 保持 100% 向后兼容。
+**落地代码**：`app/core/actions/schema.py`（`MASTER_FIELD_SCHEMAS` / `normalize_master_fields` / `check_material_guard` / `DEPOT_NAME_MAX`）、`app/core/actions/base.py`（`apply_batch_escalation` / `validate_action_draft` / `HARD_REQUIRED`）、`app/core/perms.py`（`check_tool_allowed` / `check_action_allowed`）、`app/core/gate.py`（`issue_v2` / `check_v2`）、`app/core/agents/router.py`（`L4_DENY_RE`）。
 
-## ADR-21 · Supervisor + 领域子 Agent 编排与可编辑计划（2026-12，Omni v5，WP-B 升级）
+## ADR-20 · 通用 ActionDraft v2 与交互契约（2026-12，Omni v6，升级 v2）
 
-**决策**：在 `app/core/agents/` 实现「模型规划 + 规则校验 + 关键词兜底」编排：
-1. **快慢路径**：单域且无复合连接词的请求不调规划器，直接走快路径（纯 BM25 + 单次 `run_agent`，`max_steps=6`）；多域或含连接词的请求调用 `planner.plan_with_llm`（20s 超时 + `validate_plan` 严格校验，失败自动回落 `keyword_fallback`）；
-2. **领域档案与写工具边界**：`profiles.py` 为每个业务域定义专属业务规则（摘自 `erp-api-map.md`）、`max_steps`（3–4 步）与 `write_tools` 白名单，`_filter_domain_specs` 在子 Agent 启动前剔除越界写工具，每步使用改写后的 `step.goal`；
-3. **结构化前序事实与去重聚合**：按 `depends_on` 传递结构化事实（单条 ≤ 300 字、总长 ≤ 1500 字），每步用 `prior_obs + sub_obs`（含工具错误观察）重算接地；汇总时执行句子级去重与按内容哈希（忽略 `id`/`oper_time`/`bill_time`）的草稿/Action 去重；
-4. **计划可编辑**：当 `omni.plan_confirm=True` 时，跨域任务先返回 `need_plan_confirm=True` 而不触发子 Agent，前端可增删改步骤后携带 `plan_override`（服务端再过 `validate_plan`）触发执行。
+**背景**：v5 的 ActionDraft 只能承载单据字段，无法表达财务、主数据、审核/作废、可编辑操作与实体解析；前端无法知道哪些字段可改、哪些值来自观察或建议。
 
-## ADR-22 · 双协议工具决策（原生 `tools` 优先 + 手写 JSON 自动回落）（2026-12，Omni v5）
+**决策**：
+1. 以 `ActionDraftV2` 冻结 14 类 `kind` 的共享结构：`id / kind / domain / risk / title / semantic_key / target / payload / before / diff / reason / summary / editable_fields / field_provenance / suggestions / dedupe_hits / warnings / errors / confirm_code / reverse_hint / ops`。`to_dict()` 是 v5 草稿键的超集，旧消费者保持兼容。
+2. **统一澄清对象** `ClarificationRequest`：`status="needs_clarification"`、`confirm_token=""`、无 `before`/`confirm_code`；只携带 `missing_fields[]`、`candidates[]`、`suggestions[]` 与 `partial_payload`。14 类操作的关键交易要素由 `HARD_REQUIRED` 表约束，缺项绝不生成可提交草稿。
+3. **零信任补丁** `patch_action()`：丢弃客户端 `before`/`before_hash`/`risk`/`confirm_code`/`diff`/`errors`/`warnings`；改商品名解锁 `material_id`、改交易对手解锁 `organ_id`，只改数量/单价保留锁定；L2/L3 重新现查 `live_before` 并重算风险与 `before_hash`。
+4. **语义幂等**：14 类操作生成 `semantic_key`；`bill.create` 含 `oper_time[:10]` 与两位小数单价，`finance.create` 含 `bill_time[:10]`；`dedupe_hits[]` 只做重单预警，不阻断人工确认。
+5. **字段来源**：`field_provenance` 区分 `user_explicit` / `system_default` / `resolved_master` / `computed` / `history_suggestion` / `patched`；历史参考只进 `suggestions[]`，绝不静默覆盖用户原话。
 
-**背景**：ADR-1 因网关参差采用手写 JSON 动作循环；当现代模型档案支持标准 OpenAI `tools` 协议时，原生协议能显著降低 JSON 畸形率并支持单轮并发多个只读工具调用。
+**落地代码**：`app/core/contracts.py`（`ActionDraftV2` / `ClarificationRequest` / `ActionSlot` / `FIELD_PROVENANCE` / `ZERO_TRUST_DROPPED_KEYS`）、`app/core/actions/base.py`（`make_action_draft` / `semantic_key` / `HARD_REQUIRED` / `patch_action`）、`app/core/actions/__init__.py`（`resolve_action` / `prepare_action` / `execute_action`）、`app/core/gate.py`（`issue_v2` / `check_v2`）、`app/core/dedupe.py`（`attach`）。
 
-**决策**：`llm.py` 新增 `_chat_with_tools`（SSE 流式解析工具调用增量以规避思考模型长阻塞）与 `NativeToolsUnsupportedError`；`agent.run_agent` 新增 `native_tools="auto"|"on"|"off"` 与 `parallel_readonly=True`。`"auto"` 模式下先尝试原生 `tools` 协议，遇网关报错或首轮返回 HTTP 200 但静默忽略 `tools`（如输出 `<answer>`/JSON/未接地数字）时自动记录 `no_native_tools` quirk 并无缝回落至 ADR-1 手写 JSON 循环；单轮多个只读工具通过 `erp.parallel` 并发执行，写草稿工具始终串行；连续同参重复调用直接复用缓存观察并提醒模型收尾；两种协议统一过 `numeric_grounded` 校验。
+## ADR-21 · 三模态运行时与 Typed DAG Blackboard（2026-12，Omni v6，重大修订）
 
-## ADR-23 · 待确认队列的延迟签发令牌（2026-12，Omni v5，WP-A6）
+**背景**：v5 用串行字符串拼接多个子 Agent，前序事实靠 `note` 或截断 JSON 传递，既会丢结构化字段，也无法表达依赖、并行与部分失败。
+
+**决策**：
+1. **Mode A（单域专家）**：`RouteDecision.mode="single"`，`for_domain()` 全量注入该域工具 + `escalate_routing`；单域数据问题一次或少量工具完成。
+2. **Mode B（分析专家）**：`RouteDecision.mode="analytics"`；只注入 `schema_index`（≤800 字符）与精简上下文，完整字段通过 `db_schema` 懒加载，默认不注入全库 DDL。
+3. **Mode C（DAG 编排）**：合并式 Router/DAG Planner 单次 LLM 调用同时完成域路由与 1–4 步拆分（`decision_max_tokens=1200`，`omni_plan` 墙钟 30s）；`depends_on` 只能引用前序步骤，`validate_plan` 严格校验域白名单、只读域禁写与步骤编号。
+4. **波次并发**：按 `depends_on` 计算拓扑波次；`omni.max_wave_parallel` 默认 6、硬上限 12；同波次仅在不超过 1 个写步骤时并行，写步骤串行；使用 `ThreadPoolExecutor` + `contextvars.copy_context()`，同波次按 step 编号确定性提交。
+5. **`RunBlackboard`**：线程安全汇总 `StepArtifact`，按依赖边注入已核实事实；序列化必须为完整可解析 JSON，超预算按 `resolved_entities > notes > 数值摘要` 整项取舍，绝不截断 JSON；Mode A 逃生前的事实可迁移到重路由后的路径。
+6. **修订快路径**：`active_actions` 存在时走独立 `mode="revision"` 的 4 级定址（显式指代 → 字段亲和 → 单活槽位 → 歧义保护），多同类草稿歧义时返回澄清，不猜测目标。
+7. **多槽位**：`ActionSlot` 标准化 `slot_index / kind / domain / status / action_draft / clarification / partial_failures`；局部修订只重签目标槽位，其余槽位完好保留。
+
+**落地代码**：`app/core/contracts.py`（`RouteDecision` / `StepArtifact` / `ActionSlot`）、`app/core/agents/router.py`（`classify_fast` / `route_request` / `reroute_after_escalation` / `resolve_revision_target`）、`app/core/agents/planner.py`（`plan_with_llm` / `validate_plan` / `normalize_plan` / `plan_task`）、`app/core/agents/blackboard.py`（`RunBlackboard` / `artifact_from_agent_result`）、`app/core/agents/__init__.py`（`_compute_waves` / `_run_dag_plan` / `_run_single_with_escalation` / `_run_revision` / `run_omni_ask`）、`app/core/agents/profiles.py`（8 个业务专家 + `system` 助手，`retail` 归一 `sales`）。
+
+## ADR-22 · 双协议工具决策与空输出自愈（2026-12，Omni v6，增量强化）
+
+**背景**：不同 OpenAI 兼容网关对原生 `tools` 协议支持参差；部分思考模型在流式响应中长时间无正文，或在 `tools` 协议下返回 200 但静默忽略工具调用。
+
+**决策**：
+1. **原生 `tools` 优先**：`native_tools="auto"|"on"|"off"`；`auto` 先尝试标准 OpenAI tools，`on` 强制原生，`off` 直接走手写 JSON。
+2. **无缝回落**：网关不支持 `tools`、返回 200 但无 `tool_calls`、或输出未接地时，记录 `no_native_tools` quirk 并回落 ADR-1 手写 JSON 循环；`auto` 不把协议缺陷暴露给用户。
+3. **单轮只读并发**：原生协议允许同一轮多个只读工具经 `erp.parallel` 并发执行；所有 `draft_*` 写草稿工具始终串行，仍只产出待确认草稿。
+4. **空输出自愈**：空文本先提额到 `EMPTY_RETRY_MAX_TOKENS=3000` 重试 1 次；仍空则 `ok=False / LLM_EMPTY_RESPONSE`，绝不伪造 `ok=True`；原生模式连续空响应可切 JSON 再试一次。
+5. **统一接地**：两种协议都过 `numeric_grounded`；连续同参重复调用复用缓存观察并提示收尾，写工具不因协议不同而绕过 Gate。
+
+**落地代码**：`app/core/llm.py`（`_chat_with_tools` / `NativeToolsUnsupportedError` / `_stream_timeouts`）、`app/core/agent.py`（`run_agent` / `_run_agent_native` / `_run_agent_json` / `_EmptyResponseError` / `_empty_failure`）。
+
+## ADR-23 · 延迟签发与全链路零令牌持久化（2026-12，Omni v5；v6 增量强化，WP-A6/WP-5）
 
 **背景**：定时巡检任务（库存补货、逾期催收、月结对账、日报）在无人值守时生成草稿并写入待确认队列 `pending_tasks.json`，管理员可能在数小时甚至数天后才到任务中心审批。若在入队时即签发 `confirm_token` 并落盘：一方面令牌默认 30 分钟过期，审批时必然失效；另一方面草稿中的 `before` 快照可能已陈旧，落盘令牌还扩大了凭证暴露面。
 
@@ -375,3 +405,88 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 1. **入队不存令牌**：`scheduler.enqueue()` 仅保存 `action_draft` 元数据，强制置 `confirm_token=""`，绝不落盘有效写入令牌；
 2. **审批前实时刷新再签发**：管理员点击确认前，前端调用 `POST /api/v2/tasks/refresh`，服务端按当前最新 ERP 状态重新 `resolve` / 拉取 `live_before`、与入队快照做 diff 对比，并仅在此时签发新鲜的短期一次性 `confirm_token`；若关键字段与入队时有变化，前端先展示变更 diff 要求二次确认；
 3. **7 天自动过期与按周期执行**：超过 7 天未处理的队列项自动转入 `expired` 状态（不再允许直接提交）；四个巡检任务按 `JOB_SCHEDULE` 各自独立周期（库存预警 6h、逾期催收 24h、日报每日一次、月结对账每月 1 日）运行并记录 `scheduler_state.json` 与 `job_run` 事件审计。
+4. **全链路零令牌持久化（v6 增量）**：前端 `localStorage` 写盘与后端 `conversations.py` 的 `actions[]` / `action_slots[]` / `clarifications[]` / `plan` 统一递归剥离 `confirm_token`；`/api/v2/tasks/refresh` 支持 `payload_override` 现场重签，令牌永不回传落盘。
+
+**落地代码**：`app/core/scheduler.py`、`app/core/conversations.py`（`_strip_tokens` / `_lean_action` / `_lean_clarification` / `_lean_plan`）、`app/server.py`（`/api/v2/tasks/refresh`）、`app/web/ask.html`、`app/web/tasks.html`。
+
+## ADR-24 · Abstain-First 域路由与单域逃生重路由（2026-12，Omni v6 新增）
+
+**背景**：快速关键词分类在双身份往来单位、无方向词的「退货/对账/调账」、隐式复合请求与多域请求上容易误判；若强行选择单域，会把问题交给错误的专家 Agent。
+
+**决策**：
+1. **Abstain-First**：`classify_fast()` 遇到空文本、歧义词无方向、双身份实体、隐式复合、多域命中或零高置信命中时一律 `abstain=True`，交给合并式 LLM Router/DAG Planner。
+2. **分析域保护**：受仓库/客户行级数据权限限制的用户不使用 `analytics` 自由分析，改走 `report` 或声明式只读工具。
+3. **单域逃生**：Mode A 自动挂载 `escalate_routing(reason, suggested_domains)`；当前专家发现错域时声明原因与建议域，编排层最多自动重路由 1 次，防死循环。
+4. **固定拓扑兜底**：LLM/Planner 失败时 `keyword_fallback` 按 `report → analytics → system → inventory → sales → master → purchase → finance → workflow` 排序，读域恒在写域前；写步骤可带 `optional_condition`，阴性条件不误起草。
+5. **专家域**：`profiles.py` 提供 purchase / sales / inventory / finance / master / report / workflow / analytics 八个业务专家，另设 `system` 只读助手；`retail` 归一 `sales`；每个专家都有 `write_tools` 白名单与专属业务规则。
+
+**落地代码**：`app/core/agents/router.py`（`classify_fast` / `_find_ambiguous_word` / `_find_dual_identity` / `_IMPLICIT_COMPOUND_RE` / `reroute_after_escalation`）、`app/core/agents/profiles.py`（`DOMAIN_PROFILES`）、`app/core/agents/__init__.py`（`_run_single_with_escalation` / `_extract_escalation_signal`）、`app/core/tools/__init__.py`（`escalate_routing`）。
+
+## ADR-25 · 懒加载 SQL 上下文与 Append-Only 前缀缓存（2026-12，Omni v6 新增）
+
+**背景**：v5 每次提问无条件注入约 6,714 字全库 MySQL DDL 与大量无关主数据，单轮 13K+ token；如果动态内容进入 system 消息，还会破坏跨请求 KV Prefix Cache。
+
+**决策**：
+1. **system 100% 静态**：`agent.py` 的 `_STATIC_LOOP_SYSTEM` / `_NATIVE_SYSTEM_BASE` 只含固定指令；动态上下文只进入 `messages[1] (user)`。
+2. **非 SQL 专家 0 字节 DDL**：`context_builder.build_compact_context()` 默认不 import `dbread`，不注入任何建表 DDL；只注入当前日期、默认仓与按 2-gram 命中的 Top-K 主数据（总长约 300 字）。
+3. **SQL 懒加载**：Mode B / analytics 才注入 `schema_index()`（≤800 字符的表名 + 一句话索引），完整字段由 `db_schema` 按需查询；`schema_index` 主表优先、超预算先丢描述、绝不丢核心表名。
+4. **Append-Only 写入即定型**：工具观察首次入栈时一次性裁剪（≤20 行、≤1500 字），历史消息永不回改；完整观察仍留在内存 `observations[]`，保证数字接地审计不受裁剪影响。
+5. **缓存友好布局**：`messages[0]` 静态、`messages[1]` 动态、后续只追加，确保前缀缓存可复用；包含 `confirm_token` 的字段在上下文构造前即剥离。
+
+**落地代码**：`app/core/context_builder.py`（`build_compact_context` / `contains_sql_ddl`）、`app/core/dbread.py`（`schema_index` / `INDEX_MAX_CHARS=800`）、`app/core/agent.py`（`_STATIC_LOOP_SYSTEM` / `_NATIVE_SYSTEM_BASE` / `_ingest_obs_for_llm` / `_compact_context_block`）、`app/core/agents/__init__.py`（`_sticky_for_specs`）。
+
+## ADR-26 · 确定性业务内核与 Java DTO 字段白名单（2026-12，Omni v6 新增）
+
+**背景**：jshERP Spring Boot 对未知/错名 JSON 字段常静默忽略并返回 200，模型传 `phone_num` 会产生「假成功」；只读汇总字段、期初余额、多单位价格与序列号/批次/单位组变更若不过确定性护栏，会直接破坏账实一致性。
+
+**决策**：
+1. **8 大主数据白名单**：以 `MASTER_FIELD_SCHEMAS` 约束 supplier / depot / material / account / person / in_out_item / unit / category，字段名全部对照 `jshERP-latest` 实体源码的 Java camelCase；未知字段硬拒，不依赖后端静默忽略。
+2. **别名规范化**：`phone_num → phoneNum`、`联系电话 → telephone`、`remark → Supplier.description`、`purchase_price → meList.purchaseDecimal` 等别名先经 `_norm_key` 归一，再映射到 Java 字段。
+3. **只读字段硬拒**：`currentAmount` / `allNeedGet` / `allNeedPay` / `advanceIn` 由单据流水计算，禁止直接修改；`initialAmount` / `beginNeedGet` / `beginNeedPay` 允许但自动升 L3。
+4. **多单位改价护栏**：商品 `meList` 多于一行时，修改价格必须用 `unit` 或 `barCode` 精确定位；两者都缺失或无法唯一命中时返回 `ClarificationRequest`，绝不静默改默认行。
+5. **序列号/批次/单位组护栏**：修改 `enableSerialNumber` / `enableBatchNumber` / `unitId` 前查当前库存与历史流水；有库存或流水硬拒，零库存零流水升 L3；商品建单的 `meList` 与 `stock` 作为结构化透传字段处理。
+6. **行级确定性重算**：单据/财务单的 `header_ops` 与 `item_ops` 绑定 `depot_item.id` / `account_item.id`，重算 `materialId` / `barCode` / `depotId` / `allPrice` / `totalPrice` / `changeAmount`，严守 jshERP 正负号口径。
+
+**落地代码**：`app/core/actions/schema.py`（`MASTER_FIELD_SCHEMAS` / `normalize_master_fields` / `check_material_guard` / `_match_me_row`）、`app/core/actions/master.py`、`app/core/actions/bill.py`（`apply_ops_to_state` / `resolve_bill_update`）、`app/core/actions/finance.py`（`apply_ops_to_state` / `resolve_finance_update`）、`app/core/erp.py`。
+
+## ADR-27 · 多槽位统一编辑状态机与真行级并发合并（2026-12，Omni v6 新增）
+
+**背景**：v5 前端只能只读查看确认卡，多草稿无法局部修订；历史草稿恢复或他人先改后，客户端回传的 `before`/`risk` 可能陈旧或伪造，直接覆写会造成静默丢改。
+
+**决策**：
+1. **统一编辑状态机**：`action_editor_core.js` 覆盖全部 14 类 ActionDraft，维护多槽位、字段编辑、行级 `header_ops`/`item_ops`、`patchSeq` 防乱序竞态、L2→L3 动态确认码与 `ClarificationRequest` 交互；DOM 渲染层只负责视图。
+2. **UI 零信任 Patch**：`POST /api/v2/action/patch` 丢弃客户端 `before`/`risk`/`confirm_code`/`diff`，服务端重新 `resolve` + `prepare_action` 并重签令牌；改商品名解锁 `material_id`，改交易对手解锁 `organ_id`。
+3. **真行级合并**：`POST /api/v2/action/refresh` 现查 live 状态，调用 `merge_concurrent_ops()`：
+   - 目标已删除/已审核/已完成 → `obsolete`；
+   - 他人只改不同字段/不同行 → 在我的操作上精确重放，`auto_merged_disjoint`；
+   - 他人改了同一表头字段或同一 `item_id` → `conflict_requires_choice`，返回 `base / live_by_other / yours` 三方对照，禁止静默覆写。
+4. **多槽位局部修订**：`active_actions` 按显式指代/字段亲和/单活槽位/歧义保护 4 级定址；局部修订只更新目标槽位，其他槽位的草稿、澄清与失败状态保留。
+5. **令牌纵深剥离**：前端持久化草稿、后端 `conversations.py` 写盘均在递归层面删除 `confirm_token`；恢复历史后必须刷新重签，不能重放旧令牌。
+
+**落地代码**：`app/core/actions/base.py`（`patch_action` / `merge_concurrent_ops`）、`app/server.py`（`/api/v2/action/patch` / `/api/v2/action/refresh` / `/api/v2/tasks/refresh`）、`app/web/action_editor_core.js`、`app/web/action_editor.js`、`app/web/ask.html`、`app/web/tasks.html`、`app/core/conversations.py`（`_strip_tokens`）、`app/core/contracts.py`（`ActionSlot` / `MERGE_STATUSES`）。
+
+## ADR-28 · 双通道行级数据权限与 URL 动态按钮隔离（2026-12，Omni v6 新增）
+
+**背景**：v5 把 `RoleFunctions` 的所有 `btnStr` 扁平合并，跨菜单按钮可越权；`jsh_depot_head` 没有 `depot_id` 列，REST 共享后台会话也不会替前端过滤仓库/客户；权限回收后旧缓存仍有最长 60s 越权窗口。
+
+**决策**：
+1. **动态菜单域映射**：`fetch_function_url_map()` 读取 `/function/list` 的 `jsh_function(id,url)`（失败回落 65 条默认映射），按 URL 前缀确定性归到 purchase / sales / inventory / finance / master / report / system；`PermissionContext` 同时保留 `btn_by_fun`、`domain_btn_codes` 与兼容 `btn_codes`，按动作/工具所属域精确验按钮权限。
+2. **缓存收敛**：权限读缓存 TTL 从 60s 降至 **15s**；登录/登出/管理员改角色配置时 `invalidate_permissions()` 主动清缓存；L2/L3 `execute_action` 提交前 `resolve_permissions(force=True)` 现查，实现 0 秒权限撤销窗口。
+3. **SQL 3 维度过滤**：`sql_depot_item_clause()` 约束 `jsh_depot_item.depot_id`（调拨另含 `another_depot_id`）；`sql_depot_head_clause()` 用 `EXISTS` 子查询约束表头；`sql_customer_clause()` 只约束客户，绝不误杀供应商/采购单。白名单为空返回 `AND 1=0`，缺维度键 fail-closed。
+4. **REST 双层过滤**：请求前 `check_rest_params()` 拒绝显式无权仓库/客户；返回后 `filter_rest_rows()` 逐行裁剪，缺 `depotId`/`organId` 或越权的行丢弃；聚合型 REST 无法安全拆分时拒绝受限成员。
+5. **MCP 最小权限**：默认不暴露 `sql_query` / `db_schema`，仅 `omni.mcp_allow_sql=True` 且管理员档案才开放；L2/L3/L4 永不暴露。
+
+**落地代码**：`app/core/perms.py`（`DEFAULT_FUNCTION_URLS` / `domain_of_url` / `fetch_function_url_map` / `PermissionContext` / `check_action_allowed` / `sql_depot_item_clause` / `sql_depot_head_clause` / `sql_customer_clause` / `check_rest_params` / `filter_rest_rows`）、`app/core/actions/__init__.py`（`execute_action` 的 `force=True`）、`app/core/mcp_server.py`（`allowed_mcp_specs`）、`app/server.py`（`/api/v2/action/patch` / `/api/v2/action/refresh` 的 L2/L3 现查）。
+
+## ADR-29 · 运行时韧性：思考心跳保护熔断、空返回自愈与精准幂等（2026-12，Omni v6 新增）
+
+**背景**：思考/推理模型在 30–60s 内可能只发 `reasoning_content` 或 SSE 心跳；旧超时误杀正常思考，超时后回落阻塞非流式又会叠加延迟；空响应若被当成 `ok=True` 会伪造「查询了 N 步」。
+
+**决策**：
+1. **四段式流式超时**：建连 8s、首块（思考模型 35s / 普通 15s）、块间 25s、总墙钟 60s；Planner 总墙钟 30s。任何到达行（含 SSE 心跳与 `delta.reasoning_content`）刷新活跃计时，首字节写入 `ttfb_ms`。
+2. **快速熔断**：超时、5xx、429、流中断最多短退避重试 1 次；超时/中断**禁止**叠加阻塞非流式兜底；仅在协议不兼容（400/404/422）时允许非流式，且受 `NON_STREAM_TIMEOUT=60s` 限制。
+3. **空输出自愈**：空文本提额到 3000 tokens 重试 1 次；原生 `tools` 模式仍空则 `auto` 模式切手写 JSON 再试；耗尽后返回显式失败 `LLM_EMPTY_RESPONSE`，绝不以成功吞掉。
+4. **精准幂等**：`semantic_key` 保留业务差异维度（`bill.create` 的 `oper_time[:10]` 与两位小数单价、`finance.create` 的 `bill_time[:10]`），只忽略易被模型微调的备注/id；跨步按 `semantic_key` 去重，避免合法多单被误吞。
+5. **可观测**：`meta` 记录 `empty_retries`、`ttfb_ms`、`protocol`、`llm_calls`、`deduped_count`，发布验收必须据此报告，不以单次成功掩盖长尾。
+
+**落地代码**：`app/core/llm.py`（`CONNECT_TIMEOUT` / `FIRST_CHUNK_TIMEOUT` / `INTER_CHUNK_TIMEOUT` / `WALL_TIMEOUT` / `PLANNER_WALL_TIMEOUT` / `NON_STREAM_TIMEOUT` / `_stream_timeouts` / `_iter_sse_lines` / `_post_retry` / `_chat_with_tools`）、`app/core/agent.py`（`_EmptyResponseError` / `_empty_failure` / `_run_agent_native` / `_run_agent_json`）、`app/core/actions/base.py`（`semantic_key`）、`app/core/dedupe.py`。

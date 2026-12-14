@@ -18,7 +18,8 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 ## 目录
 
 - [核心特性](#核心特性)
-- [Omni v5（实验特性）](#omni-v5实验特性)
+- [Omni v6（生产演进）](#omni-v6生产演进)
+- [Omni v5（实验基线）](#omni-v5实验基线)
 - [当前入口](#当前入口)
 - [系统架构](#系统架构)
 - [Agent 架构决策](#agent-架构决策模型负责判断程序负责正确性)
@@ -75,6 +76,77 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 
 ---
 
+## Omni v6（生产演进）
+
+> **状态**：v6 在 `omni-v6/integration` 演进而非直接改 `main`；默认仍 `omni.enabled=False`，关闭时既有 `/api/ask`、`/api/parse`、`/api/commit` 等路由保持 v5 行为。模型相关评测统一使用 **`hy4flash`**；本工作树没有 `app/.env` / ERP 数据，实盘 LLM/ERP 验收由主控执行。
+
+### 1. 架构概览
+
+v6 把「模型负责判断」和「程序负责正确性」进一步拆开：
+
+1. **确定性业务内核**：`contracts.py` 冻结 `ActionDraftV2` / `ClarificationRequest` / `ActionSlot` / `RouteDecision` / `StepArtifact` / `ToolMeta`；`actions/schema.py` 做 8 大主数据 Java 字段白名单、别名规范化、只读字段拦截、期初/序列号/批次/单位组 L3 护栏；`actions/{base,bill,finance,master,workflow}.py` 负责 `header_ops` / `item_ops` 行级重算。
+2. **三模态运行时**：Mode A = 单域专家（域内工具 + `escalate_routing`）；Mode B = 分析专家（`schema_index` ≤800 字，字段按需 `db_schema`）；Mode C = 合并式 Router/DAG Planner（1–4 步、`depends_on`、最多 1 次逃逸重路由）。活跃草稿修订走独立 `revision` 快路径。
+3. **DAG 波次并发 + 类型化黑板**：`max_wave_parallel` 默认 **6**、硬上限 **12**；同波次仅 ≤1 个写步骤时并行，使用 `ThreadPoolExecutor` + `contextvars.copy_context()`；`RunBlackboard` 按依赖边传递完整 `StepArtifact`，不截断 JSON。
+4. **上下文与缓存**：system 提示 100% 静态；动态上下文只进 `messages[1]`；非 SQL 专家默认 **0 字节 DDL**；工具观察 Append-Only 首次入栈即定型（≤20 行、≤1500 字），不改写历史，复用 KV Prefix Cache。
+5. **权限双通道**：SQL 3 维度（明细仓库 / 表头仓库 / 客户）过滤 + REST 返回行级 `filter_rest_rows` 旁路；`jsh_function.url` 动态菜单域映射；权限缓存 15s，L2/L3 提交 `force=True` 现查，0 秒撤销窗口。
+6. **Agent 双协议与自愈**：原生 `tools` 优先，失败自动回落手写 JSON；空输出提额重试、仍空返回显式 `LLM_EMPTY_RESPONSE`，前端/后端双层剥离 `confirm_token`。
+7. **统一编辑状态机**：`action_editor_core.js` 覆盖全部 14 类 ActionDraft，支持 `header_ops` / `item_ops`、`patchSeq` 防乱序、三方冲突对照、多槽位与动态 L3 确认码。
+
+### 2. 新增与升级路由（`/api/v2/*`）
+
+| 方法 | 路由 | 说明 |
+|---|---|---|
+| `GET` | `/api/v2/omni/status` | 当前 Omni 配置、工具数与权限视图 |
+| `GET` | `/api/v2/tools` | 工具清单（含 risk / read_only / domain / allowed） |
+| `POST` | `/api/v2/action/resolve` | 解析 ActionDraft v2 并签发 Gate v2 令牌；澄清对象不签发 |
+| `POST` | `/api/v2/action/commit` | 人工确认后过 Gate v2、权限、乐观锁并写入 ERP |
+| **`POST`** | **`/api/v2/action/patch`** | **零信任补丁：丢弃客户端 `before/risk/confirm_code/diff`，重新解析与签令牌** |
+| **`POST`** | **`/api/v2/action/refresh`** | **历史恢复/乐观锁冲突：真行级合并，返回 `auto_merged_disjoint` / `conflict_requires_choice` / `obsolete`** |
+| `GET` | `/api/v2/tasks` | 待确认任务队列（默认 `pending`） |
+| `POST` | `/api/v2/tasks/run` | 管理员手动触发巡检任务 |
+| `POST` | `/api/v2/tasks/dismiss` | 忽略待确认任务 |
+| `POST` | `/api/v2/tasks/refresh` | 审批前刷新并现场重签；v6 支持 `payload_override`（任务中心微调） |
+| `GET` | `/api/v2/events` | 最近事件 / 通知 |
+
+`/api/v2/action/patch` 与 `/api/v2/action/refresh` 的前端接入见 `app/web/ask.html`、`app/web/tasks.html`；`/api/v2/tasks/refresh` 仍然不持久化 `confirm_token`。
+
+### 3. 工具与权限事实
+
+- 注册表实际 **54 个工具**（含 `escalate_routing` 与默认禁用的 `sql_query` / `db_schema`）：**38 L0 / 9 L1 / 6 L2 / 1 L3**；其中 **16 个写工具**、**2 个 internal**。
+- 工具按 `ToolSpec.domain + domains` 归域；未知域才走 BM25，`omni.max_tools_injected` 默认 12。
+- 默认 MCP 仅暴露 L0/L1；`sql_query` / `db_schema` 默认禁用，只有 `omni.mcp_allow_sql=True` 且 `mcp_role=admin` 才开放；L2/L3/L4 永不通过 MCP 暴露。
+- 默认 `omni.write_levels=["L1"]`；L2/L3 由管理员显式开启，L3 还必须已登录管理员 + 逐字 `confirm_code`。
+- `jsh_function.url` 的 65 条默认菜单与 URL 前缀映射见 [`docs/omni/spec/erp-api-map.md`](docs/omni/spec/erp-api-map.md)。
+
+### 4. 并发与压测
+
+- **DAG 并发上限**：默认 6，硬上限 12；同波次多步骤只有在不超过 1 个写步骤时才并行，写步骤保持串行。
+- **API 压测**：`python3 eval/stress_scale.py --omni-api` 默认 **8 并发**，覆盖 `/api/v2/tools`、`/api/v2/action/resolve`、`/api/v2/tasks`、**`/api/v2/action/patch`**、**`/api/v2/action/refresh`**。
+- 压测使用本地临时端口 + `ThreadingHTTPServer` + Mock ERP，**不污染真实 ERP 数据**；结果文件 `eval/results/omni-api-stress.md` 的当前内容是**待主控实跑填充的模板**，不含伪造性能数字。
+
+### 5. 评测体系
+
+```bash
+python3 -m py_compile $(find app eval -name '*.py')
+python3 -m unittest discover -s tests -q
+python3 eval/defense_redteam_v2.py --offline
+python3 eval/stress_scale.py --help
+python3 eval/stress_scale.py --omni-api        # Mock ERP 并发压测；实跑结果由主控写入
+```
+
+- 既有录单/问答/统一 Agent/防重/前端状态机回归继续保留；JS 状态机单测实际输出 **TOTAL 896 PASS 896 FAIL 0**（门槛 ≥440）。
+- v6 发布硬门槛（旧集/新跨域/编辑专项/Token/延迟等）由主控在完整环境按 `docs/omni/Omni-商业级架构设计与执行总方案.md` §5.6 执行并生成真实报告；本工作树不编造通过率或延迟数字。
+- 模型统一写 **`hy4flash`**；网关不可达或离线时只跑零 LLM 的单测/红队/压测模板，不把跳过项计为通过。
+
+### 6. 已知限制
+
+- 工作树不含 `app/.env`、ERP 配置与 `app/data`，不能在本目录跑实盘 LLM / 实盘 ERP 写入；这类验收必须在主控环境执行。
+- `eval/results/omni-api-stress.md` 当前是模板；主控执行后会覆盖为真实报告。未执行的指标一律写“待执行”，不得手填。
+- `stock_warning` 的实盘 `ok=True` 结论来自主控实盘探针；本工作树只核对 Java 根因、`mpList=""` 修复与离线参数构造。
+- 部分父级菜单 `/bill`、`/billB`、`/billC`、`/billD` 没有直接 URL 按钮域，应用按兼容策略回落全局 `btn_codes`；这不是主数据/业务按钮的精确验权替代。
+- 本分支未包含的 WP-6 E5 实跑产物（如 `eval/run_v6_regression.sh`、`eval/results/omni-v6-report.md`）不得当作已交付；发布门禁按检查清单确认。
+- 发布门禁、tag 禁用与回滚步骤见 [`docs/omni/v6-发布检查清单.md`](docs/omni/v6-发布检查清单.md)。
+
 ## 当前入口
 
 `/ask` 是唯一主入口；桌面与手机都使用同一对话。经营看板保持原页面，
@@ -93,8 +165,8 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 
 ## 系统架构
 
-分层职责切开，写入闸门由我们自己的代码把关；问答侧是手写 agent loop（不依赖
-OpenAI function-calling 协议，任意兼容端点行为一致）：
+分层职责切开，写入闸门由我们自己的代码把关；v6 问答侧优先使用原生 OpenAI `tools`
+协议，网关不支持时无缝回落到手写 JSON 动作循环（ADR-22/29）。
 
 ### System Architecture（五层分层架构）
 
@@ -466,6 +538,7 @@ cd jshERP-latest/deploy && docker compose logs --tail=80 erp-backend
 ```bash
 python3 eval/run.py                    # 历史录单解析语料（v1 60 条；v2 追加 8 条规格）
 python3 eval/run_unified.py            # 当前统一 Agent 冒烟：查询/起草/澄清/边界（不写库）
+python3 eval/stress_scale.py --omni-api # v2 API 8 并发 Mock 压测（结果模板/实跑见 eval/results/omni-api-stress.md）
 ```
 
 - 语料 `eval/cases.jsonl`（**v1-20261010 冻结**：48 条常规 + 12 条对抗，gold 人工标注）；
@@ -583,7 +656,7 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 
 ---
 
-## Omni v5（实验特性）
+## Omni v5（实验基线）
 
 > 分支 `feature/omni-erp-agent` 引入全业务域 Omni ERP Agent（53 个声明式工具，覆盖采购/销售/零售/仓储/盘点/财务/主数据/官方报表/审核流转与系统日志），**默认关闭（`omni.enabled=False`）**，关闭时原有 41 个接口与 v4 行为 100% 不变。最新实盘评测汇总见 [`eval/results/omni-v5-report.md`](eval/results/omni-v5-report.md)。
 
