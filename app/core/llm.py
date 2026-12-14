@@ -707,7 +707,9 @@ def _base_payload(prof, messages, force_json=True, purpose="", extra_effort=None
     # 决策类调用封顶，可用档案 agent_max_tokens 覆盖；长文本生成（parse /
     # insight）不受影响。默认值取 agent.DEFAULT_AGENT_MAX_TOKENS（2000）——
     # hy4 默认高推理，800 连思考都装不下，正文 JSON 会被截断（F12 评测实测）。
-    if purpose == "agent":
+    if purpose == "agent" or decision_max_tokens:
+        # WP-4 M1：Router/DAG Planner 以 purpose="omni_plan" + decision_max_tokens=1200 调用，
+        # 必须真正落到请求体，否则思考模型会把预算烧光（v5 R3 根因之一）。
         from . import agent as _agentmod
         payload["max_tokens"] = int(decision_max_tokens
                                     or prof.get("agent_max_tokens")

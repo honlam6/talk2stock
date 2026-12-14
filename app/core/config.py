@@ -89,6 +89,7 @@ DEFAULTS = {
         "max_tools_injected": 12,
         "l3_batch_threshold": 5,
         "webhooks": [],
+        "max_wave_parallel": 6,      # WP-4 M4：DAG 波次并发上限（实测网关 1-12 稳定，硬上限 12）
     },
 }
 
