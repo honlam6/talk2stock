@@ -21,7 +21,8 @@ def _esc(s):
         },
     },
     examples=["本月销售毛利多少", "哪个商品利润最高", "算一下各商品的销售成本和毛利"],
-)
+
+    domains=['report'],)
 def _report_profit(args, ctx):
     month = str((args or {}).get("month") or "").strip()
     limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
@@ -76,7 +77,8 @@ def _report_profit(args, ctx):
         },
     },
     examples=["拉一份进销存汇总表", "各商品入库出库结存统计", "查看期间入库出库数量汇总"],
-)
+
+    domains=['report'],)
 def _report_inout_summary(args, ctx):
     limit = min(max(int((args or {}).get("limit") or 25), 1), 100)
     t = ledgermod.tenant_subquery()
@@ -108,7 +110,8 @@ def _report_inout_summary(args, ctx):
         "properties": {"top": {"type": "integer", "description": "默认10"}},
     },
     examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
-)
+
+    domains=['report'],)
 def _report_party_rank(args, ctx):
     top = min(max(int((args or {}).get("top") or 10), 1), 30)
     res = ledgermod.top_parties(top=top)
@@ -131,7 +134,8 @@ def _report_party_rank(args, ctx):
         "required": ["headers", "rows"],
     },
     examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载", "将数据导出为 CSV 文件"],
-)
+
+    domains=['report', 'analytics'],)
 def _export_report(args, ctx):
     headers = list((args or {}).get("headers") or [])
     rows = list((args or {}).get("rows") or [])
@@ -176,7 +180,8 @@ def _export_report(args, ctx):
         "拉官方账户统计和调拨明细报表",
         "查官方客户对账和供应商对账报表",
     ],
-)
+
+    domains=['report', 'analytics'],)
 def _report_official(args, ctx):
     a = args or {}
     rkey = str(a.get("report_key") or "").strip()

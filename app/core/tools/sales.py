@@ -21,7 +21,8 @@ def _esc(s):
         },
     },
     examples=["有哪些未发货的销售订单", "查永辉的销售订单", "查看已审核销售订单列表"],
-)
+
+    domains=['sales', 'workflow'],)
 def _sales_orders(args, ctx):
     party = str((args or {}).get("party") or "").strip()
     status = str((args or {}).get("status") or "").strip()
@@ -62,7 +63,8 @@ def _sales_orders(args, ctx):
         },
     },
     examples=["本月零售卖了多少钱", "零售退货有多少", "会员零售消费记录"],
-)
+
+    domains=['retail', 'sales', 'report'],)
 def _retail_summary(args, ctx):
     month = str((args or {}).get("month") or "").strip()
     member = str((args or {}).get("member") or "").strip()
@@ -119,7 +121,10 @@ def _retail_summary(args, ctx):
         "开一张零售退货单，会员退回 1 瓶矿泉水",
         "按销售订单 XSDD001 转销售出库",
     ],
-)
+
+    domains=['sales'],
+    aliases=['下达订单', '开单', '卖货', '销售单'],
+    terminal_on_draft=True,)
 def _draft_sales_order(args, ctx):
     from .. import actions as actmod
     from ..actions import bill as billact

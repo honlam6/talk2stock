@@ -20,7 +20,8 @@ def _esc(s):
         "required": ["number"],
     },
     examples=["查看单号 XSCK001 的明细", "这张单据现在是什么审核状态", "查一下单据详情和明细行"],
-)
+
+    domains=['workflow'],)
 def _bill_detail(args, ctx):
     num = str((args or {}).get("number") or "").strip()
     if not num:
@@ -101,7 +102,10 @@ def _wrap_wf_draft(action, ctx):
         "required": ["number", "to_status"],
     },
     examples=["把单据 XSCK001 审核通过", "反审核采购单 CGRK002", "审核收款单 SK001"],
-)
+
+    domains=['workflow'],
+    aliases=['审核', '反审核', '过账'],
+    terminal_on_draft=True,)
 def _draft_bill_audit(args, ctx):
     from ..actions import workflow as wfact
     return _wrap_wf_draft(wfact.resolve_audit_action(args or {}, ctx.erp), ctx)
@@ -120,7 +124,10 @@ def _draft_bill_audit(args, ctx):
         "required": ["number", "changes"],
     },
     examples=["把未审核单据 CGRK001 的备注改成加急", "修改草稿单据 XSCK001 的说明", "改一下未审核入库单备注"],
-)
+
+    domains=['workflow'],
+    aliases=['改单', '修改单据', '备注改成'],
+    terminal_on_draft=True,)
 def _draft_bill_update(args, ctx):
     from ..actions import bill as billact
     return _wrap_wf_draft(billact.resolve_bill_update(args or {}, ctx.erp), ctx)
@@ -139,7 +146,10 @@ def _draft_bill_update(args, ctx):
         "required": ["number"],
     },
     examples=["把采购订单 CGDD001 强制结案", "关闭销售订单 XSDD001", "订单不再发货强制结案"],
-)
+
+    domains=['workflow'],
+    aliases=['结案', '关闭订单'],
+    terminal_on_draft=True,)
 def _draft_order_close(args, ctx):
     from ..actions import workflow as wfact
     return _wrap_wf_draft(wfact.resolve_order_close_action(args or {}, ctx.erp), ctx)
@@ -158,7 +168,10 @@ def _draft_order_close(args, ctx):
         "required": ["number"],
     },
     examples=["作废未审核单据 XSCK001", "删除财务草稿单 SK001", "把误录的未审单据作废删掉"],
-)
+
+    domains=['workflow'],
+    aliases=['作废', '删单', '删除单据'],
+    terminal_on_draft=True,)
 def _draft_bill_void(args, ctx):
     from ..actions import workflow as wfact
     return _wrap_wf_draft(wfact.resolve_void_action(args or {}, ctx.erp), ctx)

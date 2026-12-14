@@ -22,7 +22,8 @@ def _esc(s):
         },
     },
     examples=["有哪些未完成的采购订单", "查请购单进度", "某供应商的采购订单"],
-)
+
+    domains=['purchase', 'workflow'],)
 def _purchase_orders(args, ctx):
     sub = str((args or {}).get("sub_type") or "").strip()
     party = str((args or {}).get("party") or "").strip()
@@ -82,7 +83,8 @@ def _purchase_orders(args, ctx):
         },
     },
     examples=["采购订单到货进度", "订单还差多少没交货", "销售订单履约率"],
-)
+
+    domains=['purchase', 'sales'],)
 def _order_fulfillment(args, ctx):
     otype = str((args or {}).get("order_type") or "采购订单").strip()
     if otype not in ("采购订单", "销售订单"):
@@ -150,7 +152,10 @@ def _draft_action_ret(action, ctx, desc_word):
         "required": ["items"],
     },
     examples=["向华南原料厂下采购订单 500 公斤 PET 颗粒", "新建一张请购单", "起草采购订单向供应商订货"],
-)
+
+    domains=['purchase'],
+    aliases=['请购', '做一张', '下达订单', '下单', '订货', '补货'],
+    terminal_on_draft=True,)
 def _draft_purchase_order(args, ctx):
     from ..actions import bill as billact
     p = dict(args or {})
@@ -209,7 +214,10 @@ def _order_fulfilled_qty_map(order_number, down_sub, erp):
         "按销售订单 XSDD001 转销售出库草稿",
         "订单 CGDD002 部分到货转入库 50 瓶",
     ],
-)
+
+    domains=['purchase', 'sales'],
+    aliases=['转单', '转入库', '转出库', '按订单转'],
+    terminal_on_draft=True,)
 def _draft_order_to_bill(args, ctx):
     from ..actions import bill as billact
     a = args or {}

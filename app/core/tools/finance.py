@@ -21,7 +21,8 @@ def _esc(s):
         },
     },
     examples=["最近有哪些收款单", "查付款单记录", "本月转账记录"],
-)
+
+    domains=['finance', 'workflow'],)
 def _financial_bills(args, ctx):
     ftype = str((args or {}).get("ftype") or "").strip()
     party = str((args or {}).get("party") or "").strip()
@@ -62,7 +63,8 @@ def _financial_bills(args, ctx):
         "required": ["party"],
     },
     examples=["拉一份永辉超市的对账单", "和华南原料厂对账", "会员预付款余额有多少", "查客户预付款和对账单"],
-)
+
+    domains=['finance', 'sales'],)
 def _party_statement(args, ctx):
     party = str((args or {}).get("party") or "").strip()
     if not party:
@@ -121,7 +123,8 @@ def _party_statement(args, ctx):
         },
     },
     examples=["永辉超市哪几张单没付清", "有哪些待核销的采购欠款单", "查看未结清的应收应付单据明细"],
-)
+
+    domains=['finance'],)
 def _unpaid_bills(args, ctx):
     party = str((args or {}).get("party") or "").strip()
     try:
@@ -155,7 +158,10 @@ def _unpaid_bills(args, ctx):
         "required": ["ftype"],
     },
     examples=["收永辉超市货款 500 元", "给华南原料厂付 1000 元货款", "从基本户转账 2000 到微信账户", "记一笔水电费支出 300 元"],
-)
+
+    domains=['finance'],
+    aliases=['收款', '付款', '转账', '核销'],
+    terminal_on_draft=True,)
 def _draft_finance(args, ctx):
     from .. import actions as actmod
     from ..actions import finance as finact
@@ -183,7 +189,10 @@ def _draft_finance(args, ctx):
         "required": ["number", "changes"],
     },
     examples=["修改未审核收款单 SK001 的备注", "调整财务单 SK002 摘要说明", "更改草稿付款单 FK001 备注"],
-)
+
+    domains=['finance', 'workflow'],
+    aliases=['改财务单', '修改收款单'],
+    terminal_on_draft=True,)
 def _draft_finance_update(args, ctx):
     from .. import actions as actmod
     from ..actions import finance as finact

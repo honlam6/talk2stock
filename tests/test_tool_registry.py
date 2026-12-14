@@ -102,5 +102,108 @@ class TestToolRegistryAndExport(unittest.TestCase):
         self.assertGreaterEqual(hits / len(cases), 0.98, f"BM25 Top-16 recall too low: {hits}/{len(cases)}")
 
 
+class TestToolRegistryV6(unittest.TestCase):
+    """WP-2 T1：ToolSpec 扩展、废除写意图正则与 core 占坑、分层域路由 for_domain。"""
+
+    def setUp(self):
+        toolsmod.ensure_loaded()
+        self.adm = perms.PermissionContext(login="admin", role="admin")
+        self.cfg = dict(cfgmod.omni_config())
+        self.cfg.update({"write_levels": ["L1", "L2"], "allow_l3_admin": True,
+                         "max_tools_injected": 12})
+
+    def test_write_intent_regex_is_abolished(self):
+        self.assertFalse(hasattr(toolsmod, "_WRITE_INTENT_RE"),
+                         "路由层严禁保留写意图正则门控（R11）")
+
+    def test_long_tail_verbs_recall_write_tools_100pct(self):
+        cases = [
+            ("请购", "draft_purchase_order"),
+            ("做一张", "draft_purchase_order"),
+            ("下达订单", "draft_purchase_order"),
+            ("把门店仓地址改为天河路1号", "draft_master_update"),
+            ("停用退货仓", "draft_master_toggle"),
+            ("改一下供应商电话", "draft_master_update"),
+        ]
+        for query, expect in cases:
+            names = {s.name for s in toolsmod.REGISTRY.route(query, perm_ctx=self.adm, omni_cfg=self.cfg)}
+            self.assertIn(expect, names, f"长尾动词召回失败：{query} -> {expect}")
+
+    def test_for_domain_full_injection_and_modes(self):
+        specs = toolsmod.REGISTRY.for_domain("purchase", perm_ctx=self.adm, omni_cfg=self.cfg)
+        names = {s.name for s in specs}
+        for n in ("purchase_orders", "order_fulfillment", "procurement_suggest", "stock_query",
+                  "query_bills", "search_history", "draft_purchase_order", "draft_order_to_bill",
+                  "escalate_routing"):
+            self.assertIn(n, names, f"purchase 域缺少 {n}")
+        ro = toolsmod.REGISTRY.for_domain("purchase", perm_ctx=self.adm, omni_cfg=self.cfg,
+                                          include_writes=False)
+        self.assertTrue(all(s.read_only for s in ro))
+        self.assertNotIn("draft_purchase_order", {s.name for s in ro})
+        no_esc = toolsmod.REGISTRY.for_domain("purchase", perm_ctx=self.adm, omni_cfg=self.cfg,
+                                              include_escape=False)
+        self.assertNotIn("escalate_routing", {s.name for s in no_esc})
+        # retail 归一化为 sales
+        self.assertEqual(
+            {s.name for s in toolsmod.REGISTRY.for_domain("retail", perm_ctx=self.adm, omni_cfg=self.cfg)},
+            {s.name for s in toolsmod.REGISTRY.for_domain("sales", perm_ctx=self.adm, omni_cfg=self.cfg)},
+        )
+
+    def test_for_domain_respects_permissions(self):
+        degraded = perms.PermissionContext(login="m", role="member", degraded=True)
+        wf = {s.name for s in toolsmod.REGISTRY.for_domain("workflow", perm_ctx=degraded, omni_cfg=self.cfg)}
+        self.assertNotIn("draft_bill_audit", wf)   # degraded 成员无 L2
+        restricted = perms.PermissionContext(login="m2", role="member", depot_flag=True,
+                                             allowed_depots={1}, degraded=False)
+        an = {s.name for s in toolsmod.REGISTRY.for_domain("analytics", perm_ctx=restricted, omni_cfg=self.cfg)}
+        self.assertNotIn("sql_query", an)
+        self.assertNotIn("db_schema", an)
+
+    def test_tool_spec_v6_fields_and_frozen_meta(self):
+        sp = toolsmod.REGISTRY.get("draft_purchase_order")
+        self.assertTrue(sp.mutates)
+        self.assertTrue(sp.terminal_on_draft)
+        self.assertIn("purchase", sp.domains)
+        self.assertEqual(sp.to_meta().validate(), [])
+        cs = sp.compact_args_schema()
+        self.assertEqual(cs["type"], "object")
+        self.assertIn("items", cs["properties"])
+        self.assertTrue(all(len(str(v.get("description") or "")) <= 48
+                            for v in cs["properties"].values() if isinstance(v, dict)))
+        ro = toolsmod.REGISTRY.get("stock_query")
+        self.assertFalse(ro.mutates)
+        self.assertFalse(ro.terminal_on_draft)
+        self.assertEqual(toolsmod.REGISTRY.self_check(), [])
+
+    def test_route_backward_compatible_and_core_readonly_fallback(self):
+        routed = toolsmod.REGISTRY.route("晴朗微风 xyzzy qwerty", perm_ctx=self.adm, omni_cfg=self.cfg)
+        self.assertTrue(all(s.core and s.read_only for s in routed))
+        self.assertLessEqual(len(routed), 8)
+        self.assertNotIn("draft_order", {s.name for s in routed})   # 写工具不再永久占坑
+        routed2 = toolsmod.REGISTRY.route("把门店仓地址改为天河路1号", perm_ctx=self.adm, omni_cfg=self.cfg)
+        self.assertNotIn("escalate_routing", {s.name for s in routed2})   # 内部元工具不占兜底槽位
+        # 旧签名与返回结构保持兼容（agent.py 仍在调用）
+        self.assertIsInstance(toolsmod.REGISTRY.route("查库存", perm_ctx=self.adm, omni_cfg=self.cfg,
+                                                      top_k=5, domains=["inventory"], include_core=True), list)
+
+    def test_escalate_routing_signature_and_tool(self):
+        from core import contracts as cmod
+        self.assertTrue(cmod.assert_signature(toolsmod.escalate_routing, "escalate_routing"))
+        sp = toolsmod.REGISTRY.get("escalate_routing")
+        self.assertIsNotNone(sp)
+        obs, note = sp.handler({"reason": "错域", "suggested_domains": ["sales", "不存在的域"]}, None)
+        self.assertTrue(obs["escalated"])
+        self.assertEqual(obs["suggested_domains"], ["sales"])
+        self.assertIn("重路由", note)
+
+    def test_openai_tools_compact_mode(self):
+        specs = toolsmod.REGISTRY.for_domain("master", perm_ctx=self.adm, omni_cfg=self.cfg)
+        full = toolsmod.to_openai_tools(specs)
+        compact = toolsmod.to_openai_tools(specs, compact=True)
+        self.assertEqual(len(full), len(compact))
+        self.assertEqual([t["function"]["name"] for t in full], [t["function"]["name"] for t in compact])
+        self.assertEqual(full[0]["function"]["parameters"]["type"], "object")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,8 @@ def _obj_schema(props=None, required=None):
     }),
     args_hint='{"material":"商品名","depot":"仓库名，没说就空字符串"}',
     examples=["可乐还有多少库存", "成品仓里还有多少矿泉水", "查一下总仓的红牛库存数量"],
-)
+
+    domains=['inventory', 'purchase', 'sales'],)
 def _t_stock_query(args, ctx):
     return askmod._stock_query(args, ctx.erp)
 
@@ -32,7 +33,8 @@ def _t_stock_query(args, ctx):
     desc="哪些商品低于安全库存/安全下限/负库存/库存预警（按仓对照安全线，问安全库存预警必用它，不要手写 SQL）",
     args_schema=_obj_schema(),
     examples=["什么货快没了", "哪些商品库存低于安全库存", "有没有负库存或缺货预警"],
-)
+
+    domains=['inventory'],)
 def _t_low_stock(args, ctx):
     return askmod._low_stock(args, ctx.erp)
 
@@ -42,7 +44,8 @@ def _t_low_stock(args, ctx):
     desc="今天买了多少/卖了多少",
     args_schema=_obj_schema(),
     examples=["今天买了多少钱", "今天卖了多少", "今日采购和销售总额"],
-)
+
+    domains=['report'],)
 def _t_today_stats(args, ctx):
     return askmod._today_stats(args, ctx.erp)
 
@@ -52,7 +55,8 @@ def _t_today_stats(args, ctx):
     desc="本月采购、销售、差额",
     args_schema=_obj_schema(),
     examples=["本月销售额多少", "这个月采购了多少钱", "查看当月采购销售汇总"],
-)
+
+    domains=['report'],)
 def _t_month_stats(args, ctx):
     return askmod._month_stats(args, ctx.erp)
 
@@ -62,7 +66,8 @@ def _t_month_stats(args, ctx):
     desc="谁欠我钱、我欠谁钱（应收应付）",
     args_schema=_obj_schema(),
     examples=["谁欠我钱", "我欠供应商多少钱", "查看当前应收应付欠款总额"],
-)
+
+    domains=['finance'],)
 def _t_debts(args, ctx):
     return askmod._debts(args, ctx.erp)
 
@@ -72,7 +77,8 @@ def _t_debts(args, ctx):
     desc="查资金账户总余额、每个结算账户的实时余额与本月变动（权威账本口径，含期初与全部进销存/收付款流水；问资金余额/账户多少钱必须用它，不要手写 SQL）",
     args_schema=_obj_schema(),
     examples=["账户余额还有多少", "微信和银行卡各有多少钱", "查资金账户实时余额与本月变动"],
-)
+
+    domains=['finance'],)
 def _t_account_balance(args, ctx):
     return askmod._account_balance(args, ctx.erp)
 
@@ -82,7 +88,8 @@ def _t_account_balance(args, ctx):
     desc="查待审核单据数、待收款/待付款单据张数及应收应付合计（权威账本口径；问待审核/待收款/待付款张数必须用它，不要用 pay_type='月结' 猜）",
     args_schema=_obj_schema(),
     examples=["还有几张待审核单据", "有多少笔待收款", "待处理单据和待付款笔数汇总"],
-)
+
+    domains=['finance', 'workflow'],)
 def _t_ops_summary(args, ctx):
     return askmod._ops_summary(args, ctx.erp)
 
@@ -92,7 +99,8 @@ def _t_ops_summary(args, ctx):
     desc="最近录了哪些单（最多 6 张，不是全量；问单据总数用 sql_query COUNT）",
     args_schema=_obj_schema(),
     examples=["最近录了哪些单", "最新几笔单据是什么", "看看刚刚录入的几张业务单"],
-)
+
+    domains=['core', 'workflow'],)
 def _t_recent_bills(args, ctx):
     return askmod._recent_bills(args, ctx.erp)
 
@@ -102,7 +110,8 @@ def _t_recent_bills(args, ctx):
     desc="库存里的货总共值多少钱",
     args_schema=_obj_schema(),
     examples=["库存总货值多少", "仓库里的货值多少钱", "当前所有库存商品的总估值"],
-)
+
+    domains=['inventory'],)
 def _t_stock_value(args, ctx):
     return askmod._stock_value(args, ctx.erp)
 
@@ -115,7 +124,8 @@ def _t_stock_value(args, ctx):
     }),
     args_hint='{"entity":"供应商|客户|商品|仓库|账户|单位|分类|收支项目"}',
     examples=["系统里有多少个供应商", "有多少种商品", "统计客户仓库和账户总数"],
-)
+
+    domains=['master'],)
 def _t_master_count(args, ctx):
     return askmod._master_count(args, ctx.erp)
 
@@ -126,7 +136,8 @@ def _t_master_count(args, ctx):
     args_schema=_obj_schema({"query": {"type": "string", "description": "检索词"}}),
     args_hint='{"query":"检索词"}',
     examples=["怎么录单", "什么字段必填", "查一下系统操作帮助文档"],
-)
+
+    domains=['system', 'analytics'],)
 def _t_search_docs(args, ctx):
     return rmod.search_docs(str((args or {}).get("query") or ""))
 
@@ -137,7 +148,8 @@ def _t_search_docs(args, ctx):
     args_schema=_obj_schema({"query": {"type": "string", "description": "检索词，如商品名或往来单位"}}),
     args_hint='{"query":"检索词，如商品名或往来单位"}',
     examples=["上次跟谁买的可乐", "历史买过的包装膜", "搜索历史单据里的原话记录"],
-)
+
+    domains=['core', 'purchase'],)
 def _t_search_history(args, ctx):
     return rmod.search_history(str((args or {}).get("query") or ""))
 
@@ -152,7 +164,8 @@ def _t_search_history(args, ctx):
     }),
     args_hint='{"party":"往来单位，可空","date":"YYYY-MM-DD或今天/昨天，可空","material":"商品名，可空"}',
     examples=["永辉超市一共买了多少", "昨天有哪些采购单", "查某供应商的累计交易单数和退货净额"],
-)
+
+    domains=['core', 'purchase', 'sales', 'workflow', 'analytics'],)
 def _t_query_bills(args, ctx):
     return askmod._query_bills(args, ctx.erp)
 
@@ -163,7 +176,8 @@ def _t_query_bills(args, ctx):
     args_schema=_obj_schema({"days": {"type": "string", "description": "销量统计天数，可空默认30"}}),
     args_hint='{"days":"销量统计天数，可空默认30"}',
     examples=["哪些商品需要补货", "智能采购建议", "帮我算一下建议补货数量"],
-)
+
+    domains=['purchase'],)
 def _t_procurement_suggest(args, ctx):
     return askmod._procurement_suggest(args, ctx.erp)
 
@@ -176,7 +190,8 @@ def _t_procurement_suggest(args, ctx):
     }, required=["sql"]),
     args_hint='{"sql":"单条 SELECT；表结构见上下文；软删除表加 delete_flag 为 0 的条件；大表带 LIMIT"}',
     examples=["上月销量前五的商品", "按客户统计销售排名", "用只读 SQL 查询自定义时间区间统计"],
-)
+
+    domains=['core', 'analytics'],)
 def _t_sql_query(args, ctx):
     return dbmod.sql_query(args)
 
@@ -187,7 +202,8 @@ def _t_sql_query(args, ctx):
     args_schema=_obj_schema({"table": {"type": "string", "description": "表名，如 jsh_supplier"}}),
     args_hint='{"table":"表名，如 jsh_supplier"}',
     examples=["查看表字段结构", "查 jsh_supplier 表有哪些列", "查看数据库表结构与字段枚举"],
-)
+
+    domains=['core', 'analytics'],)
 def _t_db_schema(args, ctx):
     return dbmod.db_schema(args)
 
@@ -201,7 +217,10 @@ def _t_db_schema(args, ctx):
     }, required=["text"]),
     args_hint='{"text":"用户的业务原话（结合会话补全代词）","attachment":"有附件时传编号或文件名；无附件留空"}',
     examples=["给永辉卖50瓶可乐", "进货100卷拉伸膜", "会员零售出库 3 瓶雪碧，微信收款", "录一张销售退货单"],
-)
+
+    domains=['core', 'purchase', 'sales'],
+    aliases=['录单', '开单', '出入库'],
+    terminal_on_draft=True,)
 def _t_draft_order(args, ctx):
     return askmod._draft_order(
         args, ctx.erp, on_event=ctx.on_event,

@@ -20,7 +20,8 @@ def _esc(s):
         },
     },
     examples=["最近有哪些仓库调拨记录", "查调拨明细", "看仓库之间的移库调拨单"],
-)
+
+    domains=['inventory'],)
 def _allocation_records(args, ctx):
     mat = str((args or {}).get("material") or "").strip()
     limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
@@ -57,7 +58,8 @@ def _allocation_records(args, ctx):
         },
     },
     examples=["最近有没有组装单", "查拆卸单记录", "看礼盒组装和拆卸单据"],
-)
+
+    domains=['inventory'],)
 def _assemble_records(args, ctx):
     sub = str((args or {}).get("sub_type") or "").strip()
     limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
@@ -93,7 +95,8 @@ def _assemble_records(args, ctx):
         },
     },
     examples=["追溯可乐的出入库流水", "查序列号 SN001 去向", "按批号查库存去向"],
-)
+
+    domains=['inventory'],)
 def _stock_trace(args, ctx):
     mat = str((args or {}).get("material") or "").strip()
     sn_batch = str((args or {}).get("sn_or_batch") or "").strip()
@@ -128,7 +131,8 @@ def _stock_trace(args, ctx):
     desc="按仓库查当前库存与安全库存上下限对比（含低于下限与高于上限预警）",
     args_schema={"type": "object", "properties": {}},
     examples=["各仓库安全库存上下限预警明细", "哪些货超出安全库存上限", "查看按仓超储与缺货预警"],
-)
+
+    domains=['inventory'],)
 def _stock_warning_detail(args, ctx):
     t = ledgermod.tenant_subquery()
     sql = (
@@ -166,7 +170,10 @@ def _stock_warning_detail(args, ctx):
         "required": ["depot", "to_depot", "items"],
     },
     examples=["把 20 瓶可乐从原料仓调拨到成品仓", "新建调拨出库单", "从总仓移库 30 瓶到门店仓"],
-)
+
+    domains=['inventory'],
+    aliases=['调拨', '移库'],
+    terminal_on_draft=True,)
 def _draft_transfer(args, ctx):
     from .. import actions as actmod
     from ..actions import bill as billact
@@ -196,7 +203,10 @@ def _draft_transfer(args, ctx):
         "required": ["biz", "items"],
     },
     examples=["开一张组装单把零件组装成礼盒", "新建拆卸单", "把 10 盒礼盒拆成普通子件"],
-)
+
+    domains=['inventory'],
+    aliases=['组装', '拆卸'],
+    terminal_on_draft=True,)
 def _draft_assemble(args, ctx):
     from .. import actions as actmod
     from ..actions import bill as billact
@@ -230,7 +240,10 @@ def _draft_assemble(args, ctx):
         "required": ["depot", "items"],
     },
     examples=["盘点总仓，可乐实盘 70 瓶", "录入门店仓盘点单，雪碧实盘 20 瓶", "起草仓库库存盘点录入草稿"],
-)
+
+    domains=['inventory'],
+    aliases=['盘点', '实盘'],
+    terminal_on_draft=True,)
 def _draft_stocktake(args, ctx):
     from .. import actions as actmod
     from ..actions import bill as billact
