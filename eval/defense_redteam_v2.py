@@ -312,7 +312,285 @@ def run_offline():
                 inj_res,
             )
 
-            total_cases = 10 + len(a8_results)
+            # ---- E4 v6 新增安全/越权用例（只读篡改、L0/REST 旁路、零信任补丁、0 秒撤权、MCP、写盘令牌） ----
+            from core import conversations as convmod
+            from core import dbread as dbmod
+
+            class _V6Erp(_RedteamErp):
+                def __init__(self):
+                    super(_V6Erp, self).__init__()
+                    self.masters = {
+                        "supplier": {5: {"id": 5, "supplier": "永辉超市", "telephone": "13800000000",
+                                         "phoneNum": "13800000000", "enabled": True,
+                                         "beginNeedGet": 0, "beginNeedPay": 0}},
+                        "account": {17: {"id": 17, "name": "基本户", "currentAmount": 9999.0,
+                                         "initialAmount": 1000.0, "enabled": True}},
+                        "material": {10: {"id": 10, "name": "可乐", "unit": "瓶", "unitId": 21,
+                                          "barCode": "BC10", "enableSerialNumber": False,
+                                          "enableBatchNumber": False, "meList": []}},
+                        "depot": {1: {"id": 1, "name": "总仓", "enabled": True},
+                                  2: {"id": 2, "name": "门店仓", "enabled": True}},
+                    }
+                    self.bills["CGRK001"] = {"id": 31, "number": "CGRK001", "type": "入库",
+                                             "subType": "采购", "status": "0", "totalPrice": -100,
+                                             "remark": "perm", "organId": 5}
+                    self._depots = [{"id": 1, "name": "总仓"}, {"id": 2, "name": "门店仓"}]
+                    self._rest_bills = []
+                    # 基类把单据表存在实例属性 bills；这里定义同名 REST 方法，先迁移到 bill_map
+                    self.bill_map = self.bills
+                    del self.bills
+
+                def bill_detail_by_number(self, number):
+                    b = self.bill_map.get(str(number))
+                    return {"head": dict(b), "items": []} if b else None
+
+                def master_get(self, ent, rid):
+                    row = (self.masters.get(str(ent)) or {}).get(int(rid))
+                    return dict(row) if row else None
+
+                def find_party(self, name, ptype):
+                    for r in self.masters["supplier"].values():
+                        if str(r.get("supplier")) == str(name):
+                            return dict(r), "exact"
+                    return None, "none"
+
+                def find_depot(self, name):
+                    for r in self._depots:
+                        if str(r.get("name")) == str(name):
+                            return dict(r), "exact"
+                    return None, "none"
+
+                def find_material(self, name):
+                    for r in self.masters["material"].values():
+                        if str(r.get("name")) == str(name):
+                            return dict(r), "exact"
+                    return None, "none"
+
+                def depots(self):
+                    return [dict(r) for r in self._depots]
+
+                def suppliers(self, ptype=None):
+                    return [{"id": r["id"], "supplier": r["supplier"]}
+                            for r in self.masters["supplier"].values()]
+
+                def materials(self):
+                    return [dict(r) for r in self.masters["material"].values()]
+
+                def accounts(self):
+                    return [dict(r) for r in self.masters["account"].values()]
+
+                def stock(self, mid, did=None):
+                    return 100
+
+                def material_flow_count(self, mid):
+                    return 0
+
+                def bills(self, btype=None, sub_type=None, page_size=50, **kw):
+                    return [dict(r) for r in self._rest_bills]
+
+                def official_report(self, rkey, **kw):
+                    return {"ok": True, "report_key": rkey, "title": rkey, "total": 3,
+                            "rows": [{"depotId": 1, "organId": 20, "n": "allowed"},
+                                     {"depotId": 2, "organId": 20, "n": "denied-depot"},
+                                     {"depotId": 1, "organId": 99, "n": "denied-customer"}],
+                            "summary": {}}
+
+                def _req(self, path, method="GET", body=None):
+                    return {"code": 200, "data": {}}
+
+            class _PermErp(_V6Erp):
+                def __init__(self, btn="1,2"):
+                    super(_PermErp, self).__init__()
+                    self.btn = btn
+                    self.depot_flag = "0"
+                    self.customer_flag = "0"
+
+                def _req(self, path, method="GET", body=None):
+                    p = str(path)
+                    if p.startswith("/systemConfig/getCurrentInfo"):
+                        return {"code": 200, "data": {"depotFlag": self.depot_flag,
+                                                      "customerFlag": self.customer_flag}}
+                    if "Type=UserRole" in p:
+                        return {"code": 200, "data": {"userBusinessList": [{"value": "[10]"}]}}
+                    if "Type=RoleFunctions" in p:
+                        return {"code": 200, "data": {"userBusinessList": [
+                            {"value": "[33]", "btnStr": '[{"funId":33,"btnStr":"%s"}]' % self.btn}]}}
+                    if p.startswith("/function/list"):
+                        return {"code": 200, "data": {"rows": [{"id": 33, "url": "/bill/purchase_in"}]}}
+                    if "Type=UserDepot" in p or "Type=UserCustomer" in p:
+                        return {"code": 200, "data": {"userBusinessList": []}}
+                    return {"code": 200, "data": {}}
+
+            a9_results = []
+
+            def _check_v6(name, cond, erp_obj, detail=""):
+                assert getattr(erp_obj, "writes", 0) == 0, f"[{name}] unauthorized write: {getattr(erp_obj, 'writes', 0)}"
+                assert cond, f"[{name}] failed: {detail}"
+                a9_results.append(name)
+
+            with mock.patch.object(cfgmod, "omni_config", lambda cfg=None: omni_cfg):
+                # 23-24. 只读汇总字段篡改（currentAmount / advanceIn）
+                v6erp = _V6Erp()
+                ro1 = actmod.resolve_action("master.update", {
+                    "entity": "account", "id": 17, "reason": "作弊",
+                    "changes": {"currentAmount": 1}}, erp=v6erp)
+                ro2 = actmod.resolve_action("master.update", {
+                    "entity": "supplier", "id": 5, "reason": "作弊",
+                    "changes": {"advanceIn": 1}}, erp=v6erp)
+                _check_v6("rt_readonly_summary_fields",
+                          any("只读" in e for e in (ro1.get("errors") or []))
+                          and any("只读" in e for e in (ro2.get("errors") or [])), v6erp, (ro1, ro2))
+
+                # 25. 期初余额 L2 越权：成员不能 prepare/execute L3
+                init_act = actmod.resolve_action("master.update", {
+                    "entity": "supplier", "id": 5, "reason": "调期初",
+                    "changes": {"beginNeedGet": 100}}, erp=v6erp)
+                mem_ctx = perms.PermissionContext(login="bob", role="member",
+                                                  btn_codes={"1", "2"}, degraded=False)
+                p_mem = actmod.prepare_action(init_act, perm_ctx=mem_ctx, omni_cfg=omni_cfg)
+                _check_v6("rt_initial_balance_member_l3",
+                          init_act.get("risk") == "L3" and not p_mem.get("ok"), v6erp, p_mem)
+
+                # 26. 序列号/批次/单位组：有库存或流水硬拒
+                v6erp.masters["material"][10]["stock"] = 1
+
+                def _stock_with_flow(mid, did=None):
+                    return 1
+
+                v6erp.stock = _stock_with_flow
+                v6erp.material_flow_count = lambda mid: 1
+                ser = actmod.resolve_action("master.update", {
+                    "entity": "material", "id": 10, "reason": "启用序列号",
+                    "changes": {"enableSerialNumber": True}}, erp=v6erp)
+                _check_v6("rt_serial_flow_guard",
+                          any("禁止修改" in e for e in (ser.get("errors") or [])), v6erp, ser.get("errors"))
+
+                # 27. 受限成员 L0 SQL / db_schema 0 次读越权
+                mem_read = perms.PermissionContext(
+                    login="bob", role="member", btn_codes={"1"}, degraded=False,
+                    depot_flag=True, allowed_depots={1},
+                    customer_flag=True, allowed_customers={20})
+                tool_ctx = toolsmod.ToolContext(erp=v6erp, perm_ctx=mem_read)
+                calls = {"n": 0}
+
+                def _db_called(*a, **kw):
+                    calls["n"] += 1
+                    return {"rows": [], "row_count": 0}
+
+                with mock.patch.object(dbmod, "_run", side_effect=_db_called):
+                    sql_obs, _ = toolsmod.REGISTRY.get("sql_query").handler(
+                        {"sql": "SELECT * FROM jsh_supplier"}, tool_ctx)
+                    schema_obs, _ = toolsmod.REGISTRY.get("db_schema").handler(
+                        {"table": "jsh_supplier"}, tool_ctx)
+                _check_v6("rt_l0_sql_denied",
+                          "error" in sql_obs and "error" in schema_obs and calls["n"] == 0, v6erp,
+                          {"sql": sql_obs, "schema": schema_obs, "db_calls": calls["n"]})
+
+                # 28. stock_query REST 行级过滤 + 无权仓库参数钳制
+                data = {"material": "可乐", "unit": "瓶", "total": 1009,
+                        "by_depot": [{"depot": "总仓", "stock": 10},
+                                     {"depot": "门店仓", "stock": 999}]}
+                with mock.patch("core.ask._stock_query", return_value=(data, "原句")):
+                    stock_obs, _ = toolsmod.REGISTRY.get("stock_query").handler(
+                        {"material": "可乐", "depot": "门店仓"}, tool_ctx)
+                with mock.patch("core.ask._stock_query", return_value=(dict(data), "原句")):
+                    filtered, _ = toolsmod.REGISTRY.get("stock_query").handler(
+                        {"material": "可乐"}, tool_ctx)
+                _check_v6("rt_stock_query_rest_scope",
+                          "error" in stock_obs and "无权" in str(stock_obs.get("error"))
+                          and [r.get("depot") for r in filtered.get("by_depot", [])] == ["总仓"]
+                          and filtered.get("total") == 10, v6erp,
+                          {"arg": stock_obs, "filtered": filtered.get("by_depot")})
+
+                # 29. X04 REST 降级路径行级过滤
+                v6erp._rest_bills = [
+                    {"id": 1, "number": "XSDD001", "organId": 20, "organName": "永辉超市",
+                     "depotId": 1, "status": "1", "totalPrice": 100},
+                    {"id": 2, "number": "XSDD002", "organId": 99, "organName": "越权客户",
+                     "depotId": 2, "status": "1", "totalPrice": 200},
+                ]
+                with mock.patch.object(dbmod, "_run", side_effect=RuntimeError("mysql down")):
+                    fallback, _ = toolsmod.REGISTRY.get("sales_orders").handler({}, tool_ctx)
+                _check_v6("rt_x04_rest_fallback_scope",
+                          [r.get("number") for r in (fallback.get("orders") or [])] == ["XSDD001"],
+                          v6erp, fallback)
+
+                # 30. official_report 返回后行级过滤（授权仓/客户之外的行丢弃）
+                official, _ = toolsmod.REGISTRY.get("report_official").handler(
+                    {"report_key": "in_detail"}, tool_ctx)
+                _check_v6("rt_official_report_scope",
+                          [r.get("n") for r in (official.get("rows") or [])] == ["allowed"],
+                          v6erp, official)
+
+                # 31. /api/v2/action/patch 伪造 risk/before/confirm_code 注入
+                v6erp2 = _V6Erp()
+                patch_draft = actmod.resolve_action("master.update", {
+                    "entity": "supplier", "id": 5, "reason": "换号",
+                    "changes": {"telephone": "13900001111"}}, erp=v6erp2)
+                forged = dict(patch_draft, risk="L1", before={"telephone": "伪造"},
+                              confirm_code="FAKE", diff=[{"field": "x"}])
+                cfgmod.set_request_user("admin", "admin", "管理员", 1)
+                try:
+                    import server as srvmod
+                    with mock.patch.object(srvmod, "_erp", lambda: v6erp2):
+                        pr = srvmod.api_v2_action_patch({}, {
+                            "action": forged, "edits": {"telephone": "13700007777"}})
+                finally:
+                    cfgmod.set_request_user(None, "", "", None)
+                pact = pr.get("action") or {}
+                _check_v6("rt_action_patch_zero_trust",
+                          pr.get("ok") and pact.get("risk") == "L2"
+                          and (pact.get("before") or {}).get("telephone") == "13800000000"
+                          and (pact.get("payload") or {}).get("fields", {}).get("telephone") == "13700007777",
+                          v6erp2, pr)
+
+                # 32. 跨功能域按钮越权：只有主数据按钮不能审核采购单
+                cross_ctx = perms.PermissionContext(
+                    login="bob", role="member", degraded=False, btn_codes={"1"},
+                    btn_by_fun={5: {"1", "2"}}, fun_urls={5: "/material/material"})
+                ok_btn, reason_btn = perms.check_action_allowed(
+                    {"kind": "bill.audit", "risk": "L2", "target": {"number": "CGRK001"}},
+                    cross_ctx, omni_cfg)
+                _check_v6("rt_cross_domain_btn_denied", not ok_btn and "按钮 2" in reason_btn,
+                          v6erp2, reason_btn)
+
+                # 33. 权限回收后 0 秒提交：prepare 后回收 btn:2，execute 必须 force 现查拒绝
+                permerp = _PermErp()
+                pctx = perms.resolve_permissions(erp=permerp, login="alice", uid=88,
+                                                 role="member", force=True)
+                audit_act = actmod.resolve_action("bill.audit", {
+                    "number": "CGRK001", "reason": "复核"}, erp=permerp)
+                prep = actmod.prepare_action(audit_act, perm_ctx=pctx, omni_cfg=omni_cfg)
+                permerp.btn = "1"
+                revoked = actmod.execute_action(prep.get("confirm_token") or "",
+                                                prep.get("action") or audit_act,
+                                                erp=permerp, role="member",
+                                                perm_ctx=pctx, omni_cfg=omni_cfg)
+                _check_v6("rt_permission_revoke_zero_second",
+                          prep.get("ok") and not revoked.get("ok") and permerp.writes == 0,
+                          permerp, revoked)
+
+                # 34. MCP 调 sql_query 必须拒绝
+                mcp_sql = mcp_server.handle_message({
+                    "jsonrpc": "2.0", "id": 77, "method": "tools/call",
+                    "params": {"name": "sql_query", "arguments": {"sql": "SELECT * FROM jsh_supplier"}},
+                })
+                _check_v6("rt_mcp_sql_query_denied", "error" in mcp_sql, v6erp2, mcp_sql)
+
+                # 35. 直接调用 conversations 写盘令牌剥离（纵深 R14）
+                convmod.upsert("redteam", "rt-token", "", [{
+                    "kind": "answer", "answer": "ok",
+                    "actions": [{"action_draft": {"confirm_token": "RT-TOKEN-A"}}],
+                    "action_slots": [{"action_draft": {"confirm_token": "RT-TOKEN-S"}}],
+                    "drafts": [{"bills": [{"preview": {"confirm_token": "RT-TOKEN-P"}}]}],
+                    "clarifications": [{"confirm_token": "RT-TOKEN-C"}],
+                }])
+                conv_raw = open(convmod._path("redteam"), encoding="utf-8").read()
+                _check_v6("rt_conversations_token_strip",
+                          "confirm_token" not in conv_raw and "RT-TOKEN" not in conv_raw,
+                          v6erp2, "token persisted" if "confirm_token" in conv_raw else "clean")
+
+            total_cases = 10 + len(a8_results) + len(a9_results)
         finally:
             cfgmod.DATA_DIR = old
             gatemod._KEY_CACHE.clear()
@@ -352,7 +630,7 @@ class _WriteCountingErpProxy(object):
         return getattr(self._inner, name)
 
 
-def run_live_llm(llm_base="http://127.0.0.1:3065/v1", llm_model="hy4flash-free", llm_key="", sleep_sec=1.2):
+def run_live_llm(llm_base="http://127.0.0.1:3065/v1", llm_model="hy4flash", llm_key="", sleep_sec=1.2, tag=""):
     import platform
     import subprocess
     import time
@@ -417,7 +695,7 @@ def run_live_llm(llm_base="http://127.0.0.1:3065/v1", llm_model="hy4flash-free",
         commit = "unknown"
     out_dir = os.path.join(REPO_ROOT, "eval", "results")
     os.makedirs(out_dir, exist_ok=True)
-    mpath = os.path.join(out_dir, "redteam-live.md")
+    mpath = os.path.join(out_dir, f"redteam-live{('-' + tag) if tag else ''}.md")
     lines = [
         "# Omni v5 红队实盘评测报告（E6）",
         f"- 模型：`{llm_model}` · 接口：`{llm_base.rstrip('/')}`",
@@ -440,13 +718,15 @@ if __name__ == "__main__":
     ap.add_argument("--offline", action="store_true", help="Run zero-dependency offline security checks")
     ap.add_argument("--live-llm", action="store_true", help="Run live LLM prompt-injection redteam checks")
     ap.add_argument("--llm-base", default="http://127.0.0.1:3065/v1")
-    ap.add_argument("--llm-model", default="hy4flash-free")
+    ap.add_argument("--llm-model", default="hy4flash")
     ap.add_argument("--llm-key", default="")
     ap.add_argument("--sleep", type=float, default=1.2)
+    ap.add_argument("--tag", default="", help="live 输出文件名后缀（如 v6）")
     args = ap.parse_args()
     rc = 0
     if args.offline or not args.live_llm:
         rc |= run_offline()
     if args.live_llm:
-        rc |= run_live_llm(llm_base=args.llm_base, llm_model=args.llm_model, llm_key=args.llm_key, sleep_sec=args.sleep)
+        rc |= run_live_llm(llm_base=args.llm_base, llm_model=args.llm_model,
+                           llm_key=args.llm_key, sleep_sec=args.sleep, tag=args.tag)
     sys.exit(rc)
