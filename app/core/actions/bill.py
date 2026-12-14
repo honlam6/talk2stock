@@ -167,6 +167,18 @@ def resolve_bill_create(payload, erp=None):
         "status": str(p.get("status") or ("0" if biz == "stocktake" else "1")),
         "items": resolved_items,
     }
+    # E06：实付/实收金额大于单据合计会让应收/应付出现异常负数，必须强警告（人工确认前可见）
+    try:
+        _pay = normalized.get("pay_amount")
+        pay_val = float(_pay) if _pay not in (None, "") else None
+    except (TypeError, ValueError):
+        pay_val = None
+    if pay_val is not None and pay_val > round(total, 2) + 0.009:
+        warnings.append(
+            f"实付/实收金额 {round(pay_val, 2)} 大于单据合计 {round(total, 2)}，"
+            "将导致应收/应付账款出现异常负数；请核对金额，或改为部分收付"
+        )
+
     label = BIZ_LABEL_EXTENDED.get(biz, biz)
     summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · {len(resolved_items)}行 · 合计 {round(total, 2)} 元"
     rev_hint = ""

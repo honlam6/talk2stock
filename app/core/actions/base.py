@@ -578,6 +578,32 @@ def patch_action(action_draft, edits, erp=None, omni_cfg=None):
         if "party" in ed and str(ed.get("party") or "") != old_party:
             payload.pop("organ_id", None)       # 换交易对手 → 解锁 organ_id 重新匹配
 
+        if kind == "finance.create":
+            # WP-6 审计：财务单已有 rows 时，只改顶层 amount 会被 resolve 忽略（rows 优先），
+            # 造成「改了没生效」。单行 → 精确改写该行；多行 → 必须澄清，禁止静默分配。
+            amt_key = next((k for k in ("amount", "total_price", "totalPrice") if k in ed), None)
+            rows = payload.get("rows")
+            if amt_key and isinstance(rows, list) and rows:
+                try:
+                    new_amount = round(float(ed[amt_key]), 2)
+                except (TypeError, ValueError):
+                    new_amount = None
+                if new_amount is not None:
+                    if len(rows) == 1:
+                        row = dict(rows[0])
+                        row["eachAmount"] = new_amount
+                        payload["rows"] = [row]
+                        payload.pop(amt_key, None)
+                    else:
+                        return make_clarification(
+                            "finance.create", "finance",
+                            [{"field": "rows", "label": "要修改金额的行"}],
+                            question=(f"该财务单有 {len(rows)} 行明细，修改总金额 {new_amount} 无法自动分配到具体行；"
+                                      "请指明要改哪一行，或直接编辑对应行金额。"),
+                            partial_payload=payload,
+                            title="需要指明金额归属行",
+                        )
+
     new_act = _pkg.resolve_action(kind, payload, erp=erp, omni_cfg=omni_cfg)
     if is_clarification(new_act):
         return new_act

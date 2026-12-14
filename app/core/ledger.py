@@ -566,6 +566,48 @@ def ops_counts():
 # --------------------------------------------------------------------------
 # 4. 分仓库存 / 期初流水 / 分仓安全库存预警
 # --------------------------------------------------------------------------
+def master_disable_impact(entity, rid):
+    """停用主数据前的影响范围（只读，供 actions/master.py 生成 warnings）。
+
+    返回 {"stock_total": float, "stock_rows": int, "open_orders": int} 或 None（查不到就静默降级）。
+    - 非零库存：jsh_material_current_stock（含期初）；
+    - 未完成单据：jsh_depot_head.status IN ('0','3')（未审核 / 部分履约）且明细引用该主数据。
+    """
+    try:
+        ent = str(entity or "").strip().lower()
+        i = int(rid)
+    except (TypeError, ValueError):
+        return None
+    if ent not in ("material", "depot"):
+        return None
+    col = "material_id" if ent == "material" else "depot_id"
+    out = {"stock_total": 0.0, "stock_rows": 0, "open_orders": 0}
+    try:
+        rows = _q(
+            "SELECT COALESCE(SUM(current_number),0) AS total, COUNT(1) AS n "
+            "FROM jsh_material_current_stock "
+            f"WHERE {col}={i} AND IFNULL(delete_flag,'0')!='1' AND IFNULL(current_number,0)!=0",
+            limit=1,
+        )
+        if rows:
+            out["stock_total"] = _f(rows[0].get("total"))
+            out["stock_rows"] = int(rows[0].get("n") or 0)
+    except Exception:
+        return None
+    try:
+        rows = _q(
+            "SELECT COUNT(DISTINCT h.id) AS n FROM jsh_depot_head h "
+            "JOIN jsh_depot_item d ON d.header_id=h.id "
+            f"WHERE d.{col}={i} AND h.status IN ('0','3') AND IFNULL(h.delete_flag,'0')!='1'",
+            limit=1,
+        )
+        if rows:
+            out["open_orders"] = int(rows[0].get("n") or 0)
+    except Exception:
+        out["open_orders"] = 0          # 订单维度查不到就只提示库存，不误报
+    return out
+
+
 def depot_stock_sql(material_id):
     """DB 直查 jsh_material_current_stock（含期初），作为 REST 异常时的回退。"""
     try:

@@ -149,6 +149,23 @@ def resolve_master_toggle(payload, erp=None):
                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"])
     old_en = bool(before.get("enabled", True))
     diff = compute_diff({"enabled": old_en}, {"enabled": enabled})
+    warnings = []
+    if not enabled and entity in ("material", "depot"):
+        # spec/editing-and-edge-cases.md 场景 4.5：停用前提示非零库存 / 未完成单据影响范围
+        impact = None
+        try:
+            from .. import ledger as ledgermod
+            impact = ledgermod.master_disable_impact(entity, rid)
+        except Exception:
+            impact = None
+        if impact:
+            if impact.get("stock_rows"):
+                warnings.append(
+                    f"该{ENTITY_LABELS[entity]}仍有非零库存（{impact['stock_rows']} 条记录，合计 {round(impact['stock_total'], 2)}），"
+                    "停用后相关出入库与查询将受影响，请确认"
+                )
+            if impact.get("open_orders"):
+                warnings.append(f"仍有 {impact['open_orders']} 张未完成单据（未审核/部分履约）引用该{ENTITY_LABELS[entity]}，停用前请先处理")
     label = ENTITY_LABELS[entity]
     disp = before.get("supplier") or before.get("name") or str(rid)
     act = "启用" if enabled else "停用"
@@ -158,6 +175,7 @@ def resolve_master_toggle(payload, erp=None):
         target={"entity": entity, "id": int(rid)},
         before=before, diff=diff, reason=reason,
         summary=f"{act}{label}「{disp}」",
+        warnings=warnings,
     )
 
 
