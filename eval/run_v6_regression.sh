@@ -10,6 +10,18 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 mkdir -p .agent_trash
 
+# 离线自检（单测/红队/离线评测）必须在「omni 关闭」的干净配置下跑：
+# R6 要求 omni.enabled=False 时旧回归 100% 保持 v5 行为；实盘 config.json 常开 omni，
+# 直接跑会让 6 条 v5 行为断言失败并因 set -e 中断整条回归。
+# 实盘 LIVE 段开始前切回真实配置。
+CFG_LIVE_BACKUP=".agent_trash/config.live.$(date +%s).json"
+if [[ -f app/config.json ]]; then cp app/config.json "$CFG_LIVE_BACKUP"; fi
+cp app/config.example.json app/config.json
+restore_live_cfg() {
+  if [[ -f "$CFG_LIVE_BACKUP" ]]; then cp "$CFG_LIVE_BACKUP" app/config.json; fi
+}
+trap restore_live_cfg EXIT
+
 MODE="${1:-}"
 LLM_BASE="${T2S_LLM_BASE:-http://127.0.0.1:3065/v1}"
 LLM_MODEL="${T2S_LLM_MODEL:-hy4flash}"
@@ -37,8 +49,8 @@ python3 eval/validate_eval_data.py
 echo "=== [1/9] py_compile ==="
 python3 -m py_compile $(find app eval -name '*.py')
 
-echo "=== [2/9] unittest ==="
-python3 -m unittest discover -s tests -q
+echo "=== [2/9] unittest（omni 关闭的干净配置） ==="
+run_step "unittest" python3 -m unittest discover -s tests -q
 
 echo "=== [3/9] ToolRegistry self_check ==="
 PYTHONPATH=app python3 -c "from core.tools import ensure_loaded, REGISTRY; ensure_loaded(); errs = REGISTRY.self_check(); assert not errs, errs; print('Tools:', len(REGISTRY.all_specs()))"
@@ -64,6 +76,9 @@ if [[ ${#FAILED[@]} -gt 0 ]]; then
   exit 1
 fi
 echo "Offline regression PASSED (no results/report was written; use --live for real suites)."
+
+restore_live_cfg          # 实盘段使用真实配置（含 omni 开关、ERP 与模型档案）
+trap - EXIT
 
 if [[ "$MODE" != "--live" ]]; then
   exit 0
