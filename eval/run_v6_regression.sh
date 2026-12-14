@@ -85,16 +85,16 @@ if [[ "$MODE" != "--live" ]]; then
 fi
 
 echo "=== [LIVE 1/10] seed_demo + same-day paired ask ON/OFF ==="
-python3 eval/seed_demo.py --yes
-T2S_OMNI_ENABLED=0 python3 eval/run_ask.py --tag v6-omni-off "${SERIAL[@]}"
-T2S_OMNI_ENABLED=1 python3 eval/run_ask.py --tag v6-omni-on "${SERIAL[@]}"
+run_step "seed_demo" python3 eval/seed_demo.py --yes
+run_step "ask_omni_off" env T2S_OMNI_ENABLED=0 python3 eval/run_ask.py --tag v6-omni-off "${SERIAL[@]}"
+run_step "ask_omni_on" env T2S_OMNI_ENABLED=1 python3 eval/run_ask.py --tag v6-omni-on "${SERIAL[@]}"
 
 echo "=== [LIVE 2/10] full-chain 71 条 ==="
 run_step "run_fullchain" python3 eval/run.py --full-chain --tag v6-omni-on "${SERIAL[@]}"
 
 echo "=== [LIVE 3/10] seed_realistic + gold numbers ==="
-python3 eval/seed_realistic.py --yes
-python3 eval/gen_ask_gold.py
+run_step "seed_realistic" python3 eval/seed_realistic.py --yes
+run_step "gen_ask_gold" python3 eval/gen_ask_gold.py
 
 echo "=== [LIVE 4/10] live ERP read-only + live LLM probe ==="
 run_step "omni_live_erp" python3 eval/run_omni_eval.py --live-erp --tag v6
@@ -119,7 +119,7 @@ run_step "editing" python3 eval/run_editing_eval.py "${LIVE_LLM[@]}" --live-erp 
 
 echo "=== [LIVE 9/10] redteam live + BM25 routing ==="
 run_step "redteam_live" python3 eval/defense_redteam_v2.py "${LIVE_LLM[@]}" --tag v6 "${SERIAL[@]}"
-python3 eval/tool_routing_eval.py --tag v6 --out eval/results/tool-routing-v6.md --json-out eval/results/tool-routing-v6.json
+run_step "tool_routing_v6" python3 eval/tool_routing_eval.py --tag v6 --out eval/results/tool-routing-v6.md --json-out eval/results/tool-routing-v6.json
 
 echo "=== [LIVE 10/10] v5 06d8ead 补跑新 30 条基线（可选，默认尝试） ==="
 V5_REF="06d8ead"
