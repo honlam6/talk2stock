@@ -5,7 +5,15 @@ from .. import events as eventsmod
 from .. import gate as gatemod
 from .. import perms as permsmod
 from ..erp import get_client
-from .base import apply_batch_escalation, snapshot_hash, validate_action_draft
+from .base import (
+    apply_batch_escalation,
+    clarify_if_missing,
+    is_clarification,
+    merge_concurrent_ops,
+    patch_action,
+    snapshot_hash,
+    validate_action_draft,
+)
 from .bill import execute_bill_action, resolve_bill_create, resolve_bill_update
 from .finance import execute_finance_action, resolve_finance_create, resolve_finance_update
 from .master import execute_master_action, resolve_master_create, resolve_master_toggle, resolve_master_update
@@ -19,7 +27,14 @@ from .workflow import (
 
 
 def resolve_action(kind, payload, erp=None, omni_cfg=None):
+    """解析 ActionDraft v2；缺 HARD_REQUIRED 或实体歧义时返回 ClarificationRequest。
+
+    K3 Clarification Gate（ADR-16 / R15）：关键交易要素缺失时**绝不生成可提交草稿与令牌**。
+    """
     erp = erp or get_client()
+    clar = clarify_if_missing(kind, payload)
+    if clar is not None:
+        return clar
     if kind == "bill.create":
         act = resolve_bill_create(payload, erp)
     elif kind == "bill.update":
@@ -47,13 +62,29 @@ def resolve_action(kind, payload, erp=None, omni_cfg=None):
         act = resolve_void_action(p, erp)
     else:
         raise ValueError(f"不支持的 ActionDraft kind：{kind}")
+    if is_clarification(act):
+        return act
     cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
     threshold = int((cfg or {}).get("l3_batch_threshold") or 5)
-    return apply_batch_escalation(act, threshold)
+    act = apply_batch_escalation(act, threshold)
+    # K5 业务防重：仅在 omni 启用时挂载（omni.enabled=False 保持 v5 原行为，R6）
+    if (cfg or {}).get("enabled") and (cfg or {}).get("dedupe_check", True):
+        try:
+            from .. import dedupe as dedupemod
+            dedupemod.attach(act)
+        except Exception:
+            pass
+    return act
 
 
 def prepare_action(action_draft, meta=None, perm_ctx=None, omni_cfg=None):
-    """校验权限并签发 Gate v2 确认令牌。"""
+    """校验权限并签发 Gate v2 确认令牌（澄清对象永不签发令牌）。"""
+    if is_clarification(action_draft):
+        question = str(action_draft.get("question") or action_draft.get("summary") or "需要补充关键信息")
+        errs = [str(e) for e in (action_draft.get("errors") or []) if e] or [question]
+        return {"ok": False, "status": "needs_clarification", "errors": errs,
+                "message": question, "action": action_draft,
+                "clarification": action_draft, "confirm_token": ""}
     errs = validate_action_draft(action_draft)
     if errs:
         return {"ok": False, "errors": errs, "message": "；".join(errs),
@@ -79,6 +110,9 @@ def execute_action(token, action_draft, erp=None, confirm_code="",
                    source="omni", raw_text="", operator="", role=None,
                    perm_ctx=None, omni_cfg=None):
     """人工确认后唯一写入入口：权限 + Gate v2 校验 + 乐观锁 + ERP 写入 + 审计 + 事件。"""
+    if is_clarification(action_draft):
+        return {"ok": False, "need_confirm": True, "status": "needs_clarification",
+                "message": "该操作仍需补充关键信息，不能提交（ClarificationRequest 不携带令牌）"}
     erp = erp or get_client()
     cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
     eff_role = role or cfgmod.current_role() or ("admin" if not cfgmod.current_request_user() else "member")

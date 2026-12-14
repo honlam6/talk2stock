@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """单据审核/反审核（L2）、订单强结案（L2）、作废删单（L3）ActionDraft 与实时乐观锁查询。"""
 from ..erp import get_client
+from .resolver import resolve_bill_target
 from .base import (
     bill_before_snapshot,
     compute_diff,
@@ -11,11 +12,14 @@ from .base import (
 
 
 def _fetch_target(target_type, number, erp):
-    if target_type == "financial":
-        d = erp.financial_detail_by_number(number) if hasattr(erp, "financial_detail_by_number") else None
-        return (d or {}).get("head")
-    d = erp.bill_detail_by_number(number) if hasattr(erp, "bill_detail_by_number") else None
-    return (d or {}).get("head")
+    """K2：统一走 resolver（精确单号命中才返回表头；未命中给尾号候选，绝不静默匹配）。"""
+    res = resolve_bill_target(target_type, number, erp=erp)
+    return res.get("head") if res.get("status") == "ok" else None
+
+
+def _not_found_msg(target_type, number, erp):
+    res = resolve_bill_target(target_type, number, erp=erp)
+    return res.get("message") or f"未找到单据 {number}"
 
 
 def _before_snapshot(head):

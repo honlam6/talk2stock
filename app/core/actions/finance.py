@@ -4,6 +4,7 @@ import time
 
 from ..erp import FINANCIAL_TYPES, get_client
 from .base import bill_before_snapshot, compute_diff, make_action_draft
+from .resolver import resolve_bill_target
 
 FIN_LABEL = {
     "money_in": "收款单",
@@ -129,6 +130,8 @@ def resolve_finance_create(payload, erp=None):
         "status": str(p.get("status") or "1"),
         "rows": clean_rows,
     }
+    if abs(_num(normalized.get("discount_money"))) > round(total_amt, 2) + 0.01:
+        errors.append(f"优惠金额 {_num(normalized.get('discount_money'))} 大于收付款合计 {round(total_amt, 2)}，拒绝签发令牌（E07）")
     label = FIN_LABEL.get(ftype, ptype)
     summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · 金额 {round(total_amt, 2)} 元"
     return make_action_draft(
@@ -138,7 +141,163 @@ def resolve_finance_create(payload, erp=None):
     )
 
 
+# --------------------------------------------------------------------------
+# K4 · 财务单结构化 header_ops + item_ops（绑定 account_item.id）与确定性重算
+# --------------------------------------------------------------------------
+_FIN_ROW_ALIASES = {
+    "amount": "eachAmount", "each_amount": "eachAmount",
+    "in_out_item_id": "inOutItemId", "account_id": "accountId",
+    "bill_id": "billId", "bill_number": "billNumber", "source_number": "billNumber",
+}
+_FIN_ROW_DIFF_FIELDS = ("eachAmount", "inOutItemId", "accountId", "billId", "billNumber", "remark")
+_FIN_MONEY_HEADER_FIELDS = ("discountMoney", "totalPrice", "changeAmount", "accountId")
+
+
+def _ftype_from_head(head):
+    t = str((head or {}).get("type") or "")
+    for ftype, spec in FINANCIAL_TYPES.items():
+        if spec[0] == t:
+            return ftype
+    return ""
+
+
+def _row_id(row):
+    return str((row or {}).get("id") or "")
+
+
+def _normalize_header_ops(header_ops):
+    out = []
+    if isinstance(header_ops, dict):
+        for f, v in header_ops.items():
+            out.append({"field": str(f), "value": v})
+    elif isinstance(header_ops, (list, tuple)):
+        for op in header_ops:
+            if not isinstance(op, dict):
+                continue
+            field = str(op.get("field") or op.get("name") or "").strip()
+            if not field:
+                continue
+            val = op.get("value") if "value" in op else op.get("to", op.get("after"))
+            out.append({"field": field, "value": val})
+    return out
+
+
+def _normalize_item_ops(item_ops):
+    """规范化 item_ops；对已规范化的 ops（含 fields 子字典）保持幂等。"""
+    out = []
+    for op in (item_ops or []):
+        if not isinstance(op, dict):
+            continue
+        kind = str(op.get("op") or op.get("action") or "update").strip().lower()
+        if kind not in ("add", "update", "delete"):
+            kind = "update"
+        rid = op.get("id") if op.get("id") is not None else op.get("item_id")
+        fields = {}
+        if isinstance(op.get("fields"), dict):
+            for k, v in op["fields"].items():
+                fields[_FIN_ROW_ALIASES.get(str(k), str(k))] = v
+        else:
+            src = op.get("row") if isinstance(op.get("row"), dict) else op
+            for k, v in src.items():
+                if k in ("op", "action", "id", "item_id", "index", "row", "fields"):
+                    continue
+                fields[_FIN_ROW_ALIASES.get(str(k), str(k))] = v
+        out.append({"op": kind, "id": ("" if rid is None else str(rid)),
+                    "index": op.get("index"), "fields": fields})
+    return out
+
+
+def _recompute_fin_head(head, rows, ftype, warnings=None):
+    """严守「付款单明细正、表头负」铁律重算 totalPrice / changeAmount。"""
+    head = dict(head or {})
+    spec = FINANCIAL_TYPES.get(ftype)
+    if not spec:
+        return head
+    _ptype, _pre, _party, neg = spec
+    total = round(sum(abs(_num(r.get("eachAmount"))) for r in rows), 2)
+    disc = abs(round(_num(head.get("discountMoney")), 2))
+    change_amt = round(max(total - disc, 0.0), 2) if ftype in ("money_in", "money_out") else total
+    old_total = head.get("totalPrice")
+    head["totalPrice"] = -total if neg else total
+    head["changeAmount"] = -change_amt if neg else change_amt
+    if disc > 0:
+        head["discountMoney"] = disc
+    if warnings is not None and old_total is not None and _num(old_total) != _num(head["totalPrice"]):
+        warnings.append(f"表头 totalPrice 已按明细重算：{old_total} → {head['totalPrice']}")
+    return head
+
+
+def apply_ops_to_state(head, items, header_ops=None, item_ops=None, erp=None):
+    """把结构化 header_ops + item_ops 应用到财务单状态并确定性重算。"""
+    base_head = dict(head or {})
+    base_items = [dict(r) for r in (items or []) if isinstance(r, dict)]
+    h_ops = _normalize_header_ops(header_ops)
+    i_ops = _normalize_item_ops(item_ops)
+    errors, warnings, diff = [], [], []
+
+    after = dict(base_head)
+    for op in h_ops:
+        f = op["field"]
+        before_v = after.get(f)
+        after[f] = op["value"]
+        if before_v != op["value"]:
+            diff.append({"field": f, "before": before_v, "after": op["value"]})
+
+    rows = [dict(r) for r in base_items]
+    for n, op in enumerate(i_ops, 1):
+        kind, rid, fields = op["op"], op["id"], op["fields"]
+        if kind == "add":
+            new_row = dict(fields)
+            if "eachAmount" in new_row:
+                new_row["eachAmount"] = abs(round(_num(new_row.get("eachAmount")), 2))
+            rows.append(new_row)
+            continue
+        hit = None
+        if rid:
+            hit = next((r for r in rows if _row_id(r) == rid), None)
+        elif op.get("index") is not None:
+            try:
+                hit = rows[int(op["index"])]
+            except (IndexError, ValueError, TypeError):
+                hit = None
+        if hit is None:
+            errors.append(f"item_ops 第{n}条未找到明细行 id={rid or op.get('index')}")
+            continue
+        if kind == "delete":
+            rows = [r for r in rows if r is not hit]
+            diff.append({"field": f"rows[id={rid}].deleted", "before": True, "after": False})
+            continue
+        before_row = dict(hit)
+        hit.update(fields)
+        idx = rows.index(hit)
+        # 明细金额一律传正数（后端 AccountItemService 内部自动取负）
+        if "eachAmount" in hit:
+            raw_ea = _num(hit.get("eachAmount"))
+            if raw_ea < 0:
+                warnings.append(f"第{idx + 1}行金额按 jshERP 口径取绝对值（明细必须传正数）")
+            hit["eachAmount"] = abs(round(raw_ea, 2))
+        for f in _FIN_ROW_DIFF_FIELDS:
+            if before_row.get(f) != hit.get(f):
+                diff.append({"field": f"rows[{idx}].{f}", "before": before_row.get(f), "after": hit.get(f)})
+
+    if not rows:
+        errors.append("至少需要一行财务明细（不能把明细行全部删空）")
+    for idx, r in enumerate(rows, 1):
+        if abs(_num(r.get("eachAmount"))) <= 0:
+            errors.append(f"第{idx}行金额必须大于 0")
+    ftype = _ftype_from_head(base_head)
+    money_touched = bool(i_ops) or any(op["field"] in _FIN_MONEY_HEADER_FIELDS for op in h_ops)
+    if money_touched and ftype:
+        after = _recompute_fin_head(after, rows, ftype, warnings)
+        total = round(sum(abs(_num(r.get("eachAmount"))) for r in rows), 2)
+        if abs(_num(after.get("discountMoney"))) > total + 0.01:
+            errors.append(f"优惠金额 {_num(after.get('discountMoney'))} 大于收付款合计 {total}，拒绝签发令牌（E07）")
+    return {"head": after, "rows": rows, "errors": errors, "warnings": warnings,
+            "diff": diff, "header_ops": h_ops, "item_ops": i_ops, "ftype": ftype}
+
+
 def resolve_finance_update(payload, erp=None):
+    """L2 改财务单：支持结构化 header_ops + item_ops（绑定 account_item.id）与确定性重算。"""
     erp = erp or get_client()
     p = dict(payload or {})
     bill_no = str(p.get("number") or p.get("bill_no") or "").strip()
@@ -148,18 +307,47 @@ def resolve_finance_update(payload, erp=None):
             "finance.update", "finance", "L2", "修改财务单", p, reason=reason,
             errors=["缺少原财务单编号 number"],
         )
-    det = erp.financial_detail_by_number(bill_no) if hasattr(erp, "financial_detail_by_number") else None
+    res = resolve_bill_target("financial", bill_no, erp=erp)
+    det = res.get("detail") if res.get("status") == "ok" else None
     if not det or not det.get("head"):
         return make_action_draft(
             "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, reason=reason,
-            errors=[f"未找到财务单 {bill_no}"],
+            errors=[res.get("message") or f"未找到财务单 {bill_no}"],
         )
     head = det["head"]
-    if str(head.get("status") or "") != "0":
-        return make_action_draft(
+    base_items = [dict(r) for r in (det.get("items") or []) if isinstance(r, dict)]
+    status = str(head.get("status") or "")
+    if status != "0":
+        act = make_action_draft(
             "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, before=head, reason=reason,
-            errors=[f"财务单 {bill_no} 状态为 {head.get('status')}（非未审核），不能直接修改，请先反审核"],
+            errors=[f"财务单 {bill_no} 状态为 {status}（非未审核），不能直接修改，请先反审核"],
         )
+        act["alternatives"] = [
+            {"path": "A", "action": "finance.unaudit",
+             "desc": "先起草反审核（L2）→ 确认后再修改 → 再审核"},
+            {"path": "B", "action": "reverse", "desc": "生成红冲冲销单 + 重开正确新单"},
+        ]
+        return act
+
+    header_ops = p.get("header_ops")
+    item_ops = p.get("item_ops")
+    if header_ops or item_ops:
+        st = apply_ops_to_state(head, base_items, header_ops, item_ops, erp=erp)
+        act = make_action_draft(
+            "finance.update", "finance", "L2", f"修改财务单 {bill_no}",
+            {"head_id": head.get("id"), "bill_no": bill_no, "number": bill_no,
+             "info": st["head"], "rows": st["rows"],
+             "header_ops": st["header_ops"], "item_ops": st["item_ops"]},
+            target={"target_type": "financial", "id": head.get("id"), "number": bill_no},
+            before=bill_before_snapshot(head), diff=st["diff"], reason=reason,
+            summary=f"修改未审核财务单 {bill_no}（{len(st['diff'])} 项变更）",
+            warnings=st["warnings"], errors=st["errors"],
+        )
+        act["ops"] = {"header_ops": st["header_ops"], "item_ops": st["item_ops"],
+                      "base_head": dict(head), "base_items": base_items}
+        return act
+
+    # —— 兼容旧路径：changes + 整表 rows 透传（行为与 v5 完全一致）——
     changes = dict(p.get("changes") or {})
     changes.pop("tenantId", None)
     after = dict(head, **changes)
@@ -170,7 +358,7 @@ def resolve_finance_update(payload, erp=None):
             errors=["未检测到任何变更字段"],
         )
     snap = bill_before_snapshot(head)
-    return make_action_draft(
+    act = make_action_draft(
         "finance.update", "finance", "L2", f"修改财务单 {bill_no}",
         {"head_id": head.get("id"), "bill_no": bill_no, "info": after,
          "rows": p.get("rows") or det.get("items") or []},
@@ -178,6 +366,9 @@ def resolve_finance_update(payload, erp=None):
         before=snap, diff=diff, reason=reason,
         summary=f"修改未审核财务单 {bill_no}（{len(diff)} 项变更）",
     )
+    act["ops"] = {"header_ops": _normalize_header_ops(changes), "item_ops": [],
+                  "base_head": dict(head), "base_items": base_items}
+    return act
 
 
 def execute_finance_action(action, erp):

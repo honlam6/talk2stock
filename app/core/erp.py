@@ -1566,6 +1566,10 @@ class JshERP:
                 params["materialParam"] = str(material or "")
                 if depot_id:
                     params["depotId"] = depot_id
+                # K6：DepotItemController.findStockWarningCount 第 911 行直接执行
+                # `mpList.split(",")` 且未判空，不传该参数会触发服务端 NPE（code=500
+                # 「获取数据失败」，v3_92 实盘失败根因）。显式传空串根治。
+                params["mpList"] = ""
 
         qs = urllib.parse.urlencode(params)
         j = self._req(f"{path}?{qs}")
