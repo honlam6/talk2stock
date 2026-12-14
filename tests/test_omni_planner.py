@@ -240,3 +240,174 @@ class TestOmniPlannerAndSupervisor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _DualIdentityErp(_FakeErp):
+    def suppliers(self, ptype=None):
+        if ptype == "供应商":
+            return [{"id": 1, "supplier": "永辉超市"}]
+        if ptype == "客户":
+            return [{"id": 2, "supplier": "永辉超市"}]
+        return []
+
+
+class TestWp4M1Router(unittest.TestCase):
+    """WP-4 / M1：Abstain-First 快速分类、4 级修订定址、合并式单次规划与逃生重路由。"""
+
+    def setUp(self):
+        toolsmod.ensure_loaded()
+        self.prof = {"model": "hy4flash", "base_url": "http://localhost:9999/v1", "api_key": "k"}
+        self.cfg = {
+            "enabled": True,
+            "write_levels": ["L1", "L2", "L3"],
+            "allow_l3_admin": True,
+            "domains": ["core", "purchase", "sales", "retail", "inventory",
+                        "finance", "master", "report", "workflow", "analytics", "system"],
+            "planner": "llm",
+            "plan_confirm": False,
+            "native_tools": "off",
+            "max_tools_injected": 16,
+        }
+        self.adm = permsmod.PermissionContext(login="admin", role="admin")
+
+    def test_high_confidence_single_domain_zero_llm(self):
+        from core.agents import router
+        with mock.patch.object(llmmod, "_chat", side_effect=AssertionError("fast route must not call LLM")):
+            dec = router.route_request("可乐还有多少库存", prof=self.prof, omni_cfg=self.cfg,
+                                       perm_ctx=self.adm)
+        self.assertEqual(dec.mode, "single")
+        self.assertEqual(dec.domain, "inventory")
+        self.assertEqual(dec.source, "fast_rule")
+        self.assertFalse(getattr(dec, "llm_used", False))
+
+    def test_dual_identity_and_ambiguous_return_abstain_to_llm(self):
+        from core.agents import router
+        fast = router.classify_fast("永辉超市欠款多少", erp=_DualIdentityErp(), perm_ctx=self.adm)
+        self.assertTrue(fast["abstain"])
+        self.assertIn("dual_identity", fast["reason"])
+        fast2 = router.classify_fast("帮我退货", perm_ctx=self.adm)
+        self.assertTrue(fast2["abstain"])
+        self.assertIn("ambiguous_word", fast2["reason"])
+
+        plan_json = json.dumps({"steps": [{
+            "step": 1, "domain": "finance", "mode": "read",
+            "goal": "查询永辉超市当前欠款", "depends_on": [], "needs": [],
+        }]}, ensure_ascii=False)
+        with mock.patch.object(llmmod, "_chat", return_value=plan_json) as m_chat:
+            dec = router.route_request("永辉超市欠款多少", prof=self.prof,
+                                       erp=_DualIdentityErp(), omni_cfg=self.cfg,
+                                       perm_ctx=self.adm)
+        self.assertEqual(m_chat.call_count, 1, "双身份必须弃权并交 LLM 合并路由")
+        self.assertEqual(dec.mode, "single")
+        self.assertEqual(dec.domain, "finance")
+        self.assertEqual(dec.source, "llm_planner")
+
+    def test_revision_four_level_addressing_and_ambiguity_clarification(self):
+        from core.agents import router
+        bill0 = {
+            "slot_index": 0, "kind": "bill.create", "domain": "purchase", "status": "draft",
+            "action_draft": {"kind": "bill.create", "domain": "purchase", "title": "采购单A",
+                             "payload": {"biz": "purchase_in", "items": [{"name": "可乐", "qty": 10, "price": 2}]}},
+        }
+        fin1 = {
+            "slot_index": 1, "kind": "finance.create", "domain": "finance", "status": "draft",
+            "action_draft": {"kind": "finance.create", "domain": "finance", "title": "收款单B",
+                             "payload": {"ftype": "money_in", "party": "永辉超市", "amount": 100}},
+        }
+        slots = [bill0, fin1]
+        r1 = router.resolve_revision_target("把第一张数量改成 80", slots)
+        self.assertTrue(r1["is_revision"])
+        self.assertEqual(r1["level"], 1)
+        self.assertEqual(r1["target_slot_index"], 0)
+        self.assertIsNone(r1["clarification"])
+
+        r2 = router.resolve_revision_target("把金额改成 200", slots)
+        self.assertEqual(r2["level"], 2)
+        self.assertEqual(r2["target_slot_index"], 1)
+
+        r3 = router.resolve_revision_target("把那张改一下", [bill0])
+        self.assertEqual(r3["level"], 3)
+        self.assertEqual(r3["target_slot_index"], 0)
+
+        bill2 = dict(bill0, slot_index=2, action_draft=dict(bill0["action_draft"], title="采购单C"))
+        r4 = router.resolve_revision_target("把数量改成 80", [bill0, bill2])
+        self.assertTrue(r4["is_revision"])
+        self.assertEqual(r4["level"], 4)
+        self.assertIsNone(r4["target_slot_index"])
+        clar = r4["clarification"]
+        self.assertEqual(clar["status"], "needs_clarification")
+        self.assertEqual(clar.get("confirm_token"), "")
+        self.assertEqual(len(clar["candidates"]), 2)
+        self.assertTrue(clar["question"])
+
+    def test_merged_planner_uses_1200_tokens_30s_wall_no_extra_thread(self):
+        from core.agents import planner as plannermod
+        seen = {}
+        main_ident = __import__("threading").get_ident()
+
+        def fake_chat(prof, messages, **kw):
+            seen["thread"] = __import__("threading").get_ident()
+            seen["kw"] = kw
+            seen["prof"] = prof
+            return json.dumps({"steps": [{
+                "step": 1, "domain": "inventory", "mode": "read",
+                "goal": "查询可乐当前库存", "depends_on": [], "needs": [],
+            }]}, ensure_ascii=False)
+
+        with mock.patch.object(llmmod, "_chat", side_effect=fake_chat):
+            plan = plannermod.plan_with_llm("可乐还有多少库存", self.prof)
+        self.assertIsNotNone(plan)
+        self.assertEqual(seen["kw"].get("decision_max_tokens"), 1200)
+        self.assertEqual(seen["kw"].get("purpose"), "omni_plan")
+        self.assertEqual(float(seen["prof"].get("wall_timeout")), 30.0)
+        self.assertEqual(seen["thread"], main_ident, "合并规划必须同步调用 llm._chat，禁止另起挂死线程")
+
+    def test_mode_a_escalate_routing_reroutes_at_most_once(self):
+        calls = []
+
+        def fake_run_agent(goal, tools, **kw):
+            calls.append(set(tools.keys()))
+            if len(calls) == 1:
+                return {
+                    "ok": True,
+                    "answer": "当前域无法处理",
+                    "steps": [{"step": 1, "tool": "escalate_routing", "ok": True,
+                               "note": "触发单域逃生重路由：需要财务域"}],
+                    "observations": [{"escalated": True, "reason": "需要财务域"}],
+                    "tokens": {"prompt": 10, "completion": 5},
+                    "meta": {"llm_calls": 1, "empty_retries": 0, "ttfb_ms": [1]},
+                    "grounded": True,
+                    "escalate_routing": {
+                        "signal": "escalate_routing",
+                        "reason": "需要财务域",
+                        "suggested_domains": ["finance"],
+                    },
+                }
+            return {
+                "ok": True,
+                "answer": "永辉超市欠款 100 元。",
+                "steps": [{"step": 1, "tool": "debts", "ok": True, "note": "永辉超市欠款 100 元"}],
+                "observations": [{"party": "永辉超市", "debt": 100}],
+                "tokens": {"prompt": 20, "completion": 10},
+                "meta": {"llm_calls": 1, "empty_retries": 0, "ttfb_ms": [2]},
+                "grounded": True,
+            }
+
+        plan_json = json.dumps({"steps": [{
+            "step": 1, "domain": "finance", "mode": "read",
+            "goal": "查询永辉超市欠款", "depends_on": [], "needs": [],
+        }]}, ensure_ascii=False)
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self.prof), \
+             mock.patch.object(cfgmod, "omni_config", lambda cfg=None: self.cfg), \
+             mock.patch.object(llmmod, "_chat", return_value=plan_json) as m_chat, \
+             mock.patch.object(agentmod, "run_agent", side_effect=fake_run_agent):
+            res = agentsmod.run_omni_ask("帮我查一下库存", erp=_FakeErp(), perm_ctx=self.adm)
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(calls), 2, "错域后必须且只能重路由一次")
+        self.assertIn("debts", calls[1])
+        self.assertIn("escalate_routing", calls[0])
+        self.assertIn("escalate_routing", calls[1], "Mode A 必须自动挂载逃生元工具")
+        self.assertEqual(m_chat.call_count, 1)
+        self.assertEqual(len(res["meta"].get("escalations") or []), 1)
+        self.assertEqual(res["meta"].get("escalated_from"), "inventory")
