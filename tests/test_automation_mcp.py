@@ -206,5 +206,67 @@ class TestAutomationAndMcp(unittest.TestCase):
         self.assertIn("error", bad)
 
 
+class TestMcpLeastPrivilege(unittest.TestCase):
+    """WP-2 T4：MCP 默认移除 sql_query/db_schema，遵守 omni.domains 与 write_levels。"""
+
+    def setUp(self):
+        from core import tools as toolsmod
+        toolsmod.ensure_loaded()
+        self.toolsmod = toolsmod
+
+    def _names(self, cfg):
+        with mock.patch.object(cfgmod, "omni_config", lambda _c=None: cfg):
+            lst = mcp_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        return {t["name"] for t in lst["result"]["tools"]}
+
+    def _call(self, name, cfg):
+        with mock.patch.object(cfgmod, "omni_config", lambda _c=None: cfg):
+            return mcp_server.handle_message({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": name, "arguments": {}},
+            })
+
+    def test_sql_tools_not_exposed_by_default(self):
+        cfg = {"domains": ["core", "inventory", "finance"], "write_levels": ["L1"]}
+        names = self._names(cfg)
+        self.assertNotIn("sql_query", names)
+        self.assertNotIn("db_schema", names)
+        self.assertIn("stock_query", names)
+        for name in ("sql_query", "db_schema"):
+            resp = self._call(name, cfg)
+            self.assertIn("error", resp, name)
+            self.assertIn("禁止", resp["error"]["message"])
+
+    def test_sql_tools_exposed_only_with_explicit_admin_config(self):
+        cfg = {"domains": ["core"], "write_levels": ["L1"],
+               "mcp_allow_sql": True, "mcp_role": "admin"}
+        names = self._names(cfg)
+        self.assertIn("sql_query", names)
+        self.assertIn("db_schema", names)
+        # 仅开 mcp_allow_sql 但仍以 member 档案运行 → 仍不暴露
+        cfg_member = dict(cfg, mcp_role="member")
+        self.assertNotIn("sql_query", self._names(cfg_member))
+
+    def test_read_only_and_write_levels_respected(self):
+        base = {"domains": ["core", "finance", "inventory"], "write_levels": ["L1"]}
+        self.assertIn("draft_finance", self._names(base))
+        self.assertNotIn("draft_finance", self._names(dict(base, mcp_read_only=True)))
+        self.assertNotIn("draft_finance", self._names(dict(base, write_levels=[])))
+        # L2/L3 永久禁止
+        self.assertNotIn("draft_bill_audit", self._names(dict(base, write_levels=["L1", "L2"])))
+
+    def test_domains_gate_and_button_permissions(self):
+        cfg = {"domains": ["inventory"], "write_levels": ["L1"]}
+        names = self._names(cfg)
+        self.assertIn("stock_query", names)
+        self.assertNotIn("draft_finance", names)      # finance 域未开启
+        self.assertNotIn("draft_master_create", names)  # 按钮权限未授予 MCP member 档案
+
+    def test_call_side_matches_list_side(self):
+        cfg = {"domains": ["inventory"], "write_levels": ["L1"]}
+        resp = self._call("draft_finance", cfg)
+        self.assertIn("error", resp)
+
+
 if __name__ == "__main__":
     unittest.main()
