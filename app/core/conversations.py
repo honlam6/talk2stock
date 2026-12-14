@@ -86,6 +86,71 @@ def _lean_draft(p):
     return out
 
 
+# --------------------------------------------------------------------------
+# Omni v6 · WP-5 U5：纵深令牌剥离 + v6 草稿/澄清/计划持久化
+# --------------------------------------------------------------------------
+TOKEN_KEYS = ("confirm_token",)
+MAX_ACTION_JSON = 6000
+
+
+def _strip_tokens(obj, _depth=0):
+    """递归剥离一切 confirm_token 字段（写盘前强制执行，纵深防御 R14）。"""
+    if _depth > 8:
+        return obj
+    if isinstance(obj, dict):
+        return {k: _strip_tokens(v, _depth + 1) for k, v in obj.items() if k not in TOKEN_KEYS}
+    if isinstance(obj, list):
+        return [_strip_tokens(v, _depth + 1) for v in obj]
+    return obj
+
+
+def _lean_action(a):
+    """v6 ActionDraft 瘦身：去令牌 + 裁剪超大快照，保留前端编辑所需最小字段。"""
+    if not isinstance(a, dict):
+        return None
+    out = _strip_tokens(a)
+    for k in ("before", "ops"):
+        v = out.get(k)
+        if isinstance(v, (dict, list)):
+            try:
+                if len(json.dumps(v, ensure_ascii=False)) > 2000:
+                    out[k] = {"_truncated": True}
+            except (TypeError, ValueError):
+                out[k] = {"_truncated": True}
+    try:
+        if len(json.dumps(out, ensure_ascii=False)) > MAX_ACTION_JSON:
+            for k in ("before", "ops", "payload"):
+                out.pop(k, None)
+            out["_truncated"] = True
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def _lean_clarification(c):
+    """ClarificationRequest 瘦身：永不携带令牌。"""
+    if not isinstance(c, dict):
+        return None
+    out = _strip_tokens(c)
+    out.pop("confirm_token", None)
+    return out
+
+
+def _lean_plan(p):
+    """执行计划瘦身：保留 DAG depends_on，最多 6 步。"""
+    if not isinstance(p, dict):
+        return None
+    steps = []
+    for st in (p.get("steps") or [])[:6]:
+        if not isinstance(st, dict):
+            continue
+        steps.append({k: st.get(k) for k in ("id", "domain", "mode", "goal", "depends_on",
+                                             "optional_condition", "tools") if st.get(k) is not None})
+    out = {k: p.get(k) for k in ("mode", "domains", "reason", "source") if p.get(k) is not None}
+    out["steps"] = steps
+    return _strip_tokens(out)
+
+
 def _lean_turn(t):
     if not isinstance(t, dict):
         return None
@@ -127,6 +192,37 @@ def _lean_turn(t):
         drafts = [d for d in (_lean_draft(p) for p in (t.get("drafts") or [])[:3]) if d]
         if drafts:
             out["drafts"] = drafts
+        actions = [x for x in (_lean_action(a) for a in (t.get("actions") or [])[:8]) if x]
+        if actions:
+            out["actions"] = actions
+        slots = []
+        for sl in (t.get("action_slots") or [])[:8]:
+            if not isinstance(sl, dict):
+                continue
+            slot = {k: sl.get(k) for k in ("slot_index", "kind", "domain", "status")
+                    if sl.get(k) is not None}
+            ad = _lean_action(sl.get("action_draft"))
+            if ad:
+                slot["action_draft"] = ad
+            cl = _lean_clarification(sl.get("clarification"))
+            if cl:
+                slot["clarification"] = cl
+            pf = sl.get("partial_failures")
+            if isinstance(pf, list) and pf:
+                slot["partial_failures"] = _strip_tokens(pf[:4])
+            slots.append(slot)
+        if slots:
+            out["action_slots"] = slots
+        clars = [x for x in (_lean_clarification(c) for c in (t.get("clarifications") or [])[:6]) if x]
+        if clars:
+            out["clarifications"] = clars
+        plan = _lean_plan(t.get("plan"))
+        if plan:
+            out["plan"] = plan
+        if t.get("need_plan_confirm"):
+            out["need_plan_confirm"] = True
+        if t.get("source_text"):
+            out["source_text"] = _clip(t.get("source_text"), 2000)
         return out
     return None
 
@@ -154,6 +250,7 @@ def load(login):
 
 def _save(login, doc):
     os.makedirs(CONV_DIR, exist_ok=True)
+    doc = _strip_tokens(doc)          # R14：写盘前强制剥离一切 confirm_token
     tmp = _path(login) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -190,7 +287,7 @@ def get_item(login, cid):
 
 def upsert(login, cid, title, turns, activate=True):
     """新建或覆盖一个会话；cid 为空则新建。返回会话摘要。"""
-    turns = _normalize_turns(turns)
+    turns = _strip_tokens(_normalize_turns(turns))
     with _lock:
         doc = load(login)
         now = int(time.time() * 1000)
