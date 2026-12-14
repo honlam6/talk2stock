@@ -47,7 +47,41 @@ _SYS_DB = re.compile(r"\b(mysql|sys|performance_schema|information_schema)\s*\."
 _CLIENT_CMD = re.compile(r"(?:^|\s)\\[gGsS!]")
 
 _lock = threading.Lock()
-_cache = {"schema": None, "schema_at": 0.0, "tables": None}
+_cache = {"schema": None, "schema_at": 0.0, "tables": None, "index": None, "index_at": 0.0}
+
+# --------------------------------------------------------------------------
+# T5：Mode B 懒加载注入用的「表名 + 一句话功能」索引（~400 字，替代 6,714 字全库 DDL）
+# --------------------------------------------------------------------------
+INDEX_MAX_CHARS = 800
+CORE_TABLES = (
+    "jsh_depot_head", "jsh_depot_item", "jsh_supplier", "jsh_material",
+    "jsh_material_current_stock", "jsh_material_initial_stock", "jsh_material_extend",
+    "jsh_depot", "jsh_account", "jsh_account_head", "jsh_account_item",
+    "jsh_person", "jsh_in_out_item", "jsh_unit", "jsh_user_business", "jsh_system_config",
+)
+_TABLE_HINTS = {
+    "jsh_depot_head": "出入库/业务单表头",
+    "jsh_depot_item": "单据明细行",
+    "jsh_supplier": "供应商/客户/会员",
+    "jsh_material": "商品主数据",
+    "jsh_material_current_stock": "实时库存",
+    "jsh_material_initial_stock": "期初库存与安全线",
+    "jsh_material_extend": "多单位/条码/价格",
+    "jsh_depot": "仓库",
+    "jsh_account": "资金账户",
+    "jsh_account_head": "财务单表头",
+    "jsh_account_item": "财务单明细/核销",
+    "jsh_person": "经手人",
+    "jsh_in_out_item": "收支项目",
+    "jsh_unit": "计量单位",
+    "jsh_user_business": "角色/仓库/客户权限",
+    "jsh_system_config": "系统配置开关",
+    "jsh_function": "菜单与按钮权限",
+    "jsh_log": "操作日志",
+    "jsh_msg": "站内消息",
+    "jsh_sequence": "单号序列",
+    "jsh_serial_number": "序列号",
+}
 
 
 class DbError(Exception):
@@ -302,6 +336,51 @@ CORE_SQL_CHEATSHEET = (
     "- jsh_material(id, name, model, unit, unit_id, delete_flag)：无 ratio 列（多单位换算在 jsh_unit.ratio）\n"
     "- jsh_material_current_stock(material_id, depot_id, current_number, delete_flag)"
 )
+
+
+def schema_index(max_chars=INDEX_MAX_CHARS):
+    """表名 + 一句话功能索引（≤800 字符），供 Mode B 懒加载注入。
+
+    - 复用 dbread 现有 schema 缓存机制（SCHEMA_TTL）；
+    - 数据库不可达时返回空串，绝不拖累问答；
+    - 核心表排在最前，超预算时先丢描述再截断，保证核心表名不丢；
+    - 完整字段结构仍用 `schema_brief()`（显式需要或兼容旧路径）。
+    """
+    now = time.time()
+    with _lock:
+        cached = _cache.get("index")
+        if cached is not None and now - float(_cache.get("index_at") or 0) < SCHEMA_TTL:
+            return cached[:max_chars]
+    try:
+        rows = _schema_rows()
+    except Exception:
+        return ""
+    names = list(dict.fromkeys(r["table_name"] for r in rows))
+    comments = {}
+    for r in rows:
+        comments.setdefault(r["table_name"], r.get("table_comment") or "")
+    core = [t for t in CORE_TABLES if t in names]
+    rest = [t for t in names if t not in CORE_TABLES]
+    head = "# ERP 表索引（%d 张，表名=功能；字段用 db_schema 查）" % len(names)
+
+    def build(with_hints, tables=None):
+        parts = []
+        for t in (tables if tables is not None else core + rest):
+            hint = _TABLE_HINTS.get(t) or str(comments.get(t) or "")[:8]
+            parts.append("%s=%s" % (t, hint) if (with_hints and hint) else t)
+        return head + "\n" + "；".join(parts)
+
+    text = build(True)
+    if len(text) > max_chars:
+        text = build(False)
+    if len(text) > max_chars:
+        text = build(False, tables=core)     # 只保留核心表，绝不截断核心表名
+    if len(text) > max_chars:
+        text = text[:max_chars]
+    with _lock:
+        _cache["index"] = text
+        _cache["index_at"] = now
+    return text
 
 
 def schema_brief(max_cols=18):
