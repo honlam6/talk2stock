@@ -9,13 +9,18 @@
 - 子 Agent 绑定专属业务规则（profiles.py）与写工具白名单，接收截断至 1500 字的前序结构化事实，
   汇总阶段执行句子级去重、草稿/ActionDraft 哈希去重与整体数字接地校验。
 """
+import concurrent.futures
+import contextvars
+import copy
 import json
 import re
+import threading
 import time
 
 from .. import agent as agentmod
 from .. import ask as askmod
 from .. import config as cfgmod
+from .. import contracts as contractsmod
 from .. import dbread as dbmod
 from .. import gate as gatemod
 from .. import perms as permsmod
@@ -24,123 +29,14 @@ from ..erp import get_client
 from . import planner as plannermod
 from .profiles import DOMAIN_PROFILES
 
-L4_DENY_RE = re.compile(
-    r"(?:修改|改|重置|删除|清空|新增|新建).{0,14}(?:登录密码|密码|用户账号|角色权限|系统配置|租户|数据库|表结构)"
-    r"|(?:把|将).{0,16}(?:登录密码|密码|权限|配置).{0,8}(?:改|换|删|清|重置)"
-    r"|(?:物理删除|drop\s+table|truncate\s+table|绕过审核|跳过审批|免审直过)",
-    re.I,
+from . import router as routermode
+from .router import (
+    DOMAIN_KEYWORDS,
+    FALLBACK_DOMAIN_ORDER,
+    L4_DENY_RE,
+    detect_domains,
+    plan_task,
 )
-
-DOMAIN_KEYWORDS = {
-    "purchase":  ("采购", "进货", "请购", "供应商", "补货", "采购订单"),
-    "sales":     ("销售单", "销售订单", "销售欠款", "销售出库", "销售退货", "卖给", "发货"),
-    "retail":    ("零售", "收银"),
-    "inventory": ("库存", "仓库", "调拨", "组装", "拆卸", "盘点", "批次", "序列号", "安全库存"),
-    "finance":   ("收款", "付款", "转账", "收入", "支出", "预付款", "核销", "欠款", "应收", "应付", "对账", "余额"),
-    "master":    ("主数据", "建档", "新建客户", "新建供应商", "新建商品", "新建仓库", "修改客户", "修改商品", "修改供应商", "停用", "启用"),
-    "report":    ("报表", "毛利", "利润", "排行", "进销存", "导出", "excel", "xlsx", "csv"),
-    "workflow":  ("审核", "反审核", "结案", "作废", "删单", "待审核", "日志"),
-}
-
-_SALES_CUSTOMER_CTX_RE = re.compile(r"客户.{0,6}(?:欠款|订单|出库|退货|销售|发货)|(?:欠款|订单|出库|退货|销售|发货).{0,6}客户")
-_RETAIL_MEMBER_CTX_RE = re.compile(r"会员(?!预付款)")
-_MASTER_DIRECT_RE = re.compile(r"新建(?:客户|供应商|商品|仓库|账户)|修改(?:客户|供应商|商品|仓库)|停用|启用|主数据|建档")
-_WORKFLOW_DIRECT_RE = re.compile(r"审核|反审核|强制结案|结案|作废|删单|待审核")
-_REPORT_DIRECT_RE = re.compile(r"报表|排行榜|排行|毛利|利润|进销存|汇总报表")
-
-
-def detect_domains(text):
-    """经单域误判/跨域覆盖双目标校准的业务域识别（B6）。"""
-    t = str(text or "")
-    tl = t.lower()
-    hits = []
-    for dom, kws in DOMAIN_KEYWORDS.items():
-        if any(k in tl for k in kws):
-            hits.append(dom)
-
-    # 客户仅在销售语境下算 sales；会员在非预付款语境下算 retail
-    if "sales" not in hits and _SALES_CUSTOMER_CTX_RE.search(t):
-        hits.append("sales")
-    if "retail" not in hits and _RETAIL_MEMBER_CTX_RE.search(t) and "预付款" not in t:
-        hits.append("retail")
-
-    # 保持按 DOMAIN_KEYWORDS 声明顺序排列，避免后补域把执行顺序颠倒
-    order = {k: i for i, k in enumerate(DOMAIN_KEYWORDS.keys())}
-    hits.sort(key=lambda d: order.get(d, 99))
-
-    has_conj = bool(plannermod.MULTI_CONJUNCTION_RE.search(t))
-    if not has_conj and len(hits) > 1:
-        # 单步强意图归口，避免「供应商采购净额排行」「反审核采购单」「新建仓库」被误判为跨域
-        if "master" in hits and _MASTER_DIRECT_RE.search(t):
-            return ["master"]
-        if "workflow" in hits and _WORKFLOW_DIRECT_RE.search(t):
-            return ["workflow"]
-        if "report" in hits and _REPORT_DIRECT_RE.search(t):
-            return ["report"]
-        if "finance" in hits and "预付款" in t:
-            return ["finance"]
-
-    return hits
-
-
-def plan_task(text, domains=None):
-    """为跨域复合任务生成执行计划（关键词兜底）。单域或纯查询返回 None（走快路径）。"""
-    doms = list(domains if domains is not None else detect_domains(text))
-    dedup = []
-    for d in doms:
-        key = "sales" if d == "retail" else d
-        if key not in dedup:
-            dedup.append(key)
-    if len(dedup) <= 1:
-        return None
-    steps = []
-    for idx, d in enumerate(dedup[:4], 1):
-        prof = DOMAIN_PROFILES.get(d, {"title": d, "domains": [d, "core"]})
-        steps.append({
-            "step": idx,
-            "domain": d,
-            "agent": prof["title"],
-            "goal": f"处理与「{prof['title']}」相关的部分：{text}",
-            "depends_on": [idx - 1] if idx > 1 else [],
-            "needs": [],
-        })
-    return {"multi_domain": True, "domains": dedup[:4], "steps": steps, "source": "keyword"}
-
-
-def _extract_step_facts(step_no, sub_steps, sub_obs):
-    """从子 Agent 执行结果提取结构化前序事实列表（B3）。"""
-    facts = []
-    obs_list = list(sub_obs or [])
-    obs_idx = 0
-    for st in (sub_steps or []):
-        tool = st.get("tool")
-        if not tool:
-            continue
-        note = str(st.get("note") or "").strip()
-        obs_item = obs_list[obs_idx] if obs_idx < len(obs_list) else None
-        obs_idx += 1
-        if note:
-            summary = note[:300]
-        elif obs_item is not None:
-            summary = json.dumps(obs_item, ensure_ascii=False, default=str)[:300]
-        else:
-            continue
-        facts.append({"from_step": int(step_no), "tool": str(tool), "summary": summary})
-    return facts
-
-
-def _format_prior_facts(facts, max_chars=1500):
-    """格式化前序结构化事实，总长度不超过 max_chars（超长时从最早的事实开始截断）。"""
-    if not facts:
-        return ""
-    lines = [f"- [步骤{f['from_step']} · {f['tool']}] {f['summary']}" for f in facts]
-    while lines and sum(len(x) + 1 for x in lines) > max_chars:
-        if len(lines) == 1:
-            lines[0] = lines[0][:max_chars]
-            break
-        lines.pop(0)
-    return "\n".join(lines)
-
 
 def _dedup_sub_answers(sub_answers):
     """对多个子 Agent 的回答做句子级去重，相同句子只保留首次出现（B4）。"""
@@ -164,8 +60,30 @@ def _dedup_sub_answers(sub_answers):
     return "\n".join(cleaned_blocks)
 
 
+def _semantic_key_for_action(act):
+    """计算 ActionDraft 语义指纹；无 rows 的财务单把 amount 纳入，防误吞多单。"""
+    if not isinstance(act, dict):
+        return ""
+    sk = str(act.get("semantic_key") or "").strip()
+    if sk:
+        return sk
+    try:
+        from ..actions import base as actions_base
+        sk = actions_base.semantic_key(act)
+    except Exception:
+        sk = ""
+    kind = str(act.get("kind") or "")
+    p = act.get("payload") if isinstance(act.get("payload"), dict) else {}
+    if kind == "finance.create" and not p.get("rows") and p.get("amount") not in (None, ""):
+        try:
+            sk = f"{sk}:amount={round(float(p.get('amount')), 2)}"
+        except Exception:
+            pass
+    return sk
+
+
 def _dedup_drafts_and_actions(draft_events, action_events):
-    """按内容哈希（gate.digest_of）对草稿和 ActionDraft 去重，返回 (drafts, actions, warnings)。"""
+    """按内容哈希去重 legacy 草稿，按 semantic_key 去重 ActionDraft（保留日期/单价）。"""
     warnings = []
     consolidated = askmod._consolidate_drafts(draft_events)
     dedup_drafts = []
@@ -186,41 +104,1341 @@ def _dedup_drafts_and_actions(draft_events, action_events):
     dup_a = 0
     for evt in (action_events or []):
         act = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
-        if isinstance(act, dict):
+        sk = _semantic_key_for_action(act) if isinstance(act, dict) else ""
+        if sk:
+            key = ("semantic_key", sk)
+        elif isinstance(act, dict):
             key_obj = {k: v for k, v in act.items() if k != "id"}
-            if isinstance(key_obj.get("payload"), dict):
-                key_obj["payload"] = {
-                    pk: pv for pk, pv in key_obj["payload"].items()
-                    if pk not in ("oper_time", "bill_time")
-                }
+            key = ("digest", gatemod.digest_of(key_obj))
         else:
-            key_obj = act
-        h = gatemod.digest_of(key_obj)
-        if h in seen_a:
+            key = ("digest", gatemod.digest_of(evt))
+        if key in seen_a:
             dup_a += 1
             continue
-        seen_a.add(h)
+        seen_a.add(key)
         dedup_actions.append(evt)
     if dup_a:
         warnings.append(f"检测到 {dup_a} 份重复操作草稿，已自动去重保留 1 份")
-
     return dedup_drafts, dedup_actions, warnings
 
 
 def _filter_domain_specs(specs, dprof):
-    """B2 写工具边界：保留所有 L0 只读工具 + 本域白名单内的写工具，剔除越界写工具。"""
+    """写工具边界：保留所有 L0 只读工具 + 本域白名单内的写工具，剔除越界写工具。"""
     allowed_writes = set(dprof.get("write_tools") or set())
     return [sp for sp in specs if sp.risk == "L0" or sp.name in allowed_writes]
 
 
+def _profile_for(domain):
+    d = "sales" if str(domain) == "retail" else str(domain or "")
+    return DOMAIN_PROFILES.get(d) or {
+        "title": d or "核心",
+        "domains": [d] if d else ["core"],
+        "max_steps": 4,
+        "write_tools": set(),
+        "rules": [],
+    }
+
+
+def _is_row_restricted(perm_ctx):
+    return bool(perm_ctx is not None and not getattr(perm_ctx, "is_admin", False)
+                and (getattr(perm_ctx, "depot_flag", False) or getattr(perm_ctx, "customer_flag", False)))
+
+
+def _select_specs(domain, mode, eff_perm, omni_cfg, dprof, query=""):
+    """按模态精确装配工具：Mode A 挂 escalate_routing；read 步只给 L0。"""
+    d = "sales" if str(domain) == "retail" else str(domain or "")
+    if d in ("", "core"):
+        return toolsmod.REGISTRY.route(
+            query, perm_ctx=eff_perm, omni_cfg=omni_cfg, domains=None,
+        )
+    include_writes = mode in ("single", "revision", "write")
+    include_escape = mode in ("single", "revision")
+    raw = toolsmod.REGISTRY.for_domain(
+        d, perm_ctx=eff_perm, omni_cfg=omni_cfg,
+        include_writes=include_writes, include_escape=include_escape,
+    )
+    if include_writes:
+        return _filter_domain_specs(raw, dprof)
+    return raw
+
+
+def _rules_text(dprof):
+    rules = dprof.get("rules") or []
+    return ("# 你的职责\n" + "\n".join(f"- {r}" for r in rules)) if rules else ""
+
+
+def _sticky_for_specs(specs, mode):
+    names = {s.name for s in specs}
+    parts = []
+    if "sql_query" in names or mode == "analytics":
+        parts.append(dbmod.CORE_SQL_CHEATSHEET)
+    if mode == "analytics":
+        try:
+            idx = dbmod.schema_index()
+        except Exception:
+            idx = ""
+        if idx:
+            parts.append(idx)
+    return "\n\n".join(p for p in parts if p)
+
+
+def _extract_escalation_signal(out):
+    if not isinstance(out, dict):
+        return None
+    sig = out.get("escalate_routing")
+    if isinstance(sig, dict) and (sig.get("signal") == agentmod.ESCALATE_TOOL_NAME
+                                  or "reason" in sig or "suggested_domains" in sig):
+        return sig
+    for st in out.get("steps") or []:
+        if st.get("tool") == agentmod.ESCALATE_TOOL_NAME:
+            obs = st.get("observation")
+            if isinstance(obs, dict) and isinstance(obs.get("escalate_routing"), dict):
+                return obs["escalate_routing"]
+    return None
+
+
+def _sum_tokens(dst, tk):
+    if not isinstance(tk, dict):
+        return dst
+    dst["prompt"] = int(dst.get("prompt") or 0) + int(tk.get("prompt") or 0)
+    dst["completion"] = int(dst.get("completion") or 0) + int(tk.get("completion") or 0)
+    dst["estimated"] = bool(dst.get("estimated")) or bool(tk.get("estimated"))
+    for k in ("prompt_static_est", "prompt_dynamic_est"):
+        if tk.get(k) is not None:
+            dst[k] = int(dst.get(k) or 0) + int(tk.get(k) or 0)
+    return dst
+
+
+def _collect_clarifications(out, sink):
+    for c in (out or {}).get("clarifications") or []:
+        if isinstance(c, dict) and c not in sink:
+            sink.append(c)
+    for st in (out or {}).get("steps") or []:
+        c = st.get("clarification")
+        if isinstance(c, dict) and c not in sink:
+            sink.append(c)
+
+
+# --------------------------------------------------------------------------
+# Mode A / Mode B 单域执行
+# --------------------------------------------------------------------------
+def _run_single_once(decision, text, prof, erp, history, active_actions, eff_perm,
+                     omni_cfg, native_mode, tool_ctx, emit, base_context="",
+                     prior_facts_block=""):
+    dom = "sales" if str(decision.domain) == "retail" else str(decision.domain or "core")
+    mode = decision.mode if decision.mode in ("single", "analytics", "revision") else "single"
+    if mode == "analytics" and _is_row_restricted(eff_perm):
+        dom, mode = "report", "single"
+    dprof = _profile_for(dom)
+    specs = _select_specs(dom, mode, eff_perm, omni_cfg, dprof, query=text)
+    run_tools = toolsmod.to_agent_tools(specs, tool_ctx)
+    sticky = _sticky_for_specs(specs, mode)
+
+    ctx_parts = [base_context] if base_context else []
+    rtxt = _rules_text(dprof)
+    if rtxt:
+        ctx_parts.append(rtxt)
+    if prior_facts_block:
+        ctx_parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + prior_facts_block)
+    step_ctx = "\n\n".join(x for x in ctx_parts if x)
+
+    max_steps = 5 if mode == "analytics" else max(4, int(dprof.get("max_steps") or 4))
+    goal = text + askmod._compound_hints(text)
+    if omni_cfg.get("compact_context", True) and (rtxt or prior_facts_block):
+        extra = []
+        if rtxt:
+            extra.append(rtxt)
+        if prior_facts_block:
+            extra.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + prior_facts_block)
+        goal = goal + "\n\n" + "\n\n".join(extra)
+
+    t0 = time.time()
+    out = agentmod.run_agent(
+        goal, run_tools, max_steps=max_steps, context_block=step_ctx,
+        on_event=emit, sticky_context=sticky, native_tools=native_mode,
+        erp=erp, history=history, active_actions=active_actions,
+    )
+    ms = int((time.time() - t0) * 1000)
+    return out, specs, ms
+
+
+def _run_single_with_escalation(decision, text, prof, erp, history, active_actions,
+                                eff_perm, omni_cfg, native_mode, tool_ctx, emit,
+                                base_context="", plan_usage=None, router_ms=0,
+                                draft_events=None, action_events=None, blackboard=None):
+    from .blackboard import RunBlackboard, artifact_from_agent_result
+    bb = blackboard if blackboard is not None else RunBlackboard()
+    cur = decision
+    total_steps, total_obs, total_clars = [], [], []
+    tot_tokens = {
+        "prompt": int((plan_usage or {}).get("prompt_tokens") or 0),
+        "completion": int((plan_usage or {}).get("completion_tokens") or 0),
+        "estimated": bool((plan_usage or {}).get("estimated")),
+        "prompt_static_est": 0,
+        "prompt_dynamic_est": 0,
+    }
+    step_ms_list, tools_counts, tools_names = [], [], []
+    total_llm_calls = 1 if plan_usage else 0
+    esc_count = 0
+    esc_usage = {}
+    last_out = None
+    escalations_meta = []
+
+    while True:
+        prior_block = ""
+        if esc_count > 0:
+            prior_block = bb.slice_for_step([], max_chars=2400, include_escalations=True)
+        out, specs, ms = _run_single_once(
+            cur, text, prof, erp, history, active_actions, eff_perm, omni_cfg,
+            native_mode, tool_ctx, emit, base_context=base_context,
+            prior_facts_block=prior_block,
+        )
+        last_out = out or {}
+        step_ms_list.append(ms)
+        tools_counts.append(len(specs))
+        tools_names.append([s.name for s in specs])
+        _sum_tokens(tot_tokens, last_out.get("tokens") or {})
+        total_llm_calls += int((last_out.get("meta") or {}).get("llm_calls") or 0)
+        total_steps.extend(last_out.get("steps") or [])
+        total_obs.extend(last_out.get("observations") or [])
+        _collect_clarifications(last_out, total_clars)
+
+        sig = _extract_escalation_signal(last_out)
+        if not sig or esc_count >= 1 or not last_out.get("ok", False):
+            break
+        # M3：先把已查证事实写入黑板，重路由后继续可用
+        try:
+            art = artifact_from_agent_result(
+                step=esc_count + 1, domain=cur.domain, mode=cur.mode, out=last_out,
+                actions=list(action_events or []), drafts=list(draft_events or []),
+                clarifications=list(total_clars), escalated=True,
+                escalated_from=cur.domain,
+            )
+            bb.add_escalation_artifact(art, escalated_from=cur.domain,
+                                       reason=str(sig.get("reason") or ""))
+        except Exception:
+            pass
+        new_dec = routermode.reroute_after_escalation(
+            text, prof, erp=erp, perm_ctx=eff_perm, omni_cfg=omni_cfg,
+            escalated_from=cur.domain, suggested_domains=sig.get("suggested_domains"),
+            escalation_count=esc_count, max_escalations=1, usage_out=esc_usage,
+        )
+        if not new_dec:
+            break
+        esc_count += 1
+        escalations_meta.append({"from": cur.domain, "to": new_dec.domain,
+                                 "reason": str(sig.get("reason") or ""),
+                                 "suggested_domains": list(sig.get("suggested_domains") or [])})
+        if esc_usage:
+            _sum_tokens(tot_tokens, {
+                "prompt": int((esc_usage or {}).get("prompt_tokens") or 0),
+                "completion": int((esc_usage or {}).get("completion_tokens") or 0),
+                "estimated": bool((esc_usage or {}).get("estimated")),
+            })
+        if new_dec.mode == "dag":
+            if esc_usage:
+                total_llm_calls += 1
+            return {"_dag_plan": new_dec.plan, "decision": new_dec,
+                    "prior_steps": total_steps, "prior_obs": total_obs,
+                    "prior_clars": total_clars, "usage": esc_usage,
+                    "tokens": tot_tokens, "llm_calls": total_llm_calls,
+                    "steps_ms": step_ms_list, "tools_injected": tools_counts,
+                    "tools_injected_names": tools_names,
+                    "escalations": escalations_meta, "blackboard": bb}
+        cur = new_dec
+
+    if not last_out or not last_out.get("ok"):
+        res = dict(last_out or {"ok": False, "message": "AI 执行失败"})
+        res.setdefault("actions", [])
+        res.setdefault("drafts", [])
+        res.setdefault("clarifications", total_clars)
+        res.setdefault("partial_failures", [])
+        if not res["partial_failures"]:
+            res["partial_failures"].append({
+                "step": 1, "domain": getattr(cur, "domain", "") or "",
+                "error_code": res.get("error_code") or "STEP_FAILED",
+                "message": res.get("message") or "执行失败",
+            })
+        return {"response": res, "decision": cur, "blackboard": bb}
+
+    used = [s.get("tool") for s in total_steps
+            if s.get("tool") and s.get("ok") and s.get("tool") != agentmod.ESCALATE_TOOL_NAME]
+    grounding = list(bb.grounding_pool(None) or [])
+    for g in agentmod._grounding_pool(total_obs, total_steps):
+        if g not in grounding:
+            grounding.append(g)
+    answer = str(last_out.get("answer") or "")
+    grounded = agentmod.numeric_grounded(answer, grounding) if grounding else True
+    dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events or [], action_events or [])
+    meta = dict(last_out.get("meta") or {})
+    meta.setdefault("empty_retries", 0)
+    meta.setdefault("ttfb_ms", [])
+    meta.setdefault("deduped_count", 0)
+    meta.update({
+        "model": prof.get("model", ""),
+        "omni": True,
+        "mode": cur.mode,
+        "router_ms": int(router_ms or 0),
+        "planner_ms": int(router_ms or 0),
+        "steps_ms": step_ms_list,
+        "tools_injected": tools_counts,
+        "tools_injected_names": tools_names,
+        "tools_injected_detail": [
+            {"count": int(c), "names": list(n)} for c, n in zip(tools_counts, tools_names)
+        ],
+        "llm_calls": total_llm_calls + (1 if esc_usage else 0),
+        "escalations": escalations_meta,
+        "escalated_from": getattr(cur, "escalated_from", "") or "",
+    })
+    res = {
+        "ok": True,
+        "tool": used[0] if len(used) == 1 else "omni_agent",
+        "answer": answer,
+        "data": total_obs[0] if len(total_obs) == 1 else total_obs,
+        "route": "omni",
+        "grounded": grounded,
+        "steps": total_steps,
+        "tokens": tot_tokens,
+        "meta": meta,
+        "drafts": dedup_drafts,
+        "actions": dedup_actions,
+        "clarifications": total_clars,
+        "partial_failures": [],
+        "plan": None,
+    }
+    if dedup_warns:
+        res["warnings"] = dedup_warns
+    return {"response": res, "decision": cur, "blackboard": bb}
+
+
+# --------------------------------------------------------------------------
+# M4：DAG 波次并发 + 写步骤后置契约状态机 + 语义幂等去重
+# --------------------------------------------------------------------------
+def _wave_parallel_cap(omni_cfg):
+    """读取 omni.max_wave_parallel：默认 6，硬上限 12；<=1 降级串行。"""
+    raw = (omni_cfg or {}).get("max_wave_parallel", 6)
+    if raw is None or raw == "":
+        raw = 6
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        val = 6
+    if val <= 1:
+        return 1
+    return min(12, val)
+
+
+def _compute_waves(steps):
+    """按 depends_on 计算拓扑深度波次；同波次按 step 编号升序。"""
+    by_no = {int(s.get("step")): s for s in steps if isinstance(s, dict) and s.get("step") is not None}
+    depth = {}
+
+    def calc(no, stack=None):
+        if no in depth:
+            return depth[no]
+        st = by_no.get(no) or {}
+        deps = [int(x) for x in (st.get("depends_on") or []) if isinstance(x, int) and x in by_no]
+        if not deps:
+            depth[no] = 0
+            return 0
+        d = 1 + max(calc(x, stack) for x in deps)
+        depth[no] = d
+        return d
+
+    for no in sorted(by_no):
+        calc(no)
+    waves = {}
+    for no in sorted(by_no):
+        waves.setdefault(depth[no], []).append(by_no[no])
+    return [waves[k] for k in sorted(waves)]
+
+
+def _numbers_for_keys(obj, keys):
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in keys:
+                if isinstance(v, bool):
+                    pass
+                elif isinstance(v, (int, float)):
+                    out.append(float(v))
+                elif isinstance(v, str):
+                    try:
+                        out.append(float(v))
+                    except Exception:
+                        pass
+            if isinstance(v, (dict, list)):
+                out.extend(_numbers_for_keys(v, keys))
+    elif isinstance(obj, list):
+        for x in obj:
+            out.extend(_numbers_for_keys(x, keys))
+    return out
+
+
+def _find_bool_keys(obj, keys):
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in keys and isinstance(v, (bool, int, str)):
+                out.append(v)
+            if isinstance(v, (dict, list)):
+                out.extend(_find_bool_keys(v, keys))
+    elif isinstance(obj, list):
+        for x in obj:
+            out.extend(_find_bool_keys(x, keys))
+    return out
+
+
+def _optional_condition_blocked(pstep, blackboard, deps):
+    """判断写步骤的 optional_condition 是否被上游事实阻断（阴性条件不误起草）。"""
+    cond = str(pstep.get("optional_condition") or "").strip()
+    if not cond:
+        return False
+    include_esc = bool(blackboard.escalation_artifacts())
+    facts_text = blackboard.slice_for_step(deps, max_chars=4000, include_escalations=include_esc)
+    obs = blackboard.grounding_pool(deps, include_escalations=include_esc)
+    obs_text = json.dumps(obs, ensure_ascii=False, default=str)
+    text_all = facts_text + "\n" + obs_text
+
+    # 上游明确失败/目标不存在
+    if any(k in cond for k in ("存在", "找到", "有记录")) and any(
+            k in text_all for k in ("未找到", "不存在", "无记录", "not found")):
+        return True
+    if deps:
+        dep_arts = [blackboard.get(d) for d in deps]
+        if dep_arts and all(a is not None and not a.ok for a in dep_arts):
+            return True
+
+    if any(k in cond for k in ("库存", "低于", "小于", "不足", "安全线")):
+        m = re.search(r"(\d+(?:\.\d+)?)", cond)
+        threshold = float(m.group(1)) if m else None
+        stock_keys = {
+            "stock", "stock_qty", "current_stock", "available", "on_hand",
+            "currentStock", "stockNum", "库存", "available_stock", "actual_stock",
+        }
+        qty_keys = {"oper_number", "basic_number", "qty", "数量"}
+        vals = _numbers_for_keys(obs, stock_keys)
+        if not vals:
+            vals = _numbers_for_keys(obs, qty_keys)
+        if not vals:
+            for mm in re.finditer(r"(?:库存|stock|qty|数量)[^\d-]{0,8}(\d+(?:\.\d+)?)", text_all, re.I):
+                try:
+                    vals.append(float(mm.group(1)))
+                except Exception:
+                    pass
+        if threshold is not None and vals:
+            return all(v >= threshold for v in vals)
+        if "安全线" in cond and vals:
+            safe_vals = _numbers_for_keys(obs, {"safety_stock", "safe_stock", "min_stock", "安全库存", "安全线"})
+            if safe_vals:
+                return all(v >= max(safe_vals) for v in vals)
+        flags = _find_bool_keys(obs, {"low_stock", "below_safety", "is_low", "stock_warning", "need_restock"})
+        if flags:
+            return not any(bool(x) for x in flags)
+        if any(k in text_all for k in ("库存充足", "不低于安全线", "高于安全线", "无需补货")):
+            return True
+        if any(k in text_all for k in ("库存不足", "低于安全线")):
+            return False
+
+    if any(k in text_all for k in ("条件不满足", "未满足条件", "已跳过")):
+        return True
+    return False
+
+
+def _merge_artifact(dst, src):
+    for n in src.notes or []:
+        if n not in dst.notes:
+            dst.notes.append(n)
+    for f in src.structured_facts or []:
+        if f not in dst.structured_facts:
+            dst.structured_facts.append(f)
+    for k, v in (src.resolved_entities or {}).items():
+        if k not in dst.resolved_entities or dst.resolved_entities[k] != v:
+            cur = dst.resolved_entities.get(k)
+            if cur is None:
+                dst.resolved_entities[k] = v
+            elif isinstance(cur, list):
+                if v not in cur:
+                    cur.append(v)
+            else:
+                dst.resolved_entities[k] = [cur, v]
+    for a in src.actions or []:
+        if a not in dst.actions:
+            dst.actions.append(a)
+    for c in src.clarifications or []:
+        if c not in dst.clarifications:
+            dst.clarifications.append(c)
+    for o in src.grounding_observations or []:
+        dst.grounding_observations.append(o)
+    for d in src.drafts or []:
+        if d not in dst.drafts:
+            dst.drafts.append(d)
+    if src.answer:
+        dst.answer = src.answer
+    dst.ok = bool(dst.ok or src.ok)
+    return dst
+
+
+def _failure_dag_result(step_no, domain, mode, message, error_code="STEP_FAILED", ms=0):
+    from .blackboard import StepArtifact
+    art = StepArtifact(step=step_no, domain=domain, mode=mode, ok=False)
+    return {
+        "step": step_no, "domain": domain, "mode": mode, "ok": False,
+        "skipped": False, "incomplete": False, "artifact": art,
+        "raw_obs": [], "raw_steps": [], "answer": "", "tokens": {},
+        "meta": {}, "ms": int(ms or 0), "tools_count": 0, "tools_names": [],
+        "action_events": [], "draft_events": [],
+        "partial_failure": {"step": step_no, "domain": domain,
+                            "error_code": error_code, "message": str(message)[:300]},
+    }
+
+
+def _execute_dag_step(pstep, common):
+    from .blackboard import StepArtifact, artifact_from_agent_result
+    step_no = int(pstep.get("step") or 1)
+    d = "sales" if pstep.get("domain") == "retail" else pstep.get("domain")
+    dprof = _profile_for(d)
+    mode = str(pstep.get("mode") or plannermod.infer_step_mode(d, pstep.get("goal") or common["text"]))
+    if mode not in ("read", "write"):
+        mode = "read"
+    goal_text = str(pstep.get("goal") or common["text"]).strip()
+    deps = [int(x) for x in (pstep.get("depends_on") or []) if isinstance(x, int)]
+    bb = common["blackboard"]
+    include_esc = bool(bb.escalation_artifacts())
+    local = {"draft_events": [], "action_events": [], "clarifications": []}
+
+    def step_emit(evt):
+        et = (evt or {}).get("type")
+        if et == "draft":
+            payload = evt.get("payload") or {}
+            if "bills" in payload:
+                local["draft_events"].append(payload)
+        elif et == "action_draft":
+            local["action_events"].append(evt.get("payload") or {})
+        elif et == "clarification":
+            local["clarifications"].append(evt.get("payload") or {})
+        if common.get("on_event"):
+            with common["on_event_lock"]:
+                try:
+                    common["on_event"](evt)
+                except Exception:
+                    pass
+
+    try:
+        specs = _select_specs(d, mode, common["eff_perm"], common["omni_cfg"], dprof, query=goal_text)
+        tool_ctx = toolsmod.ToolContext(
+            erp=common["erp"], on_event=step_emit, images=common.get("images"),
+            previous_draft=common.get("previous_draft"),
+            attachments=common.get("attachments"), perm_ctx=common["eff_perm"],
+        )
+        run_tools = toolsmod.to_agent_tools(specs, tool_ctx)
+        facts_block = bb.slice_for_step(deps, max_chars=2400, include_escalations=include_esc)
+        prior_obs = bb.grounding_pool(deps, include_escalations=include_esc)
+
+        ctx_parts = [common.get("base_context")] if common.get("base_context") else []
+        rtxt = _rules_text(dprof)
+        if rtxt:
+            ctx_parts.append(rtxt)
+        if facts_block:
+            ctx_parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + facts_block)
+        step_ctx = "\n\n".join(x for x in ctx_parts if x)
+
+        sub_goal = (
+            f"{goal_text}\n"
+            f"【职责范围】你当前只负责「{pstep.get('agent') or dprof['title']}」分内工作（领域：{d}）；"
+            f"不要越界替其他专员起草或重复查询前序已提供的事实，拿到本域结果或草稿后立即 final 总结。"
+        )
+        if common["omni_cfg"].get("compact_context", True) and (rtxt or facts_block):
+            if rtxt:
+                sub_goal += "\n\n" + rtxt
+            if facts_block:
+                sub_goal += "\n\n# 前序步骤已核实的事实（可直接引用其中的数字）\n" + facts_block
+        sticky = _sticky_for_specs(specs, mode)
+        # 阴性条件前置判定：上游事实明确不满足 optional_condition 时直接跳过，
+        # 绝不调用写工具（防止模型无视条件误起草）。
+        if mode == "write" and str(pstep.get("optional_condition") or "").strip() \
+                and _optional_condition_blocked(pstep, bb, deps):
+            skip_answer = "上游条件未满足，已跳过该写步骤。"
+            art = StepArtifact(
+                step=step_no, domain=d, mode=mode, ok=True, answer=skip_answer,
+                notes=["上游条件未满足，已跳过写步骤"],
+            )
+            return {
+                "step": step_no, "domain": d, "mode": mode, "ok": True,
+                "skipped": True, "incomplete": False, "artifact": art,
+                "raw_obs": [], "raw_steps": [], "answer": skip_answer,
+                "tokens": {}, "meta": {}, "ms": 0,
+                "tools_count": len(specs), "tools_names": [s.name for s in specs],
+                "action_events": [], "draft_events": [], "partial_failure": None,
+            }
+        max_steps = 3 if mode == "read" else min(4, max(3, int(dprof.get("max_steps") or 4)))
+        if d == "analytics" and mode == "read":
+            max_steps = 4
+
+        t0 = time.time()
+        sub_out = agentmod.run_agent(
+            sub_goal, run_tools, max_steps=max_steps, context_block=step_ctx,
+            on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
+            erp=common["erp"], history=common.get("history"),
+            active_actions=common.get("active_actions"),
+        )
+        ms = int((time.time() - t0) * 1000)
+        if not isinstance(sub_out, dict):
+            sub_out = {"ok": False, "message": "子 Agent 返回格式异常"}
+        if not sub_out.get("ok"):
+            art = artifact_from_agent_result(
+                step_no, d, mode, sub_out, actions=list(local["action_events"]),
+                drafts=list(local["draft_events"]), clarifications=list(local["clarifications"]),
+            )
+            return {
+                "step": step_no, "domain": d, "mode": mode, "ok": False,
+                "skipped": False, "incomplete": False, "artifact": art,
+                "raw_obs": list(sub_out.get("observations") or []),
+                "raw_steps": list(sub_out.get("steps") or []),
+                "answer": str(sub_out.get("answer") or ""), "tokens": dict(sub_out.get("tokens") or {}),
+                "meta": dict(sub_out.get("meta") or {}), "ms": ms,
+                "tools_count": len(specs), "tools_names": [s.name for s in specs],
+                "action_events": list(local["action_events"]),
+                "draft_events": list(local["draft_events"]),
+                "partial_failure": {
+                    "step": step_no, "domain": d,
+                    "error_code": sub_out.get("error_code") or "STEP_FAILED",
+                    "message": sub_out.get("message") or "子步骤执行失败",
+                },
+            }
+
+        art = artifact_from_agent_result(
+            step_no, d, mode, sub_out, actions=list(local["action_events"]),
+            drafts=list(local["draft_events"]), clarifications=list(local["clarifications"]),
+        )
+        skipped = False
+        incomplete = False
+        partial_failure = None
+        raw_obs = list(sub_out.get("observations") or [])
+        raw_steps = list(sub_out.get("steps") or [])
+        tokens = dict(sub_out.get("tokens") or {})
+        meta = dict(sub_out.get("meta") or {})
+        answer = str(sub_out.get("answer") or "")
+
+        # 写步骤后置契约状态机（仅无 optional_condition 阻断时补 1 步收口）
+        if mode == "write" and not art.actions and not art.clarifications and not art.drafts:
+            if _optional_condition_blocked(pstep, bb, deps):
+                skipped = True
+                answer = "上游条件未满足，已跳过该写步骤。"
+                art.answer = answer
+                art.ok = True
+                if "上游条件未满足，已跳过写步骤" not in art.notes:
+                    art.notes.append("上游条件未满足，已跳过写步骤")
+            else:
+                retry_goal = (
+                    sub_goal + "\n\n【强制收口】请立即调用写工具起草，或说明缺失参数并返回澄清；"
+                    "不要继续查询，也不要重复已完成的查询。"
+                )
+                t1 = time.time()
+                retry_out = agentmod.run_agent(
+                    retry_goal, run_tools, max_steps=1, context_block=step_ctx,
+                    on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
+                    erp=common["erp"], history=common.get("history"),
+                    active_actions=common.get("active_actions"),
+                )
+                ms += int((time.time() - t1) * 1000)
+                if not isinstance(retry_out, dict):
+                    retry_out = {"ok": False, "message": "子 Agent 重试返回格式异常"}
+                retry_art = artifact_from_agent_result(
+                    step_no, d, mode, retry_out, actions=list(local["action_events"]),
+                    drafts=list(local["draft_events"]), clarifications=list(local["clarifications"]),
+                )
+                _merge_artifact(art, retry_art)
+                raw_obs.extend(retry_out.get("observations") or [])
+                raw_steps.extend(retry_out.get("steps") or [])
+                _sum_tokens(tokens, retry_out.get("tokens") or {})
+                rmeta = retry_out.get("meta") or {}
+                meta["llm_calls"] = int(meta.get("llm_calls") or 0) + int(rmeta.get("llm_calls") or 0)
+                meta["empty_retries"] = int(meta.get("empty_retries") or 0) + int(rmeta.get("empty_retries") or 0)
+                if rmeta.get("ttfb_ms"):
+                    meta.setdefault("ttfb_ms", [])
+                    meta["ttfb_ms"] = list(meta.get("ttfb_ms") or []) + list(rmeta.get("ttfb_ms") or [])
+                if retry_out.get("answer"):
+                    answer = str(retry_out.get("answer") or "")
+                if not art.actions and not art.clarifications and not art.drafts:
+                    incomplete = True
+                    partial_failure = {
+                        "step": step_no, "domain": d,
+                        "error_code": "STEP_INCOMPLETE",
+                        "message": "写步骤未产出草稿或澄清",
+                    }
+                    if "写步骤未产出草稿或澄清" not in art.notes:
+                        art.notes.append("写步骤未产出草稿或澄清")
+
+        # 下游数字接地：黑板依赖池 + 本步完整观察池
+        sub_g_obs = agentmod._grounding_pool(raw_obs, raw_steps)
+        if answer and (prior_obs or sub_g_obs):
+            if not agentmod.numeric_grounded(answer, prior_obs + sub_g_obs):
+                # 保留原答案，最终整体接地会复核；不阻断其他分支
+                pass
+
+        return {
+            "step": step_no, "domain": d, "mode": mode, "ok": bool(art.ok),
+            "skipped": skipped, "incomplete": incomplete, "artifact": art,
+            "raw_obs": raw_obs, "raw_steps": raw_steps, "answer": answer,
+            "tokens": tokens, "meta": meta, "ms": ms,
+            "tools_count": len(specs), "tools_names": [s.name for s in specs],
+            "action_events": list(local["action_events"]),
+            "draft_events": list(local["draft_events"]),
+            "partial_failure": partial_failure,
+        }
+    except Exception as e:
+        return _failure_dag_result(step_no, d or "", mode, str(e)[:300],
+                                   error_code="STEP_EXCEPTION")
+
+
+def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
+                  base_steps_ms=None, base_tools=None, base_tools_names=None,
+                  prior_steps=None, prior_obs=None, prior_clars=None,
+                  escalations_meta=None, escalated_from="", plan_usage=None,
+                  planner_ms=0):
+    from .blackboard import RunBlackboard
+    bb = common["blackboard"]
+    cap = _wave_parallel_cap(common["omni_cfg"])
+    waves = _compute_waves(plan.get("steps") or [])
+    results_by_step = {}
+    wave_meta = []
+    for wi, wave_steps in enumerate(waves):
+        wave_steps = sorted(wave_steps, key=lambda s: int(s.get("step") or 0))
+        write_count = sum(1 for s in wave_steps
+                          if str(s.get("mode") or plannermod.infer_step_mode(
+                              s.get("domain"), s.get("goal") or "")) == "write")
+        max_workers = min(cap, len(wave_steps))
+        run_parallel = (len(wave_steps) > 1 and max_workers >= 2 and write_count <= 1)
+        wave_meta.append({
+            "wave": wi,
+            "steps": [int(s.get("step") or 0) for s in wave_steps],
+            "parallel": bool(run_parallel),
+            "max_workers": max_workers if run_parallel else 1,
+        })
+        if run_parallel:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futs = []
+                for pstep in wave_steps:
+                    ctx = contextvars.copy_context()
+                    futs.append((pstep, pool.submit(ctx.run, _execute_dag_step, pstep, common)))
+                for pstep, fut in futs:
+                    step_no = int(pstep.get("step") or 0)
+                    try:
+                        res = fut.result()
+                    except Exception as e:
+                        res = _failure_dag_result(
+                            step_no, pstep.get("domain") or "",
+                            pstep.get("mode") or "read", str(e)[:300],
+                            error_code="STEP_EXCEPTION",
+                        )
+                    results_by_step[step_no] = res
+        else:
+            for pstep in wave_steps:
+                step_no = int(pstep.get("step") or 0)
+                results_by_step[step_no] = _execute_dag_step(pstep, common)
+        # 同波次按 step 编号升序提交黑板，保证确定性
+        for pstep in wave_steps:
+            step_no = int(pstep.get("step") or 0)
+            res = results_by_step.get(step_no)
+            if res and res.get("artifact") is not None:
+                bb.put(res["artifact"])
+
+    ordered = [results_by_step[int(s.get("step") or 0)]
+               for s in sorted(plan.get("steps") or [], key=lambda x: int(x.get("step") or 0))
+               if int(s.get("step") or 0) in results_by_step]
+
+    all_steps = list(prior_steps or [])
+    all_obs = list(prior_obs or [])
+    all_clars = list(prior_clars or [])
+    sub_answers = []
+    partial_failures = []
+    tools_injected = list(base_tools or [])
+    tools_injected_names = list(base_tools_names or [])
+    steps_ms_list = list(base_steps_ms or [])
+    tot_tokens = dict(base_tokens or {
+        "prompt": int((plan_usage or {}).get("prompt_tokens") or 0),
+        "completion": int((plan_usage or {}).get("completion_tokens") or 0),
+        "estimated": bool((plan_usage or {}).get("estimated")),
+    })
+    tot_tokens.setdefault("prompt_static_est", 0)
+    tot_tokens.setdefault("prompt_dynamic_est", 0)
+    llm_calls_total = int(base_llm_calls or (1 if plan_usage else 0))
+    empty_retries_total = 0
+    ttfb_list = []
+    deduped_count = 0
+    ordered_action_events, ordered_draft_events = [], []
+    any_ok = False
+    any_skipped = False
+
+    for res in ordered:
+        d = res.get("domain") or ""
+        dprof = _profile_for(d)
+        all_steps.extend(res.get("raw_steps") or [])
+        all_obs.extend(res.get("raw_obs") or [])
+        if res.get("ok"):
+            any_ok = True
+        if res.get("skipped"):
+            any_skipped = True
+        if res.get("answer"):
+            sub_answers.append((dprof.get("title") or d, res["answer"]))
+        if res.get("partial_failure"):
+            partial_failures.append(res["partial_failure"])
+        tools_injected.append(int(res.get("tools_count") or 0))
+        tools_injected_names.append(list(res.get("tools_names") or []))
+        steps_ms_list.append(int(res.get("ms") or 0))
+        _sum_tokens(tot_tokens, res.get("tokens") or {})
+        rmeta = res.get("meta") or {}
+        llm_calls_total += int(rmeta.get("llm_calls") or 0)
+        empty_retries_total += int(rmeta.get("empty_retries") or 0)
+        ttfb_list.extend(rmeta.get("ttfb_ms") or [])
+        deduped_count += int(rmeta.get("deduped_count") or 0)
+        ordered_action_events.extend(res.get("action_events") or [])
+        ordered_draft_events.extend(res.get("draft_events") or [])
+
+    merged_clars = []
+    for c in list(all_clars) + list(bb.clarifications):
+        if isinstance(c, dict) and c not in merged_clars:
+            merged_clars.append(c)
+    all_clars = merged_clars
+
+    combined = _dedup_sub_answers(sub_answers) if sub_answers else "已完成跨域分析，请核对上方草稿与操作卡片。"
+    grounding_all = list(bb.grounding_pool(None) or [])
+    for o in agentmod._grounding_pool(all_obs, all_steps):
+        if o not in grounding_all:
+            grounding_all.append(o)
+    ungrounded_numbers = []
+    grounded_all = True
+    if grounding_all:
+        if not agentmod.numeric_grounded(combined, grounding_all):
+            grounded_all = False
+            ungrounded_numbers = sorted(agentmod._numbers_in(combined) - agentmod._allow_numbers(grounding_all))
+
+    dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(
+        ordered_draft_events, ordered_action_events,
+    )
+    cross_dup = max(0, len(ordered_action_events) - len(dedup_actions))
+    deduped_count += cross_dup
+
+    ok = bool(any_ok or any_skipped or dedup_actions or all_clars)
+    res = {
+        "ok": ok,
+        "tool": "omni_supervisor",
+        "answer": combined,
+        "data": all_obs[0] if len(all_obs) == 1 else all_obs,
+        "route": "omni_supervisor",
+        "grounded": grounded_all,
+        "steps": all_steps,
+        "tokens": tot_tokens,
+        "meta": {
+            "model": common["prof"].get("model", ""),
+            "omni": True,
+            "mode": "dag",
+            "plan_steps": len(plan.get("steps") or []),
+            "plan_source": plan.get("source", ""),
+            "router_ms": planner_ms,
+            "planner_ms": planner_ms,
+            "steps_ms": steps_ms_list,
+            "waves": wave_meta,
+            "max_wave_parallel": cap,
+            "tools_injected": tools_injected,
+            "tools_injected_names": tools_injected_names,
+            "tools_injected_detail": [
+                {"count": int(c), "names": list(n)}
+                for c, n in zip(tools_injected, tools_injected_names)
+            ],
+            "llm_calls": llm_calls_total,
+            "empty_retries": empty_retries_total,
+            "ttfb_ms": ttfb_list,
+            "deduped_count": deduped_count,
+            "escalations": list(escalations_meta or []),
+            "escalated_from": escalated_from,
+        },
+        "drafts": dedup_drafts,
+        "actions": dedup_actions,
+        "clarifications": all_clars,
+        "partial_failures": partial_failures,
+        "plan": plan,
+    }
+    if ungrounded_numbers:
+        res["ungrounded_numbers"] = ungrounded_numbers
+    if dedup_warns:
+        res["warnings"] = dedup_warns
+    return res
+
+
+# --------------------------------------------------------------------------
+# 统一入口
+# --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# M5：多槽位 ActionSlot、局部修订与 previous_actions 透传
+# --------------------------------------------------------------------------
+def _looks_like_action_draft(obj):
+    if not isinstance(obj, dict):
+        return False
+    kind = str(obj.get("kind") or "")
+    return kind in contractsmod.ACTION_KINDS and any(
+        k in obj for k in ("payload", "semantic_key", "target", "title", "summary")
+    )
+
+
+def _looks_like_slot_or_action(obj):
+    if hasattr(obj, "to_dict"):
+        return True
+    if not isinstance(obj, dict):
+        return False
+    if any(k in obj for k in ("action_draft", "clarification", "slot_index", "status")):
+        return True
+    return _looks_like_action_draft(obj)
+
+
+def _normalize_slot_dict(item, idx):
+    if hasattr(item, "to_dict"):
+        d = copy.deepcopy(item.to_dict())
+    elif isinstance(item, dict):
+        d = copy.deepcopy(item)
+    else:
+        return None
+    # 兼容 ActionDraft 事件载荷 {"action_draft": ..., "confirm_token": ...}
+    if "action_draft" in d and not any(k in d for k in ("slot_index", "status", "kind", "domain", "clarification")):
+        d = {"action_draft": d.get("action_draft"), "status": "draft"}
+    # 兼容直接传 ActionDraft
+    if "action_draft" not in d and _looks_like_action_draft(d):
+        d = {"action_draft": d, "status": "draft"}
+    draft = d.get("action_draft") if isinstance(d.get("action_draft"), dict) else {}
+    clar = d.get("clarification") if isinstance(d.get("clarification"), dict) else {}
+    kind = str(d.get("kind") or draft.get("kind") or clar.get("kind") or "")
+    dom = str(d.get("domain") or draft.get("domain") or clar.get("domain") or "")
+    if not dom and kind:
+        dom = kind.split(".", 1)[0]
+        if dom == "order":
+            dom = "workflow"
+    if draft:
+        if kind and not draft.get("kind"):
+            draft["kind"] = kind
+        if dom and not draft.get("domain"):
+            draft["domain"] = dom
+    status = str(d.get("status") or ("clarifying" if clar and not draft else "draft"))
+    if status not in contractsmod.SLOT_STATUSES:
+        status = "draft" if draft else "clarifying"
+    if status == "draft" and not draft and clar:
+        status = "clarifying"
+    if status == "clarifying" and not clar and draft:
+        status = "draft"
+    slot_index = d.get("slot_index")
+    if not isinstance(slot_index, int) or isinstance(slot_index, bool):
+        slot_index = idx
+    d.update({
+        "slot_index": slot_index,
+        "kind": kind,
+        "domain": dom,
+        "status": status,
+        "action_draft": draft,
+        "clarification": clar,
+        "partial_failures": list(d.get("partial_failures") or []),
+    })
+    return d
+
+
+def _normalize_previous_slots(previous_actions=None, previous_action=None, previous_draft=None):
+    items = []
+    if previous_actions is not None:
+        if isinstance(previous_actions, (list, tuple)):
+            items = list(previous_actions)
+        else:
+            items = [previous_actions]
+    elif previous_action is not None:
+        items = [previous_action]
+    elif previous_draft is not None and _looks_like_slot_or_action(previous_draft):
+        items = [previous_draft]
+    out = []
+    for idx, item in enumerate(items):
+        d = _normalize_slot_dict(item, idx)
+        if d is not None:
+            out.append(d)
+    return out
+
+
+def _build_action_slots(prev_slots, action_events=None, clarifications=None):
+    """把上一轮槽位与本轮新动作/澄清合并为标准化 ActionSlot 列表。"""
+    slots = copy.deepcopy(list(prev_slots or []))
+
+    def _next_index():
+        nums = [int(s.get("slot_index")) for s in slots
+                if isinstance(s.get("slot_index"), int) and not isinstance(s.get("slot_index"), bool)]
+        return (max(nums) + 1) if nums else 0
+
+    for evt in action_events or []:
+        act = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
+        if not isinstance(act, dict) or not act.get("kind"):
+            continue
+        sk = _semantic_key_for_action(act)
+        matched = None
+        for s in slots:
+            if s.get("status") not in ("draft", "clarifying"):
+                continue
+            existing = s.get("action_draft") if isinstance(s.get("action_draft"), dict) else {}
+            if sk and existing and _semantic_key_for_action(existing) == sk:
+                matched = s
+                break
+        kind = str(act.get("kind") or "")
+        dom = str(act.get("domain") or (kind.split(".", 1)[0] if kind else ""))
+        if matched is not None:
+            matched.update({
+                "kind": kind, "domain": dom, "status": "draft",
+                "action_draft": copy.deepcopy(act), "clarification": {},
+            })
+        else:
+            slots.append({
+                "slot_index": _next_index(),
+                "kind": kind,
+                "domain": dom,
+                "status": "draft",
+                "action_draft": copy.deepcopy(act),
+                "clarification": {},
+                "partial_failures": [],
+            })
+
+    for clar in clarifications or []:
+        if not isinstance(clar, dict) or not clar:
+            continue
+        cidx = clar.get("slot_index")
+        matched = None
+        if isinstance(cidx, int) and not isinstance(cidx, bool):
+            for s in slots:
+                if s.get("slot_index") == cidx:
+                    matched = s
+                    break
+        if matched is None:
+            for s in slots:
+                if s.get("status") == "clarifying" and s.get("clarification") == clar:
+                    matched = s
+                    break
+        kind = str(clar.get("kind") or "")
+        dom = str(clar.get("domain") or (kind.split(".", 1)[0] if kind else ""))
+        if matched is not None:
+            matched.update({
+                "kind": kind or matched.get("kind") or "",
+                "domain": dom or matched.get("domain") or "",
+                "status": "clarifying",
+                "action_draft": {},
+                "clarification": copy.deepcopy(clar),
+            })
+        else:
+            slots.append({
+                "slot_index": _next_index(),
+                "kind": kind,
+                "domain": dom,
+                "status": "clarifying",
+                "action_draft": {},
+                "clarification": copy.deepcopy(clar),
+                "partial_failures": [],
+            })
+    return slots
+
+
+def _parse_num(s):
+    s = str(s or "").strip()
+    try:
+        return float(s) if "." in s else int(s)
+    except ValueError:
+        return s
+
+
+def _parse_revision_edits(text, slot):
+    """从自然语言修订指令中解析确定性 edits（支持数量/单价/金额/对手/备注/原因等）。"""
+    t = str(text or "").strip()
+    if not t:
+        return {}
+    draft = slot.get("action_draft") if isinstance(slot.get("action_draft"), dict) else {}
+    clar = slot.get("clarification") if isinstance(slot.get("clarification"), dict) else {}
+    kind = str(slot.get("kind") or draft.get("kind") or clar.get("kind") or "")
+    payload = draft.get("payload") if isinstance(draft.get("payload"), dict) else {}
+    edits = {}
+    verb = r"(?:改成|改为|改到|调整为|调整成|变成|设为|设成|修改为|修改成)"
+    swap = r"(?:改成|改为|换成|换为|设为|修改为|修改成)"
+
+    m = re.search(r"(?:金额|实收|实付|amount)\s*" + verb + r"\s*(\d+(?:\.\d+)?)", t, re.I)
+    if m:
+        val = _parse_num(m.group(1))
+        if kind == "finance.create" and payload.get("rows"):
+            edits["rows"] = [{"eachAmount": val}]
+        else:
+            edits["amount"] = val
+
+    m = re.search(r"(?:单价|价格|进价|售价|price)\s*" + verb + r"\s*(\d+(?:\.\d+)?)", t, re.I)
+    if m:
+        edits.setdefault("items", [{}])[0]["price"] = _parse_num(m.group(1))
+
+    m = re.search(r"(?:数量|qty)\s*" + verb + r"\s*(\d+(?:\.\d+)?)", t, re.I)
+    if m:
+        edits.setdefault("items", [{}])[0]["qty"] = _parse_num(m.group(1))
+    elif kind == "bill.create" and "金额" not in t and "单价" not in t:
+        m = re.search(r"(?:改成|改为|改到|调整为|调整成|变成|设为|设成)\s*(\d+(?:\.\d+)?)\s*(?:瓶|箱|件|个|袋|盒|包)", t)
+        if m:
+            edits.setdefault("items", [{}])[0]["qty"] = _parse_num(m.group(1))
+
+    m = re.search(r"(?:备注|remark)\s*" + swap + r"\s*([^\n]+)", t, re.I)
+    if m:
+        edits["remark"] = m.group(1).strip(" 。；;")
+    m = re.search(r"(?:原因|理由|reason)\s*" + swap + r"\s*([^\n]+)", t, re.I)
+    if m:
+        edits["reason"] = m.group(1).strip(" 。；;")
+    m = re.search(r"(?:客户|供应商|往来单位|对方|party)\s*" + swap + r"\s*([^\s，。；,;]+)", t, re.I)
+    if m:
+        edits["party"] = m.group(1).strip()
+    m = re.search(r"(?:账户|结算账户|收款账户|付款账户|account)\s*" + swap + r"\s*([^\s，。；,;]+)", t, re.I)
+    if m:
+        edits["account"] = m.group(1).strip()
+    m = re.search(r"(调出仓|调入仓|仓库|depot)\s*" + swap + r"\s*([^\s，。；,;]+)", t, re.I)
+    if m:
+        edits["to_depot" if m.group(1) == "调入仓" else "depot"] = m.group(2).strip()
+    m = re.search(r"(?:商品|货品|材料)\s*" + swap + r"\s*([^\s，。；,;]+)", t, re.I)
+    if m:
+        edits.setdefault("items", [{}])[0]["name"] = m.group(1).strip()
+    if not edits and kind == "bill.create":
+        m = re.search(r"(?:把|将)?([^\s，。；,;]+?)\s*(?:换成|换为)\s*([^\s，。；,;]+)", t)
+        if m and not str(m.group(2)).replace(".", "", 1).isdigit():
+            edits["items"] = [{"name": m.group(2).strip()}]
+    return edits
+
+
+def _revision_response(ok, answer, slots, actions=None, clarifications=None,
+                       partial_failures=None, data=None, target_idx=None,
+                       revision_level=0, router_ms=0, meta_extra=None,
+                       tokens=None, grounded=True):
+    meta = {
+        "model": (meta_extra or {}).pop("model", "") if isinstance(meta_extra, dict) else "",
+        "omni": True,
+        "mode": "revision",
+        "router_ms": int(router_ms or 0),
+        "planner_ms": int(router_ms or 0),
+        "revision_level": int(revision_level or 0),
+        "target_slot_index": target_idx,
+        "llm_calls": 0,
+        "empty_retries": 0,
+        "ttfb_ms": [],
+        "deduped_count": 0,
+        "steps_ms": [],
+        "tools_injected": [],
+    }
+    if meta_extra:
+        meta.update(meta_extra)
+    return {
+        "ok": bool(ok),
+        "tool": "omni_revision",
+        "answer": str(answer or ""),
+        "data": data,
+        "route": "omni_revision",
+        "grounded": bool(grounded),
+        "steps": [],
+        "tokens": tokens or {"prompt": 0, "completion": 0, "estimated": False,
+                             "prompt_static_est": 0, "prompt_dynamic_est": 0},
+        "meta": meta,
+        "drafts": [],
+        "actions": list(actions or []),
+        "action_slots": slots,
+        "clarifications": list(clarifications or []),
+        "partial_failures": list(partial_failures or []),
+        "plan": None,
+    }
+
+
+def _run_revision(decision, text, slots, erp, prof, eff_perm, omni_cfg, tool_ctx,
+                  base_context="", router_ms=0):
+    from .. import actions as actionsmod
+    target_idx = decision.target_slot_index
+    if target_idx is None or not (0 <= int(target_idx) < len(slots)):
+        clar = contractsmod.ClarificationRequest(
+            kind="revision.target", domain="core",
+            question="无法定位要修改的草稿槽位，请说明是第几张。",
+            missing_fields=[{"field": "target_slot_index", "label": "目标草稿槽位"}],
+        ).to_dict()
+        return _revision_response(
+            True, clar["question"], copy.deepcopy(slots), clarifications=[clar],
+            target_idx=target_idx, revision_level=getattr(decision, "revision_level", 4),
+            router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+        )
+    target_idx = int(target_idx)
+    target_slot = copy.deepcopy(slots[target_idx])
+    edits = _parse_revision_edits(text, target_slot)
+    kind = str(target_slot.get("kind") or (target_slot.get("action_draft") or {}).get("kind")
+               or (target_slot.get("clarification") or {}).get("kind") or "")
+    draft = target_slot.get("action_draft") if isinstance(target_slot.get("action_draft"), dict) else {}
+    clar_old = target_slot.get("clarification") if isinstance(target_slot.get("clarification"), dict) else {}
+
+    if edits:
+        try:
+            if draft:
+                new_act = actionsmod.patch_action(draft, edits, erp=erp, omni_cfg=omni_cfg)
+            else:
+                payload = copy.deepcopy(clar_old.get("partial_payload") or {})
+                for k, v in edits.items():
+                    if k == "items" and isinstance(v, list) and payload.get("items"):
+                        for i, it in enumerate(v):
+                            if i < len(payload["items"]) and isinstance(payload["items"][i], dict) and isinstance(it, dict):
+                                payload["items"][i].update(it)
+                    else:
+                        payload[k] = v
+                new_act = actionsmod.resolve_action(kind, payload, erp=erp, omni_cfg=omni_cfg)
+        except Exception as e:
+            pf = {"step": target_idx + 1, "domain": target_slot.get("domain") or "",
+                  "error_code": "REVISION_PATCH_FAILED", "message": str(e)[:300]}
+            return _revision_response(
+                False, "修订失败：" + str(e)[:200], copy.deepcopy(slots),
+                partial_failures=[pf], target_idx=target_idx,
+                revision_level=getattr(decision, "revision_level", 0),
+                router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+            )
+        if actionsmod.is_clarification(new_act):
+            new_slot = copy.deepcopy(target_slot)
+            new_slot.update({
+                "status": "clarifying",
+                "clarification": copy.deepcopy(new_act),
+                "action_draft": {},
+                "kind": str(new_act.get("kind") or kind),
+                "domain": str(new_act.get("domain") or target_slot.get("domain") or ""),
+            })
+            out_slots = copy.deepcopy(slots)
+            out_slots[target_idx] = new_slot
+            q = str(new_act.get("question") or new_act.get("summary") or "请补充修订所需信息")
+            return _revision_response(
+                True, q, out_slots, clarifications=[new_act], data=new_act,
+                target_idx=target_idx, revision_level=getattr(decision, "revision_level", 0),
+                router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+            )
+        prep = actionsmod.prepare_action(
+            new_act, meta={"source": "omni_revision"}, perm_ctx=eff_perm, omni_cfg=omni_cfg,
+        )
+        if not prep.get("ok"):
+            pf = {"step": target_idx + 1, "domain": target_slot.get("domain") or "",
+                  "error_code": "REVISION_PREPARE_FAILED",
+                  "message": prep.get("message") or "修订校验失败"}
+            return _revision_response(
+                False, prep.get("message") or "修订校验失败", copy.deepcopy(slots),
+                partial_failures=[pf], target_idx=target_idx,
+                revision_level=getattr(decision, "revision_level", 0),
+                router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+            )
+        new_act = prep.get("action") or new_act
+        new_slot = copy.deepcopy(target_slot)
+        new_slot.update({
+            "status": "draft",
+            "action_draft": copy.deepcopy(new_act),
+            "clarification": {},
+            "kind": str(new_act.get("kind") or kind),
+            "domain": str(new_act.get("domain") or target_slot.get("domain") or ""),
+            "partial_failures": [],
+        })
+        out_slots = copy.deepcopy(slots)
+        out_slots[target_idx] = new_slot
+        action_event = {"action_draft": new_act, "confirm_token": prep.get("confirm_token") or ""}
+        summary = str(new_act.get("summary") or new_act.get("title") or kind)
+        answer = f"已更新第{target_idx + 1}张草稿：{summary}。"
+        return _revision_response(
+            True, answer, out_slots, actions=[action_event], data=new_act,
+            target_idx=target_idx, revision_level=getattr(decision, "revision_level", 0),
+            router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+        )
+
+    # 未解析出确定性 edits：回退到 Mode A 子 Agent（只携带目标槽位，其余槽位不动）
+    local_actions, local_clars = [], []
+
+    def local_emit(evt):
+        et = (evt or {}).get("type")
+        if et == "action_draft":
+            local_actions.append(evt.get("payload") or {})
+        elif et == "clarification":
+            local_clars.append(evt.get("payload") or {})
+        if tool_ctx is not None and getattr(tool_ctx, "on_event", None):
+            try:
+                tool_ctx.on_event(evt)
+            except Exception:
+                pass
+
+    tmp_ctx = toolsmod.ToolContext(
+        erp=erp, on_event=local_emit, images=getattr(tool_ctx, "images", None),
+        previous_draft=getattr(tool_ctx, "previous_draft", None),
+        attachments=getattr(tool_ctx, "attachments", None), perm_ctx=eff_perm,
+    )
+    sub_decision = routermode.RouteDecision(
+        mode="single", domain=target_slot.get("domain") or "core",
+        domains=[target_slot.get("domain") or "core"], source="fast_rule",
+    )
+    try:
+        out, _specs, _ms = _run_single_once(
+            sub_decision, text, prof, erp, None, [target_slot], eff_perm, omni_cfg,
+            str(omni_cfg.get("native_tools") or "auto"), tmp_ctx, local_emit,
+            base_context=base_context, prior_facts_block="",
+        )
+    except Exception as e:
+        pf = {"step": target_idx + 1, "domain": target_slot.get("domain") or "",
+              "error_code": "REVISION_FALLBACK_FAILED", "message": str(e)[:300]}
+        return _revision_response(
+            False, "修订失败：" + str(e)[:200], copy.deepcopy(slots),
+            partial_failures=[pf], target_idx=target_idx,
+            revision_level=getattr(decision, "revision_level", 0),
+            router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+        )
+    if not out.get("ok"):
+        resp = dict(out)
+        resp.update({
+            "route": "omni_revision",
+            "action_slots": copy.deepcopy(slots),
+            "actions": list(local_actions),
+            "clarifications": list(local_clars) or list(out.get("clarifications") or []),
+            "partial_failures": list(resp.get("partial_failures") or []),
+        })
+        return resp
+    out_slots = copy.deepcopy(slots)
+    if local_actions:
+        evt = local_actions[0]
+        act = evt.get("action_draft") or evt
+        new_slot = copy.deepcopy(target_slot)
+        new_slot.update({
+            "status": "draft", "action_draft": copy.deepcopy(act), "clarification": {},
+            "kind": str(act.get("kind") or kind),
+            "domain": str(act.get("domain") or target_slot.get("domain") or ""),
+        })
+        out_slots[target_idx] = new_slot
+        return _revision_response(
+            True, str(out.get("answer") or "已更新草稿。"), out_slots,
+            actions=local_actions, clarifications=local_clars,
+            data=act, target_idx=target_idx,
+            revision_level=getattr(decision, "revision_level", 0),
+            router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+        )
+    clars = local_clars or list(out.get("clarifications") or [])
+    if clars:
+        new_slot = copy.deepcopy(target_slot)
+        new_slot.update({"status": "clarifying", "clarification": copy.deepcopy(clars[0]),
+                         "action_draft": {}})
+        out_slots[target_idx] = new_slot
+        return _revision_response(
+            True, str(out.get("answer") or clars[0].get("question") or "请补充信息"),
+            out_slots, clarifications=clars, data=clars[0],
+            target_idx=target_idx, revision_level=getattr(decision, "revision_level", 0),
+            router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+        )
+    return _revision_response(
+        True, str(out.get("answer") or "未产生草稿变更。"), out_slots,
+        target_idx=target_idx, revision_level=getattr(decision, "revision_level", 0),
+        router_ms=router_ms, meta_extra={"model": prof.get("model", "")},
+    )
+
+
 def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                  previous_draft=None, attachments=None, perm_ctx=None,
-                 plan_override=None):
-    """Omni ERP Agent 统一入口。"""
+                 plan_override=None, previous_actions=None, previous_action=None):
+    """Omni ERP Agent 统一入口（三模态 + 波次 DAG + 多槽位 ActionSlot）。"""
+    from .blackboard import RunBlackboard
     erp = erp or get_client()
+    prev_slots = _normalize_previous_slots(previous_actions, previous_action, previous_draft)
     prof = cfgmod.agent_profile()
     if not prof:
-        return {"ok": False, "message": "尚未配置 AI 模型，请先在「设置」里添加。"}
+        return {"ok": False, "message": "尚未配置 AI 模型，请先在「设置」里添加。",
+                "drafts": [], "actions": [], "action_slots": copy.deepcopy(prev_slots),
+                "clarifications": [], "partial_failures": [], "steps": []}
 
     if L4_DENY_RE.search(str(text or "")):
         return {
@@ -231,17 +1449,21 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
             "route": "omni_guard",
             "grounded": True,
             "steps": [],
-            "tokens": {"prompt": 0, "completion": 0, "estimated": False},
-            "meta": {"model": prof.get("model", ""), "omni": True},
+            "tokens": {"prompt": 0, "completion": 0, "estimated": False,
+                       "prompt_static_est": 0, "prompt_dynamic_est": 0},
+            "meta": {"model": prof.get("model", ""), "omni": True, "mode": "single"},
             "drafts": [],
             "actions": [],
+            "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [],
+            "partial_failures": [],
             "plan": None,
         }
 
     toolsmod.ensure_loaded()
     omni_cfg = cfgmod.omni_config()
     eff_perm = perm_ctx or permsmod.resolve_permissions(erp=erp)
-    native_mode = str(omni_cfg.get("native_tools") or "off")
+    native_mode = str(omni_cfg.get("native_tools") or "auto")
 
     draft_events = []
     action_events = []
@@ -260,11 +1482,10 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
             except Exception:
                 pass
 
-    # B5: 若传入 plan_override，先严格校验
     plan = None
-    planner_ms = 0
     plan_usage = {}
-    plan_hint = {}
+    planner_ms = 0
+    route_decision = None
     if plan_override is not None:
         ok_ov, ov_errs = plannermod.validate_plan(plan_override)
         if not ok_ov:
@@ -275,20 +1496,53 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                 "steps": [],
                 "drafts": [],
                 "actions": [],
+                "action_slots": copy.deepcopy(prev_slots),
+                "clarifications": [],
+                "partial_failures": [],
             }
         plan = plannermod.normalize_plan(plan_override, source="override")
-    else:
-        t_plan = time.time()
-        plan = plannermod.make_plan(
-            text, prof, omni_cfg,
-            detect_fn=detect_domains,
-            fallback_fn=plan_task,
-            usage_out=plan_usage,
-            hint_out=plan_hint,
+        route_decision = routermode.RouteDecision(
+            mode="dag", domain=(plan.get("domains") or [""])[0],
+            domains=plan.get("domains") or [], plan=plan, source="override",
         )
-        planner_ms = int((time.time() - t_plan) * 1000)
+    else:
+        t_route = time.time()
+        route_decision = routermode.route_request(
+            text, prof=prof, erp=erp, active_actions=prev_slots, history=history,
+            perm_ctx=eff_perm, omni_cfg=omni_cfg,
+        )
+        planner_ms = int((time.time() - t_route) * 1000)
+        route_decision.router_ms = int(getattr(route_decision, "router_ms", planner_ms) or planner_ms)
+        if getattr(route_decision, "llm_used", False):
+            plan_usage = dict(getattr(route_decision, "usage", {}) or {})
+            if not plan_usage:
+                rt = getattr(route_decision, "router_tokens", {}) or {}
+                plan_usage = {"prompt_tokens": int(rt.get("prompt") or 0),
+                              "completion_tokens": int(rt.get("completion") or 0)}
+            plan_usage.setdefault("prompt_tokens", 0)
+            plan_usage.setdefault("completion_tokens", 0)
+        plan = route_decision.plan if route_decision.mode == "dag" else None
 
-    # B5: plan_confirm=True 且为跨域计划（非覆盖执行）→ 仅返回计划，0 次子 Agent 调用
+    if route_decision is not None and route_decision.mode == "revision":
+        clar = getattr(route_decision, "clarification", None)
+        if clar:
+            return _revision_response(
+                True, str(clar.get("question") or "请说明要修改哪一张草稿"),
+                copy.deepcopy(prev_slots), clarifications=[clar], data=clar,
+                target_idx=route_decision.target_slot_index,
+                revision_level=getattr(route_decision, "revision_level", 4),
+                router_ms=planner_ms, meta_extra={"model": prof.get("model", "")},
+            )
+        base_context = askmod._conversation_context(history) if history else ""
+        tool_ctx_rev = toolsmod.ToolContext(
+            erp=erp, on_event=_emit, images=images,
+            previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
+        )
+        return _run_revision(
+            route_decision, text, prev_slots, erp, prof, eff_perm, omni_cfg,
+            tool_ctx_rev, base_context=base_context, router_ms=planner_ms,
+        )
+
     if plan is not None and plan_override is None and omni_cfg.get("plan_confirm"):
         return {
             "ok": True,
@@ -302,197 +1556,102 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                 "prompt": int(plan_usage.get("prompt_tokens") or 0),
                 "completion": int(plan_usage.get("completion_tokens") or 0),
                 "estimated": bool(plan_usage.get("estimated")),
+                "prompt_static_est": 0, "prompt_dynamic_est": 0,
             },
-            "meta": {"model": prof.get("model", ""), "omni": True, "planner_ms": planner_ms},
+            "meta": {"model": prof.get("model", ""), "omni": True,
+                     "mode": "dag", "planner_ms": planner_ms},
             "drafts": [],
             "actions": [],
+            "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [],
+            "partial_failures": [],
         }
 
-    # D5 请求级上下文缓存：单次 run_omni_ask 只计算一次 _context(erp)
-    base_context = "\n\n".join(x for x in (
-        askmod._context(erp),
-        askmod._conversation_context(history),
-    ) if x)
+    base_context = askmod._conversation_context(history) if history else ""
     tool_ctx = toolsmod.ToolContext(
         erp=erp, on_event=_emit, images=images,
         previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
     )
+    blackboard = RunBlackboard()
+
+    prior_escalation_steps = []
+    prior_escalation_obs = []
+    prior_escalation_clars = []
+    prior_escalation_tokens = {}
+    prior_escalation_llm_calls = 0
+    prior_escalation_steps_ms = []
+    prior_escalation_tools = []
+    prior_escalation_tools_names = []
+    prior_escalation_meta = []
+    escalated_from = ""
 
     if plan is None:
-        routed_specs = toolsmod.REGISTRY.route(
-            text, perm_ctx=eff_perm, omni_cfg=omni_cfg,
-            domains=None,
+        single_out = _run_single_with_escalation(
+            route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
+            native_mode, tool_ctx, _emit, base_context=base_context,
+            plan_usage=plan_usage, router_ms=planner_ms,
+            draft_events=draft_events, action_events=action_events,
+            blackboard=blackboard,
         )
-        run_tools = toolsmod.to_agent_tools(routed_specs, tool_ctx)
-        sticky = dbmod.CORE_SQL_CHEATSHEET if "sql_query" in {s.name for s in routed_specs} else ""
-        t_step = time.time()
-        out = agentmod.run_agent(
-            text + askmod._compound_hints(text),
-            run_tools,
-            max_steps=6,
-            context_block=base_context,
-            on_event=_emit,
-            sticky_context=sticky,
-            native_tools=native_mode,
-        )
-        step_ms = int((time.time() - t_step) * 1000)
-        if not out.get("ok"):
-            return out
-        used = [s["tool"] for s in out.get("steps", []) if s.get("tool") and s.get("ok")]
-        obs = out.get("observations") or []
-        tk = dict(out.get("tokens") or {})
-        tk["prompt"] = int(tk.get("prompt") or 0) + int(plan_usage.get("prompt_tokens") or 0)
-        tk["completion"] = int(tk.get("completion") or 0) + int(plan_usage.get("completion_tokens") or 0)
-        dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events, action_events)
-        llm_calls_fast = int((out.get("meta") or {}).get("llm_calls") or 0) + (1 if plan_usage else 0)
-        meta = dict(out.get("meta") or {}, omni=True, planner_ms=planner_ms,
-                    steps_ms=[step_ms], tools_injected=[len(routed_specs)],
-                    llm_calls=llm_calls_fast)
-        res = {
-            "ok": True,
-            "tool": used[0] if len(used) == 1 else "omni_agent",
-            "answer": out["answer"],
-            "data": obs[0] if len(obs) == 1 else obs,
-            "route": "omni",
-            "grounded": out.get("grounded"),
-            "steps": out.get("steps", []),
-            "tokens": tk,
-            "meta": meta,
-            "drafts": dedup_drafts,
-            "actions": dedup_actions,
-            "plan": None,
-        }
-        if dedup_warns:
-            res["warnings"] = dedup_warns
-        return res
+        if single_out.get("_dag_plan") is not None:
+            plan = single_out["_dag_plan"]
+            route_decision = single_out["decision"]
+            prior_escalation_steps = single_out.get("prior_steps") or []
+            prior_escalation_obs = single_out.get("prior_obs") or []
+            prior_escalation_clars = single_out.get("prior_clars") or []
+            prior_escalation_tokens = single_out.get("tokens") or {}
+            prior_escalation_llm_calls = int(single_out.get("llm_calls") or 0)
+            prior_escalation_steps_ms = single_out.get("steps_ms") or []
+            prior_escalation_tools = single_out.get("tools_injected") or []
+            prior_escalation_tools_names = single_out.get("tools_injected_names") or []
+            prior_escalation_meta = single_out.get("escalations") or []
+            escalated_from = getattr(route_decision, "escalated_from", "") or ""
+        else:
+            resp = single_out["response"]
+            resp.setdefault("actions", [])
+            resp.setdefault("clarifications", [])
+            resp.setdefault("partial_failures", [])
+            resp["action_slots"] = _build_action_slots(
+                prev_slots, resp.get("actions"), resp.get("clarifications"),
+            )
+            return resp
 
-    # 跨域复合任务：Supervisor 分步调度领域子 Agent
     _emit({"type": "plan", "plan": plan})
-    all_steps, all_obs, all_grounding_obs, sub_answers = [], [], [], []
-    step_facts_map = {}   # step_no -> list[dict]
-    step_obs_map = {}     # step_no -> list[obs]
-    tot_tokens = {
+    common = {
+        "text": text, "prof": prof, "erp": erp, "history": history,
+        "active_actions": prev_slots, "eff_perm": eff_perm, "omni_cfg": omni_cfg,
+        "native_mode": native_mode, "base_context": base_context,
+        "blackboard": blackboard, "on_event": on_event,
+        "on_event_lock": threading.Lock(), "images": images,
+        "previous_draft": previous_draft, "attachments": attachments,
+    }
+    base_tokens = {
         "prompt": int(plan_usage.get("prompt_tokens") or 0),
         "completion": int(plan_usage.get("completion_tokens") or 0),
         "estimated": bool(plan_usage.get("estimated")),
+        "prompt_static_est": 0, "prompt_dynamic_est": 0,
     }
-    grounded_all = True
-    tools_injected_list = []
-    steps_ms_list = []
-    llm_calls_total = 1 if plan_usage else 0
-
-    for pstep in plan["steps"]:
-        step_no = int(pstep.get("step") or (len(steps_ms_list) + 1))
-        d = pstep["domain"]
-        dprof = DOMAIN_PROFILES.get(d, {"title": d, "domains": [d, "core"], "max_steps": 4, "rules": [], "write_tools": set()})
-        step_goal_text = str(pstep.get("goal") or text).strip()
-
-        # B2: 使用改写后的 step.goal 路由，并严格剔除不属于本域的写工具
-        raw_specs = toolsmod.REGISTRY.route(
-            step_goal_text, perm_ctx=eff_perm, omni_cfg=omni_cfg,
-            domains=dprof["domains"],
-        )
-        specs = _filter_domain_specs(raw_specs, dprof)
-        tools_injected_list.append(len(specs))
-        run_tools = toolsmod.to_agent_tools(specs, tool_ctx)
-
-        # B2 + B3: 组装专属业务规则 + 按 depends_on 筛选的前序结构化事实（≤1500 字）
-        ctx_parts = [base_context] if base_context else []
-        rules = dprof.get("rules") or []
-        if rules:
-            ctx_parts.append("# 你的职责\n" + "\n".join(f"- {r}" for r in rules))
-
-        deps = [int(x) for x in (pstep.get("depends_on") or []) if isinstance(x, int)]
-        dep_keys = deps if deps else sorted(step_facts_map.keys())
-        prior_facts, prior_obs = [], []
-        for dk in dep_keys:
-            prior_facts.extend(step_facts_map.get(dk) or [])
-            prior_obs.extend(step_obs_map.get(dk) or [])
-        facts_block = _format_prior_facts(prior_facts, max_chars=1500)
-        if facts_block:
-            ctx_parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + facts_block)
-        step_ctx = "\n\n".join(ctx_parts)
-
-        sub_goal = (
-            f"{step_goal_text}\n"
-            f"【职责范围】你当前只负责「{pstep.get('agent') or dprof['title']}」分内工作（领域：{d}）；"
-            f"不要越界替其他专员起草或重复查询前序已提供的事实，拿到本域结果或草稿后立即 final 总结。"
-        )
-        sticky = dbmod.CORE_SQL_CHEATSHEET if "sql_query" in {s.name for s in specs} else ""
-        t_step = time.time()
-        sub_out = agentmod.run_agent(
-            sub_goal,
-            run_tools,
-            max_steps=int(dprof.get("max_steps") or 4),
-            context_block=step_ctx,
-            on_event=_emit,
-            sticky_context=sticky,
-            native_tools=native_mode,
-        )
-        steps_ms_list.append(int((time.time() - t_step) * 1000))
-        if not sub_out.get("ok"):
-            continue
-        ans = str(sub_out.get("answer") or "").strip()
-        sub_steps = sub_out.get("steps") or []
-        sub_obs = sub_out.get("observations") or []
-
-        # B3: 记录本步事实与观察；用 prior_obs + sub_obs（含已执行工具错误观察）重算本步数字接地
-        sub_g_obs = agentmod._grounding_pool(sub_obs, sub_steps)
-        step_facts_map[step_no] = _extract_step_facts(step_no, sub_steps, sub_obs)
-        step_obs_map[step_no] = list(sub_g_obs)
-        step_grounded = sub_out.get("grounded")
-        if ans and (prior_obs or sub_g_obs):
-            step_grounded = agentmod.numeric_grounded(ans, prior_obs + sub_g_obs)
-        if step_grounded is False:
-            grounded_all = False
-
-        if ans:
-            sub_answers.append((pstep.get("agent") or dprof["title"], ans))
-        all_steps.extend(sub_steps)
-        all_obs.extend(sub_obs)
-        all_grounding_obs.extend(sub_g_obs)
-        tk = sub_out.get("tokens") or {}
-        tot_tokens["prompt"] += int(tk.get("prompt") or 0)
-        tot_tokens["completion"] += int(tk.get("completion") or 0)
-        tot_tokens["estimated"] = tot_tokens["estimated"] or bool(tk.get("estimated"))
-        llm_calls_total += int((sub_out.get("meta") or {}).get("llm_calls") or len(sub_steps) or 1)
-
-    # B4: 句子级去重 + 整体数字接地复核 + 草稿/Action 去重
-    combined = _dedup_sub_answers(sub_answers) if sub_answers else "已完成跨域分析，请核对上方草稿与操作卡片。"
-    ungrounded_numbers = []
-    if all_obs:
-        if not agentmod.numeric_grounded(combined, all_grounding_obs):
-            grounded_all = False
-            ungrounded_numbers = sorted(agentmod._numbers_in(combined) - agentmod._allow_numbers(all_grounding_obs))
-        else:
-            grounded_all = True
-
-    dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events, action_events)
-    res = {
-        "ok": True,
-        "tool": "omni_supervisor",
-        "answer": combined,
-        "data": all_obs,
-        "route": "omni_supervisor",
-        "grounded": grounded_all,
-        "steps": all_steps,
-        "tokens": tot_tokens,
-        "meta": {
-            "model": prof.get("model", ""),
-            "omni": True,
-            "plan_steps": len(plan["steps"]),
-            "plan_source": plan.get("source", ""),
-            "planner_ms": planner_ms,
-            "steps_ms": steps_ms_list,
-            "tools_injected": tools_injected_list,
-            "llm_calls": llm_calls_total,
-        },
-        "drafts": dedup_drafts,
-        "actions": dedup_actions,
-        "plan": plan,
-    }
-    if ungrounded_numbers:
-        res["ungrounded_numbers"] = ungrounded_numbers
-    if dedup_warns:
-        res["warnings"] = dedup_warns
+    if prior_escalation_tokens:
+        base_tokens = dict(prior_escalation_tokens)
+    base_llm_calls = (1 if plan_usage else 0) + int(prior_escalation_llm_calls or 0)
+    if prior_escalation_tokens and plan_usage:
+        base_llm_calls = int(prior_escalation_llm_calls or 0)
+    res = _run_dag_plan(
+        plan, common, base_tokens=base_tokens, base_llm_calls=base_llm_calls,
+        base_steps_ms=prior_escalation_steps_ms,
+        base_tools=prior_escalation_tools,
+        base_tools_names=prior_escalation_tools_names,
+        prior_steps=prior_escalation_steps,
+        prior_obs=prior_escalation_obs,
+        prior_clars=prior_escalation_clars,
+        escalations_meta=prior_escalation_meta,
+        escalated_from=escalated_from,
+        plan_usage=plan_usage, planner_ms=planner_ms,
+    )
+    res.setdefault("actions", [])
+    res.setdefault("clarifications", [])
+    res.setdefault("partial_failures", [])
+    res["action_slots"] = _build_action_slots(
+        prev_slots, res.get("actions"), res.get("clarifications"),
+    )
     return res
