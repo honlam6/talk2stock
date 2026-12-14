@@ -2563,3 +2563,22 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 18px 0; }
     transition: none !important; transform: none !important;
   }
 }
+
+/* ---------- v6 视觉升级 · 对话页细节（纯装饰，不改布局） ---------- */
+.agent-welcome .am-avatar-wrap {
+  background: radial-gradient(circle, rgba(194,154,59,.20) 0%, rgba(194,154,59,0) 68%);
+}
+.agent-cap-grid button {
+  border: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, var(--card) 0%, #fffaf0 100%);
+  transition: transform .16s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.agent-cap-grid button:hover { transform: translateY(-2px); border-color: var(--gold-soft); box-shadow: var(--shadow-2); }
+.agent-cap-grid button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.agent-cap-grid .cap-fill { transition: opacity .15s ease; }
+.chat-side-nav a.is-on { box-shadow: inset 3px 0 0 var(--gold); }
+.agent-user { box-shadow: var(--shadow-1); }
+.agent-answer { border-radius: var(--radius); }
+.agent-draft-status { font-variant-numeric: tabular-nums; }
+.empty { border-radius: var(--radius); }
+.prof-item { border-radius: var(--radius-s); }
