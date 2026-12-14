@@ -128,6 +128,25 @@ def execute_action(token, action_draft, erp=None, confirm_code="",
         return {"ok": False, "need_confirm": True, "message": reason_perm}
 
     risk = str((action_draft or {}).get("risk") or "L1").upper()
+
+    # T3②（ADR-28 / R16）：L2/L3 提交前强制实时拉取 ERP 权限，实现 0 秒权限撤销窗口。
+    # 读缓存（15s）只用于 L0/L1 与工具暴露；写提交一律 force=True 现查，失败即拒绝（fail-closed）。
+    if risk in ("L2", "L3"):
+        try:
+            live_ctx = permsmod.resolve_permissions(
+                erp=erp, force=True,
+                login=(perm_ctx.login if perm_ctx is not None else None),
+                uid=(perm_ctx.uid if perm_ctx is not None else None),
+                role=(perm_ctx.role if perm_ctx is not None else eff_role),
+            )
+        except Exception as e:
+            msg = f"实时权限校验失败，已拒绝提交：{str(e)[:120]}"
+            gatemod.log_action_rejected(msg, action_draft, source=source, raw_text=raw_text, operator=eff_op)
+            return {"ok": False, "need_confirm": True, "message": msg}
+        ok_live, reason_live = permsmod.check_action_allowed(action_draft, perm_ctx=live_ctx, omni_cfg=cfg)
+        if not ok_live:
+            gatemod.log_action_rejected(reason_live, action_draft, source=source, raw_text=raw_text, operator=eff_op)
+            return {"ok": False, "need_confirm": True, "message": reason_live}
     live_before = None
     if risk in ("L2", "L3"):
         try:

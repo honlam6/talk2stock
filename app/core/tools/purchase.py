@@ -2,7 +2,8 @@
 """采购域工具（请购单、采购订单、订单履约查询；写草稿在 P3 补充）。"""
 from .. import dbread as dbmod
 from .. import ledger as ledgermod
-from . import register_tool
+from .. import perms as permsmod
+from . import draft_result, register_tool, scope_rows, scoped
 
 
 def _esc(s):
@@ -22,6 +23,7 @@ def _esc(s):
         },
     },
     examples=["有哪些未完成的采购订单", "查请购单进度", "某供应商的采购订单"],
+    domains=["purchase", "workflow"],
 )
 def _purchase_orders(args, ctx):
     sub = str((args or {}).get("sub_type") or "").strip()
@@ -38,6 +40,11 @@ def _purchase_orders(args, ctx):
         conds.append(f"s.supplier LIKE '%{_esc(party)}%'")
     if status in ("0", "1", "2", "3"):
         conds.append(f"h.status='{status}'")
+    # T2④：仓库维度（表头 EXISTS 明细）+ 客户维度（严格只约束客户，不误杀供应商）
+    for clause in (permsmod.sql_depot_head_clause(ctx.perm_ctx, "h"),
+                   permsmod.sql_customer_clause(ctx.perm_ctx, "h.organ_id", "h.sub_type")):
+        if clause:
+            conds.append(clause[5:] if clause.startswith(" AND ") else clause)
     sql = (
         "SELECT h.id, h.sub_type, h.number, DATE_FORMAT(h.oper_time,'%Y-%m-%d %H:%i') AS oper_time, "
         "IFNULL(s.supplier,'') AS party, ABS(IFNULL(h.total_price,0)) AS amount, "
@@ -50,23 +57,30 @@ def _purchase_orders(args, ctx):
         data = {"count": len(rows), "orders": rows}
         return data, f"查到 {len(rows)} 张采购订单/请购单。"
     except Exception:
-        # SQL 不可达时退回 REST
+        # X04：SQL 不可达时退回 REST；受限成员必须先过行级过滤，无法按行拆仓则拒绝
         erp = ctx.erp
         if erp is not None and hasattr(erp, "bills"):
             subs = [sub] if sub in ("采购订单", "请购单") else ["采购订单", "请购单"]
-            rows = []
+            raw = []
             for st in subs:
                 for r in (erp.bills(btype="其它", sub_type=st, page_size=limit) or []):
                     if party and party not in str(r.get("organName") or ""):
                         continue
                     if status and str(r.get("status")) != status:
                         continue
-                    rows.append({
-                        "id": r.get("id"), "sub_type": st, "number": r.get("number"),
-                        "oper_time": r.get("operTimeStr") or r.get("operTime"),
-                        "party": r.get("organName") or "", "amount": r.get("totalPrice"),
-                        "status": r.get("status"),
-                    })
+                    raw.append((st, r))
+            if scoped(ctx):
+                kept = [(st, r) for st, r in raw
+                        if scope_rows([r], ctx, depot_key="depotId", organ_key=None)]
+                if raw and not kept:
+                    return {"error": "当前账号受仓库数据权限限制，REST 降级路径无法按行校验仓库归属，已拒绝返回"}, None
+                raw = kept
+            rows = [{
+                "id": r.get("id"), "sub_type": st, "number": r.get("number"),
+                "oper_time": r.get("operTimeStr") or r.get("operTime"),
+                "party": r.get("organName") or "", "amount": r.get("totalPrice"),
+                "status": r.get("status"),
+            } for st, r in raw]
             return {"count": len(rows[:limit]), "orders": rows[:limit]}, f"查到 {len(rows[:limit])} 张采购订单/请购单。"
         return {"count": 0, "orders": [], "error": "无法读取订单列表"}, None
 
@@ -82,6 +96,7 @@ def _purchase_orders(args, ctx):
         },
     },
     examples=["采购订单到货进度", "订单还差多少没交货", "销售订单履约率"],
+    domains=["purchase", "sales"],
 )
 def _order_fulfillment(args, ctx):
     otype = str((args or {}).get("order_type") or "采购订单").strip()
@@ -106,7 +121,9 @@ def _order_fulfillment(args, ctx):
         f"    AND h2.sub_type='{down_sub}' AND h2.tenant_id={t} "
         "  GROUP BY h2.link_number"
         ") done ON done.link_number=h.number "
-        f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.sub_type='{otype}' AND h.tenant_id={t}{extra} "
+        f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.sub_type='{otype}' AND h.tenant_id={t}{extra}"
+        f"{permsmod.sql_depot_item_clause(ctx.perm_ctx, 'di')}"
+        f"{permsmod.sql_customer_clause(ctx.perm_ctx, 'h.organ_id', 'h.sub_type')} "
         "GROUP BY h.id, h.number, oper_date, party, h.status, done.done_qty "
         "ORDER BY h.oper_time DESC LIMIT 30"
     )
@@ -122,15 +139,8 @@ def _order_fulfillment(args, ctx):
 
 
 def _draft_action_ret(action, ctx, desc_word):
-    from .. import actions as actmod
-    prep = actmod.prepare_action(action, meta={"source": "omni_tool", "operator": ctx.operator}, perm_ctx=ctx.perm_ctx)
-    if not prep.get("ok"):
-        return {"error": prep.get("message") or "起草校验失败", "errors": prep.get("errors") or []}, None
-    extra = {"action_draft": prep["action"], "confirm_token": prep["confirm_token"]}
-    obs = {"drafted": True, "kind": prep["action"]["kind"], "risk": prep["action"]["risk"],
-           "summary": prep["action"]["summary"], "warnings": prep["action"]["warnings"],
-           "needs_user_confirm": True}
-    return obs, f"已生成{desc_word}草稿（待人工确认）：{prep['action']['summary']}。", extra
+    """写工具统一出口（澄清 → {"clarification": ...}，绝不输出 action_draft）。"""
+    return draft_result(action, ctx, f"{desc_word}草稿")
 
 
 @register_tool(
@@ -150,6 +160,9 @@ def _draft_action_ret(action, ctx, desc_word):
         "required": ["items"],
     },
     examples=["向华南原料厂下采购订单 500 公斤 PET 颗粒", "新建一张请购单", "起草采购订单向供应商订货"],
+    domains=["purchase"],
+    aliases=["请购", "做一张", "下达订单", "下单", "订货", "补货"],
+    terminal_on_draft=True,
 )
 def _draft_purchase_order(args, ctx):
     from ..actions import bill as billact
@@ -209,6 +222,9 @@ def _order_fulfilled_qty_map(order_number, down_sub, erp):
         "按销售订单 XSDD001 转销售出库草稿",
         "订单 CGDD002 部分到货转入库 50 瓶",
     ],
+    domains=["purchase", "sales"],
+    aliases=["转单", "转入库", "转出库", "按订单转"],
+    terminal_on_draft=True,
 )
 def _draft_order_to_bill(args, ctx):
     from ..actions import bill as billact

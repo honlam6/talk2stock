@@ -3,7 +3,8 @@
 from .. import dbread as dbmod
 from .. import export as exportmod
 from .. import ledger as ledgermod
-from . import register_tool
+from .. import perms as permsmod
+from . import clamp_rest_args, register_tool, scope_rows, scoped
 
 
 def _esc(s):
@@ -21,6 +22,7 @@ def _esc(s):
         },
     },
     examples=["本月销售毛利多少", "哪个商品利润最高", "算一下各商品的销售成本和毛利"],
+    domains=["report"],
 )
 def _report_profit(args, ctx):
     month = str((args or {}).get("month") or "").strip()
@@ -36,7 +38,9 @@ def _report_profit(args, ctx):
         "FROM jsh_depot_head h "
         "JOIN jsh_depot_item di ON di.header_id=h.id AND IFNULL(di.delete_flag,'0')!='1' "
         "JOIN jsh_material m ON m.id=di.material_id "
-        f"WHERE {ledgermod._posted_where('h')} AND h.sub_type IN ('销售','零售','销售退货','零售退货','采购'){m_cond} "
+        f"WHERE {ledgermod._posted_where('h')} AND h.sub_type IN ('销售','零售','销售退货','零售退货','采购'){m_cond}"
+        f"{permsmod.sql_depot_item_clause(ctx.perm_ctx, 'di')}"
+        f"{permsmod.sql_customer_clause(ctx.perm_ctx, 'h.organ_id', 'h.sub_type')} "
         f"GROUP BY m.id, m.name HAVING net_sell_qty > 0 ORDER BY net_sell_amt DESC LIMIT {limit}"
     )
     try:
@@ -76,6 +80,7 @@ def _report_profit(args, ctx):
         },
     },
     examples=["拉一份进销存汇总表", "各商品入库出库结存统计", "查看期间入库出库数量汇总"],
+    domains=["report"],
 )
 def _report_inout_summary(args, ctx):
     limit = min(max(int((args or {}).get("limit") or 25), 1), 100)
@@ -89,8 +94,12 @@ def _report_inout_summary(args, ctx):
         "LEFT JOIN jsh_depot_item di ON di.material_id=m.id AND IFNULL(di.delete_flag,'0')!='1' "
         f"LEFT JOIN jsh_depot_head h ON h.id=di.header_id AND {ledgermod._posted_where('h')} "
         "LEFT JOIN (SELECT material_id, SUM(current_number) AS cur_stock FROM jsh_material_current_stock "
-        f"  WHERE IFNULL(delete_flag,'0')!='1' AND tenant_id={t} GROUP BY material_id) st ON st.material_id=m.id "
-        f"WHERE IFNULL(m.delete_flag,'0')!='1' AND m.tenant_id={t} "
+        f"  WHERE IFNULL(delete_flag,'0')!='1' AND tenant_id={t}"
+        f"{permsmod.sql_depot_item_clause(ctx.perm_ctx, 'jsh_material_current_stock')} "
+        "  GROUP BY material_id) st ON st.material_id=m.id "
+        f"WHERE IFNULL(m.delete_flag,'0')!='1' AND m.tenant_id={t}"
+        f"{permsmod.sql_depot_item_clause(ctx.perm_ctx, 'di')}"
+        f"{permsmod.sql_customer_clause(ctx.perm_ctx, 'h.organ_id', 'h.sub_type')} "
         f"GROUP BY m.id, m.name, st.cur_stock ORDER BY (in_qty + out_qty) DESC LIMIT {limit}"
     )
     try:
@@ -108,10 +117,56 @@ def _report_inout_summary(args, ctx):
         "properties": {"top": {"type": "integer", "description": "默认10"}},
     },
     examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
+    domains=["report"],
 )
+def _top_parties_scoped(ctx, top):
+    """往来单位净额排行；受限成员走带 3 维度过滤的隔离 SQL 路径。"""
+    if not scoped(ctx):
+        return ledgermod.top_parties(top=top)
+    pctx = getattr(ctx, "perm_ctx", None)
+    sql = (
+        "SELECT h.sub_type AS st, h.organ_id, IFNULL(s.supplier,'') AS name, "
+        f"SUM({ledgermod._gross_expr('h')}) AS amt "
+        "FROM jsh_depot_head h "
+        "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
+        f"WHERE {ledgermod._posted_where('h')} AND h.organ_id IS NOT NULL"
+        f"{permsmod.sql_depot_head_clause(pctx, 'h')}"
+        f"{permsmod.sql_customer_clause(pctx, 'h.organ_id', 'h.sub_type')} "
+        "GROUP BY h.organ_id, s.supplier, h.sub_type"
+    )
+    rows = dbmod._run(sql, limit=5000)["rows"]
+    sup, cus = {}, {}
+    for r in rows:
+        name = str(r.get("name") or "").strip()
+        if not name:
+            continue
+        st = str(r.get("st") or "")
+        try:
+            amt = float(r.get("amt") or 0)
+        except (TypeError, ValueError):
+            amt = 0.0
+        if st in ledgermod.BUY_SUBS:
+            sup[name] = sup.get(name, 0.0) + amt
+        elif st in ledgermod.BUY_BACK_SUBS:
+            sup[name] = sup.get(name, 0.0) - amt
+        elif st in ledgermod.SELL_SUBS:
+            cus[name] = cus.get(name, 0.0) + amt
+        elif st in ledgermod.SELL_BACK_SUBS:
+            cus[name] = cus.get(name, 0.0) - amt
+
+    def topn(d):
+        return [{"name": k, "amount": round(v, 2)}
+                for k, v in sorted(d.items(), key=lambda x: -x[1])[:top] if v > 0]
+
+    return {"suppliers": topn(sup), "customers": topn(cus)}
+
+
 def _report_party_rank(args, ctx):
     top = min(max(int((args or {}).get("top") or 10), 1), 30)
-    res = ledgermod.top_parties(top=top)
+    try:
+        res = _top_parties_scoped(ctx, top)
+    except Exception:
+        res = None
     if res is None:
         return {"error": "排行榜查询失败"}, None
     return res, f"已统计前 {top} 位客户与供应商净额排行。"
@@ -131,6 +186,7 @@ def _report_party_rank(args, ctx):
         "required": ["headers", "rows"],
     },
     examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载", "将数据导出为 CSV 文件"],
+    domains=["report", "analytics"],
 )
 def _export_report(args, ctx):
     headers = list((args or {}).get("headers") or [])
@@ -176,6 +232,7 @@ def _export_report(args, ctx):
         "拉官方账户统计和调拨明细报表",
         "查官方客户对账和供应商对账报表",
     ],
+    domains=["report", "analytics"],
 )
 def _report_official(args, ctx):
     a = args or {}
@@ -183,6 +240,12 @@ def _report_official(args, ctx):
     erp = ctx.erp
     if erp is None or not hasattr(erp, "official_report"):
         return {"error": "ERP 客户端不支持官方报表查询"}, None
+    # T2⑤：REST 旁路双层过滤 —— 请求前参数钳制
+    ok_p, reason_p = clamp_rest_args(ctx, depot=str(a.get("depot") or "").strip(),
+                                     party=str(a.get("party") or "").strip(),
+                                     is_customer=rkey in ("customer_statement", "sale_out", "retail_out"))
+    if not ok_p:
+        return {"error": reason_p}, None
     res = erp.official_report(
         rkey,
         begin_date=str(a.get("begin_date") or "").strip(),
@@ -195,6 +258,12 @@ def _report_official(args, ctx):
     if not res.get("ok"):
         return {"error": res.get("error") or f"官方报表 {rkey} 查询失败"}, None
     rows = (res.get("rows") or [])[:50]
+    if scoped(ctx):
+        # 返回后行级过滤：无法按行拆出仓库/客户的官方聚合报表，受限成员一律拒绝
+        kept = scope_rows(rows, ctx, depot_key="depotId", organ_key="organId")
+        if rows and not kept:
+            return {"error": f"当前账号受仓库/客户数据权限限制，官方报表 {rkey} 无法按行校验归属，已拒绝返回"}, None
+        rows = kept
     out = {
         "report_key": rkey,
         "title": res.get("title", rkey),

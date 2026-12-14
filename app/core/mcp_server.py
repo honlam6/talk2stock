@@ -26,10 +26,54 @@ else:
 SERVER_INFO = {"name": "talk2stock-omni-erp", "version": "5.0.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
+# T4：默认禁止通过 MCP 暴露的自由 SQL / 表结构探查（防止外部客户端不受控读全库）
+MCP_SQL_TOOLS = ("sql_query", "db_schema")
 
-def allowed_mcp_specs():
+
+def _cfg(omni_cfg=None):
+    return omni_cfg if omni_cfg is not None else cfgmod.omni_config()
+
+
+def mcp_role(omni_cfg=None):
+    """MCP 运行档案：默认 member；仅显式配置 omni.mcp_role=admin 才视为管理员。"""
+    cfg = _cfg(omni_cfg)
+    return "admin" if str(cfg.get("mcp_role") or "member").strip().lower() == "admin" else "member"
+
+
+def mcp_perm_ctx(omni_cfg=None):
+    return permsmod.PermissionContext(login="mcp", role=mcp_role(omni_cfg), degraded=False)
+
+
+def allowed_mcp_specs(omni_cfg=None):
+    """MCP 可见工具集（tools/list 与 tools/call 共用同一判定，杜绝列表与调用不一致）。
+
+    - 仅 L0/L1；L2/L3/L4 永久禁止；
+    - 默认不暴露 sql_query / db_schema，仅当 `omni.mcp_allow_sql=True` 且以 admin 档案运行；
+    - 遵守 `omni.domains` 与 `omni.write_levels`；`mcp_read_only=True` 或 write_levels 为空时只给 L0；
+    - 逐个过 `perms.check_tool_allowed`（按钮/数据权限）。
+    """
     toolsmod.ensure_loaded()
-    return [sp for sp in toolsmod.REGISTRY.all_specs() if sp.risk in ("L0", "L1")]
+    cfg = _cfg(omni_cfg)
+    levels = {str(x).upper() for x in (cfg.get("write_levels") or [])}
+    read_only = bool(cfg.get("mcp_read_only"))
+    allow_sql = bool(cfg.get("mcp_allow_sql")) and mcp_role(cfg) == "admin"
+    domains = set(cfg.get("domains") or [])
+    ctx = mcp_perm_ctx(cfg)
+    out = []
+    for sp in toolsmod.REGISTRY.all_specs():
+        if sp.risk not in ("L0", "L1"):
+            continue
+        if sp.name in MCP_SQL_TOOLS and not allow_sql:
+            continue
+        if sp.risk == "L1" and (read_only or "L1" not in levels):
+            continue
+        if domains and sp.domain not in domains and sp.domain != "core":
+            continue
+        ok, _ = permsmod.check_tool_allowed(sp, perm_ctx=ctx, omni_cfg=cfg)
+        if not ok:
+            continue
+        out.append(sp)
+    return out
 
 
 def handle_message(req, erp=None):
@@ -74,15 +118,17 @@ def handle_message(req, erp=None):
         name = str(params.get("name") or "")
         args = params.get("arguments") or {}
         toolsmod.ensure_loaded()
-        sp = toolsmod.REGISTRY.get(name)
-        if not sp or sp.risk not in ("L0", "L1"):
+        # T4：调用侧与列表侧同一判定（含 sql_query/db_schema 默认禁用与写等级门控）
+        allowed = {sp.name: sp for sp in allowed_mcp_specs()}
+        sp = allowed.get(name)
+        if not sp:
             return {
                 "jsonrpc": "2.0", "id": req_id,
                 "error": {"code": -32602, "message": f"工具不存在或禁止通过 MCP 调用：{name}"},
             }
         ctx = toolsmod.ToolContext(
             erp=erp or get_client(),
-            perm_ctx=permsmod.PermissionContext(login="mcp", role="member", degraded=False),
+            perm_ctx=mcp_perm_ctx(),
             operator="mcp",
         )
         res = sp.handler(args, ctx)

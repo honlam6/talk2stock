@@ -14,6 +14,7 @@ from . import register_tool
         "properties": {"limit": {"type": "integer", "description": "返回条数，默认 20，最大 100"}},
     },
     examples=["查看系统操作日志", "谁最近登录或改过单据", "拉最近 10 条 ERP 审计日志"],
+    domains=["system", "analytics"],
 )
 def _system_logs(args, ctx):
     limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
@@ -42,6 +43,7 @@ def _system_logs(args, ctx):
         },
     },
     examples=["查看我的站内消息", "有没有未读的系统通知", "最近 ERP 推送了什么预警消息"],
+    domains=["system", "analytics"],
 )
 def _system_messages(args, ctx):
     status = str((args or {}).get("status") or "").strip()
@@ -80,6 +82,7 @@ def _system_messages(args, ctx):
     desc="查询当前登录账号在 jshERP 中的角色、可操作仓库、客户范围与审核/反审核按钮权限",
     args_schema={"type": "object", "properties": {}},
     examples=["我有哪些操作权限", "我能审核单据吗", "我可以操作哪些仓库和客户"],
+    domains=["system", "analytics"],
 )
 def _my_permissions(args, ctx):
     pctx = getattr(ctx, "perm_ctx", None) or permsmod.resolve_permissions(erp=ctx.erp)

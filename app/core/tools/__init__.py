@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""声明式工具注册表与 BM25 动态路由（ADR-17, ADR-18）。
+"""声明式工具注册表与分层域路由（ADR-17 / ADR-18 / ADR-24）。
 
 设计原则：
 - 工具不再硬编码在 ask._tools() 单函数里，而是分域声明式注册；
-- 严格校验命名、JSON Schema、risk（禁止 L4）、read_only 一致性；
-- 支持按权限裁剪 + BM25 检索 Top-K 注入 + 输出 OpenAI tools Schema 与旧 run_agent 工具字典。
+- 严格校验命名、JSON Schema、risk（禁止 L4）、read_only / mutates 一致性；
+- **路由层严禁用词法正则门控写工具**（AGENTS.md R11）：写工具可见性只由
+  「域归属（`for_domain`）+ `step.mode` + `perms.check_tool_allowed`」决定；
+- `route()` 保留为**未知域兜底检索**（BM25 优先 + 只读核心工具兜底），
+  单域专家模式改用 `REGISTRY.for_domain(...)` 全量注入域内 4–9 个工具。
 """
 import json
 import re
 import threading
 
 from .. import config as cfgmod
+from .. import contracts as contractsmod
 from .. import perms as permsmod
 from .. import retrieve as rmod
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,48}$")
 _VALID_RISKS = ("L0", "L1", "L2", "L3")
-_WRITE_INTENT_RE = re.compile(
-    r"起草|草稿|创建|生成|开|下单|下采购|下销售|补货|录|收款|付款|收.{0,12}(?:货款|预付款)|付.{0,12}货款|转账|记一笔|"
-    r"退货|转销售|转采购|转入库|转出库|转单|审核|反审核|作废|删除|删单|结案|新建|修改|改|"
-    r"停用|启用|调拨|组装|拆卸|盘点|买|卖|进货|出库|入库|建档|添加"
-)
+_WRITE_RISKS = ("L1", "L2", "L3")
+_VALID_DOMAINS = set(contractsmod.DOMAINS)
+_ESCAPE_TOOL = "escalate_routing"
 
 
 class ToolContext(object):
@@ -37,10 +39,32 @@ class ToolContext(object):
         self.operator = operator or cfgmod.current_username() or ""
 
 
+def _schema_to_hint(schema):
+    props = (schema or {}).get("properties") or {}
+    if not props:
+        return "{}"
+    sample = {}
+    for k, v in props.items():
+        if isinstance(v, dict):
+            sample[k] = v.get("description") or v.get("type") or ""
+        else:
+            sample[k] = ""
+    return json.dumps(sample, ensure_ascii=False)
+
+
 class ToolSpec(object):
+    """工具声明（spec/tool-and-action-contract.md §1.1）。
+
+    新增字段：`domains`（可被注入的专家域）、`mutates`（是否产出写草稿，由风险等级推导）、
+    `compact_schema`（精简 OpenAI 参数描述）、`terminal_on_draft`（草稿成功后可终止）、
+    `aliases`（仅用于 BM25 召回增强，**绝不参与任何权限或门控判定**）。
+    """
+
     def __init__(self, name, domain, desc, args_schema, handler,
                  risk="L0", permission="", read_only=True, core=False,
-                 internal=False, terminal=False, examples=None, args_hint=""):
+                 internal=False, terminal=False, examples=None, args_hint="",
+                 domains=None, mutates=None, compact_schema=None,
+                 terminal_on_draft=False, aliases=None):
         self.name = str(name)
         self.domain = str(domain)
         self.desc = str(desc)
@@ -53,20 +77,43 @@ class ToolSpec(object):
         self.internal = bool(internal)
         self.terminal = bool(terminal)
         self.examples = list(examples or [])
+        self.domains = [str(d) for d in (domains or [])] or [self.domain]
+        if self.domain not in self.domains:
+            self.domains.insert(0, self.domain)
+        self.mutates = (self.risk in _WRITE_RISKS) if mutates is None else bool(mutates)
+        self.compact_schema = dict(compact_schema or {})
+        self.terminal_on_draft = bool(terminal_on_draft)
+        self.aliases = [str(a) for a in (aliases or []) if str(a).strip()]
         self.args_hint = args_hint or _schema_to_hint(self.args_schema)
 
+    def compact_args_schema(self, max_desc=48):
+        """精简参数描述（省去冗长说明与示例，用于 Token 预算敏感注入）。"""
+        if self.compact_schema:
+            return self.compact_schema
+        src = self.args_schema or {}
+        props = {}
+        for k, v in (src.get("properties") or {}).items():
+            if not isinstance(v, dict):
+                props[k] = v
+                continue
+            nv = {kk: vv for kk, vv in v.items() if kk in ("type", "enum", "items")}
+            desc = str(v.get("description") or "")
+            if desc:
+                nv["description"] = desc[:max_desc]
+            props[k] = nv
+        out = {"type": "object", "properties": props}
+        if src.get("required"):
+            out["required"] = list(src["required"])
+        return out
 
-def _schema_to_hint(schema):
-    props = (schema or {}).get("properties") or {}
-    if not props:
-        return "{}"
-    sample = {}
-    for k, v in props.items():
-        if isinstance(v, dict):
-            sample[k] = v.get("description") or v.get("type") or ""
-        else:
-            sample[k] = ""
-    return json.dumps(sample, ensure_ascii=False)
+    def to_meta(self):
+        """导出为 WP-1 冻结的 contracts.ToolMeta（跨包契约）。"""
+        return contractsmod.ToolMeta(
+            name=self.name, domain=self.domain, domains=list(self.domains),
+            risk=self.risk, read_only=self.read_only, mutates=self.mutates,
+            permission=self.permission, terminal_on_draft=self.terminal_on_draft,
+            compact_schema=self.compact_args_schema(), examples=list(self.examples),
+        )
 
 
 class ToolRegistry(object):
@@ -83,8 +130,12 @@ class ToolRegistry(object):
             raise ValueError(f"非法风险等级 {spec.risk}（禁止注册 L4 工具：{spec.name}）")
         if spec.risk == "L0" and not spec.read_only:
             raise ValueError(f"L0 工具必须声明 read_only=True：{spec.name}")
-        if spec.risk in ("L1", "L2", "L3") and spec.read_only:
+        if spec.risk in _WRITE_RISKS and spec.read_only:
             raise ValueError(f"{spec.risk} 写工具不得声明 read_only=True：{spec.name}")
+        if spec.risk in _WRITE_RISKS and not spec.mutates:
+            raise ValueError(f"{spec.risk} 写工具必须声明 mutates=True：{spec.name}")
+        if spec.risk == "L0" and spec.mutates:
+            raise ValueError(f"L0 只读工具不得声明 mutates=True：{spec.name}")
         if not isinstance(spec.args_schema, dict) or spec.args_schema.get("type") != "object":
             raise ValueError(f"工具 {spec.name} 的 args_schema 必须是 type=object 的 dict")
         if not callable(spec.handler):
@@ -123,10 +174,28 @@ class ToolRegistry(object):
                 errs.append(f"L0 工具未标 read_only=True：{sp.name}")
             if sp.risk != "L0" and sp.read_only:
                 errs.append(f"写工具错标 read_only=True：{sp.name}")
+            if sp.risk in _WRITE_RISKS and not sp.mutates:
+                errs.append(f"写工具未标 mutates=True：{sp.name}")
+            if sp.risk == "L0" and sp.mutates:
+                errs.append(f"L0 只读工具错标 mutates=True：{sp.name}")
             if not isinstance(sp.args_schema, dict) or sp.args_schema.get("type") != "object":
                 errs.append(f"无效 args_schema：{sp.name}")
             if not sp.desc.strip():
                 errs.append(f"缺少工具描述：{sp.name}")
+            if not isinstance(sp.domains, list) or not sp.domains:
+                errs.append(f"缺少 domains 域归属：{sp.name}")
+            elif sp.domain not in sp.domains:
+                errs.append(f"domains 必须包含主域 {sp.domain}：{sp.name}")
+            if sp.terminal_on_draft and sp.read_only:
+                errs.append(f"只读工具不得声明 terminal_on_draft：{sp.name}")
+            if sp.compact_schema and (not isinstance(sp.compact_schema, dict)
+                                      or sp.compact_schema.get("type") != "object"):
+                errs.append(f"compact_schema 必须是 type=object 的 dict：{sp.name}")
+        # 跨包契约：逃生元工具签名不得漂移（WP-1 K0 冻结）
+        try:
+            contractsmod.assert_signature(escalate_routing, "escalate_routing")
+        except TypeError as e:
+            errs.append(str(e))
         return errs
 
     def _ensure_index(self):
@@ -136,74 +205,96 @@ class ToolRegistry(object):
                 return self._bm25
             docs = []
             for i, sp in enumerate(specs):
-                text = " ".join([sp.name, sp.domain, sp.desc] + sp.examples)
+                text = " ".join([sp.name, sp.domain, sp.desc] + sp.examples + sp.domains + sp.aliases)
                 docs.append({"id": i, "title": sp.name, "text": text, "source": sp.domain})
             idx = rmod.BM25(docs)
             self._bm25 = idx
             self._bm25_count = len(specs)
             return idx
 
-    def route(self, query, perm_ctx=None, omni_cfg=None, top_k=10, domains=None,
-              include_core=True):
-        """按权限 + 业务域过滤，再以 core 工具 + BM25 分数阈值（≥0.35×最高分）返回精简工具子集。
-
-        D1 规则：
-        - 不整域全塞（domains 仅作为过滤条件）；
-        - 不补位填充（无关问句只返回核心工具）；
-        - 写工具（risk != L0）仅在问句含写意图且 BM25 命中时注入；
-        - 默认上限 max_tools_injected = 12。
-        """
-        cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
-        max_total = int(cfg.get("max_tools_injected") or 12)
-        q_text = str(query or "")
-        has_write_intent = bool(_WRITE_INTENT_RE.search(q_text))
-
-        specs = self.all_specs()
+    def _allowed(self, perm_ctx, cfg, domains=None, include_core=True):
         allowed = {}
-        for sp in specs:
+        for sp in self.all_specs():
             if domains and sp.domain not in domains and not (include_core and sp.core):
                 continue
             ok, _ = permsmod.check_tool_allowed(sp, perm_ctx=perm_ctx, omni_cfg=cfg)
             if ok:
                 allowed[sp.name] = sp
+        return allowed
 
-        selected = []
-        seen = set()
-        if include_core:
-            for sp in allowed.values():
-                if sp.core and sp.name not in seen:
-                    if sp.risk != "L0" and not has_write_intent:
-                        continue
-                    selected.append(sp)
-                    seen.add(sp.name)
+    def route(self, query, perm_ctx=None, omni_cfg=None, top_k=10, domains=None,
+              include_core=True):
+        """未知域兜底检索：BM25 命中优先 + 只读核心工具兜底（签名与返回结构向后兼容）。
 
+        v6 变更（ADR-18/ADR-24、R11）：
+        - **彻底废除写意图正则门控**：写工具不再因问句措辞被抹杀，只受权限与域过滤约束；
+        - **废除 core=True 写工具永久占坑**：只有只读核心工具作为兜底安全网，且排在
+          BM25 命中之后，不再挤占业务工具槽位；
+        - 无关问句仍不补位（只返回只读核心工具）。
+        """
+        cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
+        max_total = int(cfg.get("max_tools_injected") or 12)
+        q_text = str(query or "")
+        allowed = self._allowed(perm_ctx, cfg, domains=domains, include_core=include_core)
+
+        selected, seen = [], set()
         idx = self._ensure_index()
-        raw_hits = idx.search(q_text, top_k=max(len(specs), 30))
+        raw_hits = idx.search(q_text, top_k=max(len(allowed), 30))
         filtered_hits = []
         for h in raw_hits:
-            name = h.get("title")
-            sp = allowed.get(name)
+            sp = allowed.get(h.get("title"))
             if not sp:
                 continue
-            if sp.risk != "L0" and not has_write_intent:
+            # 内部元工具（如 escalate_routing）只由 for_domain 显式注入，不占兜底检索槽位
+            if sp.internal and not sp.core:
                 continue
             filtered_hits.append((float(h.get("score") or 0.0), sp))
-
         if filtered_hits:
             max_score = filtered_hits[0][0]
             min_score = max_score * 0.35
             bm25_added = 0
             for score, sp in filtered_hits:
-                if score < min_score or bm25_added >= top_k:
+                if score < min_score or bm25_added >= top_k or len(selected) >= max_total:
                     break
                 if sp.name not in seen:
                     selected.append(sp)
                     seen.add(sp.name)
                     bm25_added += 1
-                    if len(selected) >= max_total:
-                        break
-
+        if include_core:
+            for sp in allowed.values():
+                if len(selected) >= max_total:
+                    break
+                if sp.core and sp.read_only and sp.name not in seen:
+                    selected.append(sp)
+                    seen.add(sp.name)
         return selected[:max_total]
+
+    def for_domain(self, domain, perm_ctx=None, omni_cfg=None, include_writes=True,
+                   include_escape=True):
+        """分层域路由：返回该专家域权限允许的**全量**工具（100% 召回，ADR-24）。
+
+        - `include_writes=False`（DAG 只读步）时只给 L0 只读工具；
+        - 默认附带轻量逃生元工具 `escalate_routing`（~60 tok，最多触发 1 次重路由）。
+        """
+        cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
+        dom = str(domain or "").strip()
+        if dom == "retail":
+            dom = "sales"   # retail 归一化为 sales（spec/multi-agent-runtime.md §3.2）
+        out = []
+        for sp in self.all_specs():
+            if dom not in sp.domains:
+                continue
+            if not include_writes and not sp.read_only:
+                continue
+            ok, _ = permsmod.check_tool_allowed(sp, perm_ctx=perm_ctx, omni_cfg=cfg)
+            if not ok:
+                continue
+            out.append(sp)
+        if include_escape:
+            esc = self.get(_ESCAPE_TOOL)
+            if esc is not None and esc not in out:
+                out.append(esc)
+        return out
 
 
 REGISTRY = ToolRegistry()
@@ -211,7 +302,9 @@ REGISTRY = ToolRegistry()
 
 def register_tool(name, domain="core", desc="", args_schema=None, risk="L0",
                   permission="", read_only=None, core=False, internal=False,
-                  terminal=False, examples=None, args_hint="", registry=None):
+                  terminal=False, examples=None, args_hint="", registry=None,
+                  domains=None, mutates=None, compact_schema=None,
+                  terminal_on_draft=False, aliases=None):
     """装饰器：将函数注册为 ToolRegistry 中的标准工具。"""
     ro = (risk.upper() == "L0") if read_only is None else bool(read_only)
     schema = args_schema or {"type": "object", "properties": {}}
@@ -223,6 +316,8 @@ def register_tool(name, domain="core", desc="", args_schema=None, risk="L0",
             handler=fn, risk=risk, permission=permission, read_only=ro,
             core=core, internal=internal, terminal=terminal,
             examples=examples, args_hint=args_hint,
+            domains=domains, mutates=mutates, compact_schema=compact_schema,
+            terminal_on_draft=terminal_on_draft, aliases=aliases,
         )
         reg.register(spec)
         return fn
@@ -247,7 +342,7 @@ def to_agent_tools(specs, ctx):
     return out
 
 
-def to_openai_tools(specs):
+def to_openai_tools(specs, compact=False):
     """把 ToolSpec 列表转换为 OpenAI Chat Completions tools 参数结构。"""
     out = []
     for sp in specs:
@@ -256,10 +351,136 @@ def to_openai_tools(specs):
             "function": {
                 "name": sp.name,
                 "description": sp.desc,
-                "parameters": sp.args_schema,
+                "parameters": sp.compact_args_schema() if compact else sp.args_schema,
             },
         })
     return out
+
+
+# --------------------------------------------------------------------------
+# WP-2 T2：写工具统一返回（ClarificationRequest 包装）与 REST 权限双层过滤助手
+# --------------------------------------------------------------------------
+def draft_result(action, ctx, desc_word="草稿", obs_extra=None):
+    """写工具统一出口。
+
+    - `resolve_*` 返回 ClarificationRequest（status="needs_clarification"）时：
+      返回 `(obs, question, {"clarification": clar})`，**extra 绝不含 action_draft / confirm_token**；
+    - 正常草稿：返回 `(obs, note, {"action_draft": ..., "confirm_token": ...})`；
+    - 校验失败：返回 `(obs_with_error, None)`。
+    """
+    from .. import actions as actmod
+    if actmod.is_clarification(action):
+        clar = dict(action or {})
+        question = str(clar.get("question") or clar.get("summary") or "需要补充关键信息")
+        obs = {
+            "needs_clarification": True,
+            "status": "needs_clarification",
+            "kind": clar.get("kind") or "",
+            "question": question,
+            "missing_fields": clar.get("missing_fields") or [],
+            "candidates": clar.get("candidates") or [],
+            "suggestions": clar.get("suggestions") or [],
+        }
+        return obs, question, {"clarification": clar}
+    prep = actmod.prepare_action(
+        action, meta={"source": "omni_tool", "operator": getattr(ctx, "operator", "")},
+        perm_ctx=getattr(ctx, "perm_ctx", None),
+    )
+    if not prep.get("ok"):
+        return {"error": prep.get("message") or "起草校验失败",
+                "errors": prep.get("errors") or []}, None
+    act = prep["action"]
+    extra = {"action_draft": act, "confirm_token": prep["confirm_token"]}
+    obs = {"drafted": True, "kind": act["kind"], "risk": act["risk"],
+           "summary": act["summary"], "warnings": act.get("warnings") or [],
+           "needs_user_confirm": True}
+    if obs_extra:
+        obs.update(obs_extra)
+    return obs, f"已生成{desc_word}（待人工确认）：{act['summary']}。", extra
+
+
+def clamp_rest_args(ctx, depot="", party="", is_customer=False):
+    """REST 请求前参数钳制：把仓库/往来单位名称解析成 ID 后校验是否越权。"""
+    pctx = getattr(ctx, "perm_ctx", None)
+    if pctx is None or pctx.is_admin:
+        return True, ""
+    erp = getattr(ctx, "erp", None)
+    depot_id = organ_id = None
+    if depot and erp is not None and hasattr(erp, "find_depot"):
+        try:
+            row, _ = erp.find_depot(str(depot))
+            depot_id = (row or {}).get("id")
+        except Exception:
+            depot_id = None
+    if party and erp is not None and hasattr(erp, "find_party"):
+        for ptype in (("客户", "会员") if is_customer else ("供应商", "客户", "会员")):
+            try:
+                row, _ = erp.find_party(str(party), ptype)
+            except Exception:
+                row = None
+            if row and row.get("id"):
+                organ_id = row.get("id")
+                break
+    return permsmod.check_rest_params(pctx, depot_id=depot_id, organ_id=organ_id,
+                                      is_customer=is_customer)
+
+
+def scope_rows(rows, ctx, depot_key="depotId", organ_key="organId", customer_only=False):
+    """REST 返回后行级过滤（受限成员 fail-closed：缺维度键的行一律丢弃）。"""
+    return permsmod.filter_rest_rows(rows, getattr(ctx, "perm_ctx", None),
+                                     depot_key=depot_key, organ_key=organ_key,
+                                     customer_only=customer_only)
+
+
+def aggregate_denied(ctx, what=""):
+    """聚合型接口无法按行拆分权限范围时，受限成员直接拒绝（spec §6.2b）。"""
+    return permsmod.rest_aggregate_denied(getattr(ctx, "perm_ctx", None), what)
+
+
+def scoped(ctx):
+    """当前上下文是否受仓库/客户行级数据权限限制。"""
+    pctx = getattr(ctx, "perm_ctx", None)
+    return bool(pctx is not None and not pctx.is_admin
+                and (pctx.depot_flag or pctx.customer_flag))
+
+
+# --------------------------------------------------------------------------
+# Mode A 单域逃生出口（spec/multi-agent-runtime.md §2.1；签名由 WP-1 K0 冻结）
+# --------------------------------------------------------------------------
+def escalate_routing(reason, suggested_domains=None, ctx=None):
+    """声明当前专家域无法覆盖需求，请求重路由（每轮最多 1 次）。"""
+    doms = [str(d).strip() for d in (suggested_domains or []) if str(d).strip()]
+    doms = [d for d in doms if d in _VALID_DOMAINS]
+    note = "已声明错域并请求重路由"
+    if doms:
+        note += "（建议域：%s）" % "、".join(doms)
+    return ({"escalated": True, "reason": str(reason or ""), "suggested_domains": doms},
+            note + "。")
+
+
+@register_tool(
+    name=_ESCAPE_TOOL, domain="core", risk="L0", read_only=True, internal=True,
+    desc="当前专家域无法覆盖用户需求时，声明错域并请求重路由（每轮最多 1 次）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "reason": {"type": "string", "description": "为什么当前域无法回答（简述）"},
+            "suggested_domains": {
+                "type": "array", "items": {"type": "string"},
+                "description": "建议改派的业务域，可空",
+            },
+        },
+        "required": ["reason"],
+    },
+    examples=[
+        "这个问题不属于采购域，请重新路由",
+        "当前域没有对应工具，申请换域处理",
+        "发现跨域需求，请求重路由到其他专家域",
+    ],
+)
+def _t_escalate_routing(args, ctx):
+    return escalate_routing(str((args or {}).get("reason") or ""),
+                            (args or {}).get("suggested_domains"), ctx)
 
 
 _LOADED = False
