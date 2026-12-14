@@ -275,3 +275,59 @@ python3 eval/defense_redteam_v2.py --offline
 - 关键验收命令输出摘要（严禁造假，贴真实 stdout）：
 - 未达门槛或需升级决策项（如有）：
 ```
+
+---
+
+## 7. 跨 WP 集成与发布前收口审计清单（Integration & Closure Audit Gate）
+
+> **强制卡点定位**：本节位于 **WP-1~WP-5 合入集成分支之后、WP-6 最终定版与 WP-7 交付 PR 之前**。多分支并行施工极易出现“各自单测全绿、跨模块接缝漏接”的假绿状态，因此必须由主控或独立审计 Agent 逐项跑通以下 **A1–A6 六大收口审计**，**全部打勾放行（Go）后方可合入 `feature/omni-erp-agent` 与进入发布准备**（合入 `main` 与 `git tag` 仍严格遵循 R3 人工审批）。
+
+### A1 · 工具注册表、签名与域归属全量审计
+- [ ] **Handler 签名校验**：全量扫描 `app/core/tools/*.py` 的 `@register_tool`，确认 100% 处理器均为标准 `(args, ctx)` 签名（杜绝装饰器误贴到内部辅助函数导致实盘 `TypeError` 崩溃，如 `report_party_rank`）。
+- [ ] **工具域可见性与孤岛排查**：核验每个高频工具均已挂载到实际会被路由到的专家域（如 `recent_bills` 覆盖常用查单域，避免仅挂 `core`/`workflow` 导致其他域找不到工具乱查）。
+- [ ] **离线试调 Smoke**：`REGISTRY.self_check()` 除元数据校验外，需对全量 L0 工具完成参数签名与空/默认入参离线调用检查，0 异常退出。
+
+### A2 · 跨 WP 契约消费闭环审计（杜绝“上游定义了、下游没接上”）
+- [ ] **运行时字段真实消费**：核验 WP-2 在 `ToolSpec` 新增的 `terminal_on_draft`、`compact_schema`、`mutates` 在 `app/core/agent.py` 与 `app/core/agents/__init__.py` 中均已实际读取生效（禁止 0 引用导致写单多跑冗余轮次、Token 翻倍）。
+- [ ] **跨层契约 100% 对齐**：核验 `contracts.py` 冻结的 `ActionDraftV2`、`ClarificationRequest`、`ActionSlot`、`escalate_routing`、`header_ops/item_ops` 在内核（`actions/`）、编排（`agents/`）、服务端（`server.py`）与前端（`action_editor_core.js` / `ask.html` / `tasks.html`）字段名和语义完全一致。
+
+### A3 · 全请求 Token 总预算与循环步数硬护栏审计
+- [ ] **全请求总 Token 池**：核验 `run_omni_ask()` 顶层维护全局 `request_token_budget`（单域默认硬上限 ≤ 12,000，跨域 DAG 硬上限 ≤ 20,000，可配置）；每次调用子 Agent 仅传递**剩余预算**，严禁子步骤各自沿用 `DEFAULT_MAX_TOKENS = 40000`。
+- [ ] **步数不叠加重置**：核验 `escalate_routing` 换域重路由、空返回自愈切换 JSON 循环、DAG 写步骤补跑均扣除已用步数与总预算，绝不满血重置 `max_steps`；单域常规查账步数上限受控（≤ 3–4 步）。
+- [ ] **Token 实盘拆账达标**：核验实盘单轮写单/问答 Token 均值为目标区间（硬门槛 ≤ 6,500，目标 ≤ 4,500），无异常单条 > 15,000 tok 的失控长尾。
+
+### A4 · 只读 / 写入边界与澄清策略审计
+- [ ] **ADR-16 边界隔离**：核验「缺参数必澄清」严格作用于写操作（起草单据/改数据），**只读查询**（如「最近一张单是什么」）禁止触发写单式反问阻断查询。
+- [ ] **写单失败归因闭环**：实盘 `cases_v5_write` 中任意 `no_action_draft`（如 `giro` 等子类型）必须定位到具体路由/工具/Schema 根因并修复，禁止靠放宽门槛过关。
+
+### A5 · 安全纵深、双通道权限与零令牌落盘审计
+- [ ] **SQL + REST 双通道行级隔离**：全量抽查 `tools/*.py` 所有直查 MySQL 与 ERP REST/降级路径，确认受限成员（`depot_flag` / `customer_flag`）100% 经过仓库/客户白名单过滤，无旁路泄漏。
+- [ ] **零信任编辑与实时鉴权**：核验 `/api/v2/action/patch` 与 `/api/v2/action/refresh` 彻底丢弃客户端可伪造字段（`risk`/`before`/`before_hash`/`confirm_token`/`confirm_code`），L2/L3 执行前强制 `resolve_permissions(..., force=True)` 0 秒吊销生效。
+- [ ] **三处零令牌落盘**：核验前端 `localStorage`、后端 `conversations.py` 写盘、待确认队列 `scheduler` 写盘三处均递归剥离 `confirm_token`。
+
+### A6 · 评测脚本一致性、实盘全绿与分支收口审计
+- [ ] **脚本参数与入口校验**：执行 `eval/run_v6_regression.sh` 前，核验脚本传递给各子评测脚本（`run_omni_eval.py`、`run_action_eval.py`、`run_editing_eval.py` 等）的全部 CLI 参数均被对应 `argparse` 支持，杜绝命令行报错跳过（0 个工具级/脚本级 `FAILED`）。
+- [ ] **失败用例逐条归因**：实盘报告（`eval/results/omni-v6-report.md`）由脚本自动生成，对每条未通过用例区分「代码真 Bug」与「旧测试断言过严」，真 Bug 必须修复复测，未达标项按 R5 如实披露。
+- [ ] **分支与工作树收口**：A1–A6 全部通过后，将 `omni-v6/integration` 合回 `feature/omni-erp-agent`，清理已废弃/可回收（`prunable`）worktree；合入 `main` 与打 `v6.0.0-omni` 标签等待项目负责人最终审批（R3）。
+
+### 收口审计放行命令（提交前必跑并贴真实输出）
+```bash
+# 1. 编译 + 干净配置全量单测 + JS 状态机单测 + 离线红队
+python3 -m py_compile $(find app eval -name '*.py')
+python3 -m unittest discover -s tests -q
+node tests/js/action_editor_core.test.js
+python3 eval/defense_redteam_v2.py --offline
+
+# 2. 工具注册表自检 + 全量 handler 签名与域归属静态审计
+PYTHONPATH=app python3 -c "
+import inspect
+from core.tools import ensure_loaded, REGISTRY
+ensure_loaded()
+errs = REGISTRY.self_check()
+assert not errs, errs
+for sp in REGISTRY.all_specs():
+    params = list(inspect.signature(sp.handler).parameters.keys())
+    assert params[:2] == ['args', 'ctx'], f'bad handler sig: {sp.name} -> {params}'
+print('AUDIT OK: tools =', len(REGISTRY.all_specs()))
+"
+```

@@ -90,6 +90,8 @@ DEFAULTS = {
         "l3_batch_threshold": 5,
         "webhooks": [],
         "max_wave_parallel": 6,      # WP-4 M4：DAG 波次并发上限（实测网关 1-12 稳定，硬上限 12）
+        "max_request_tokens_single": 12000,   # 单域请求总 token 预算上限（含路由/逃生重路由）
+        "max_request_tokens_dag": 20000,      # 跨域 DAG 请求总 token 预算上限（含规划与各子步）
     },
 }
 

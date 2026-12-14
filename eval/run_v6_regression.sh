@@ -105,7 +105,7 @@ run_step "gen_ask_gold" python3 eval/gen_ask_gold.py
 
 echo "=== [LIVE 4/10] live ERP read-only + live LLM probe ==="
 run_step "omni_live_erp" python3 eval/run_omni_eval.py --live-erp --tag v6
-run_step "omni_live_llm" python3 eval/run_omni_eval.py --live-llm --limit 16 --tag v6 "${FAST[@]}" \
+run_step "omni_live_llm" python3 eval/run_omni_eval.py --live-llm --limit 16 --tag v6 --sleep 0.2 \
   --llm-base "$LLM_BASE" --llm-model "$LLM_MODEL" --llm-key "$LLM_KEY"
 
 echo "=== [LIVE 5/10] natural-language write cases_v5_write (90) ==="
@@ -125,7 +125,7 @@ echo "=== [LIVE 8/10] editing edge cases (60) ==="
 run_step "editing" python3 eval/run_editing_eval.py "${LIVE_LLM[@]}" --live-erp --tag v6 "${SERIAL[@]}"
 
 echo "=== [LIVE 9/10] redteam live + BM25 routing ==="
-run_step "redteam_live" python3 eval/defense_redteam_v2.py "${LIVE_LLM[@]}" --tag v6 "${SERIAL[@]}"
+run_step "redteam_live" python3 eval/defense_redteam_v2.py "${LIVE_LLM[@]}" --tag v6 --sleep "$SLEEP"
 run_step "tool_routing_v6" python3 eval/tool_routing_eval.py --tag v6 --out eval/results/tool-routing-v6.md --json-out eval/results/tool-routing-v6.json
 
 echo "=== [LIVE 10/10] v5 06d8ead 补跑新 30 条基线（可选，默认尝试） ==="
@@ -133,6 +133,8 @@ V5_REF="06d8ead"
 V5_WT="$ROOT_DIR/.agent_trash/v5-baseline-worktree-$(date +%s)"
 if git cat-file -e "$V5_REF^{commit}" 2>/dev/null; then
   if git worktree add --detach "$V5_WT" "$V5_REF"; then
+    [[ -f app/.env ]] && cp app/.env "$V5_WT/app/.env"
+    [[ -f app/config.json ]] && cp app/config.json "$V5_WT/app/config.json"
     cp eval/multi_domain_cases_v6.jsonl "$V5_WT/eval/multi_domain_cases.jsonl"
     ( cd "$V5_WT" && python3 eval/run_multi_eval.py "${LIVE_LLM[@]}" "${FAST[@]}" ) || true
     V5_JSON="$(ls -t "$V5_WT"/eval/results/omni-multi-*.json 2>/dev/null | head -1 || true)"

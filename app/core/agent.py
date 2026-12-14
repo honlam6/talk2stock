@@ -377,6 +377,21 @@ def _is_clarification_obj(obj):
         return isinstance(obj, dict) and str(obj.get("status") or "") == "needs_clarification"
 
 
+def _is_draft_terminal(tool, ok, data, extra, clar):
+    """terminal_on_draft 写工具成功产出草稿且无澄清时，直接终结循环（省去冗余总结 LLM 调用）。"""
+    if not (ok and tool.get("terminal_on_draft") and clar is None):
+        return False
+    if isinstance(data, dict) and data.get("clarify"):
+        return False
+    if not isinstance(extra, dict):
+        return False
+    if isinstance(extra.get("action_draft"), dict):
+        return True
+    if isinstance(extra.get("bills"), list) and extra.get("bills") and not extra.get("clarify"):
+        return True
+    return False
+
+
 def _clarification_of(data, extra):
     """从工具返回里取出澄清对象：data 本身 / extra.clarification / extra.action_draft。"""
     if _is_clarification_obj(data):
@@ -800,8 +815,8 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         _append_turn(act, line)
         # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
         # 立即结束循环，不再多浪费一轮 LLM 调用（或触发无意义的预算耗尽 forced_final）
-        if ok and tool.get("terminal"):
-            return _finish_run(goal, str(note or ""), steps, tokens, started,
+        if ok and (tool.get("terminal") or _is_draft_terminal(tool, ok, data, extra, clar)):
+            return _finish_run(goal, str(note or "草稿已生成，请核对确认。"), steps, tokens, started,
                            observations, notes, prof, terminal=True, llm_calls=llm_calls)
 
     # ---- 预算耗尽（步数 / token）：只准作答的收尾机会，不再执行任何工具 ----
@@ -918,7 +933,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             "function": {
                 "name": name,
                 "description": t.get("desc", ""),
-                "parameters": t.get("args_schema") or {"type": "object", "properties": {}},
+                "parameters": t.get("compact_schema") or t.get("args_schema") or {"type": "object", "properties": {}},
             },
         }
         for name, t in tools.items()
@@ -1000,13 +1015,21 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         if not tcs and not content:
             # 第 2 次自愈：auto 模式切手写 JSON 协议再试一轮
             if native_mode == "auto":
+                spent_tok = int(tokens.get("prompt") or 0) + int(tokens.get("completion") or 0)
+                rem_steps = max(1, int(max_steps) - int(round_idx))
+                rem_tokens = max(1000, int(max_tokens) - spent_tok)
                 json_out = _run_agent_json(
-                    goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+                    goal, tools, prof, max_steps=rem_steps, max_tokens=rem_tokens,
                     context_block=context_block, on_event=on_event,
                     decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
                     parallel_readonly=parallel_readonly,
                     erp=erp, history=history, active_actions=active_actions,
                 )
+                jt = json_out.get("tokens")
+                if isinstance(jt, dict):
+                    jt["prompt"] = int(jt.get("prompt") or 0) + int(tokens.get("prompt") or 0)
+                    jt["completion"] = int(jt.get("completion") or 0) + int(tokens.get("completion") or 0)
+                    jt["estimated"] = bool(jt.get("estimated")) or bool(tokens.get("estimated"))
                 json_meta = json_out.setdefault("meta", {})
                 json_meta["protocol"] = "json_loop"
                 json_meta["empty_retries"] = int(json_meta.get("empty_retries") or 0) + empty_retries
@@ -1157,6 +1180,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": obs_text})
             if ok and tool.get("terminal"):
                 terminal_hit = str(note or "")
+            elif _is_draft_terminal(tool, ok, data, extra, clar):
+                terminal_hit = str(note or "草稿已生成，请核对确认。") if len(tcs) == 1 else _fallback_answer(notes, steps)
 
         if terminal_hit is not None:
             res_fin = _finish_run(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)

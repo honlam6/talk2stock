@@ -219,12 +219,54 @@ def _collect_clarifications(out, sink):
             sink.append(c)
 
 
+class _TokenBudget(object):
+    """请求级总 Token 预算池（线程安全，供单域/逃生/DAG 波次并发共享）。"""
+
+    def __init__(self, limit, spent=0):
+        self._lock = threading.Lock()
+        self.limit = max(1000, int(limit or 12000))
+        self.spent = max(0, int(spent or 0))
+
+    def remaining(self):
+        with self._lock:
+            return max(0, self.limit - self.spent)
+
+    def exhausted(self):
+        with self._lock:
+            return self.spent >= self.limit
+
+    def consume(self, tk):
+        if not isinstance(tk, dict):
+            return
+        used = int(tk.get("prompt") or tk.get("prompt_tokens") or 0) + int(
+            tk.get("completion") or tk.get("completion_tokens") or 0
+        )
+        if used <= 0:
+            return
+        with self._lock:
+            self.spent += used
+
+    def upgrade_limit(self, new_limit):
+        with self._lock:
+            self.limit = max(self.limit, max(1000, int(new_limit or self.limit)))
+
+
+def _request_token_limit(omni_cfg, is_dag=False):
+    key = "max_request_tokens_dag" if is_dag else "max_request_tokens_single"
+    default = 20000 if is_dag else 12000
+    raw = (omni_cfg or {}).get(key, default)
+    try:
+        return max(1000, int(raw))
+    except (TypeError, ValueError):
+        return default
+
+
 # --------------------------------------------------------------------------
 # Mode A / Mode B 单域执行
 # --------------------------------------------------------------------------
 def _run_single_once(decision, text, prof, erp, history, active_actions, eff_perm,
                      omni_cfg, native_mode, tool_ctx, emit, base_context="",
-                     prior_facts_block=""):
+                     prior_facts_block="", max_steps_override=None, max_tokens_override=None):
     dom = "sales" if str(decision.domain) == "retail" else str(decision.domain or "core")
     mode = decision.mode if decision.mode in ("single", "analytics", "revision") else "single"
     if mode == "analytics" and _is_row_restricted(eff_perm):
@@ -242,7 +284,9 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
         ctx_parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + prior_facts_block)
     step_ctx = "\n\n".join(x for x in ctx_parts if x)
 
-    max_steps = 5 if mode == "analytics" else max(4, int(dprof.get("max_steps") or 4))
+    base_steps = 5 if mode == "analytics" else max(4, int(dprof.get("max_steps") or 4))
+    max_steps = int(max_steps_override) if max_steps_override is not None else base_steps
+    max_tokens = int(max_tokens_override) if max_tokens_override is not None else agentmod.DEFAULT_MAX_TOKENS
     goal = text + askmod._compound_hints(text)
     if omni_cfg.get("compact_context", True) and (rtxt or prior_facts_block):
         extra = []
@@ -254,7 +298,7 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
 
     t0 = time.time()
     out = agentmod.run_agent(
-        goal, run_tools, max_steps=max_steps, context_block=step_ctx,
+        goal, run_tools, max_steps=max_steps, max_tokens=max_tokens, context_block=step_ctx,
         on_event=emit, sticky_context=sticky, native_tools=native_mode,
         erp=erp, history=history, active_actions=active_actions,
     )
@@ -283,28 +327,45 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
     esc_usage = {}
     last_out = None
     escalations_meta = []
+    used_steps = 0
+    budget = _TokenBudget(
+        _request_token_limit(omni_cfg, is_dag=False),
+        spent=int(tot_tokens["prompt"]) + int(tot_tokens["completion"]),
+    )
 
     while True:
         prior_block = ""
+        steps_override = None
         if esc_count > 0:
+            if budget.exhausted():
+                break
             prior_block = bb.slice_for_step([], max_chars=2400, include_escalations=True)
+            cur_dom = "sales" if str(cur.domain) == "retail" else str(cur.domain or "core")
+            cur_mode = cur.mode if cur.mode in ("single", "analytics", "revision") else "single"
+            base_steps = 5 if cur_mode == "analytics" else max(4, int(_profile_for(cur_dom).get("max_steps") or 4))
+            steps_override = max(2, base_steps - used_steps)
+        rem_tokens = max(1000, budget.remaining())
         out, specs, ms = _run_single_once(
             cur, text, prof, erp, history, active_actions, eff_perm, omni_cfg,
             native_mode, tool_ctx, emit, base_context=base_context,
             prior_facts_block=prior_block,
+            max_steps_override=steps_override,
+            max_tokens_override=rem_tokens,
         )
         last_out = out or {}
         step_ms_list.append(ms)
         tools_counts.append(len(specs))
         tools_names.append([s.name for s in specs])
         _sum_tokens(tot_tokens, last_out.get("tokens") or {})
+        budget.consume(last_out.get("tokens") or {})
         total_llm_calls += int((last_out.get("meta") or {}).get("llm_calls") or 0)
+        used_steps += int((last_out.get("meta") or {}).get("steps_used") or 0)
         total_steps.extend(last_out.get("steps") or [])
         total_obs.extend(last_out.get("observations") or [])
         _collect_clarifications(last_out, total_clars)
 
         sig = _extract_escalation_signal(last_out)
-        if not sig or esc_count >= 1 or not last_out.get("ok", False):
+        if not sig or esc_count >= 1 or not last_out.get("ok", False) or budget.exhausted():
             break
         # M3：先把已查证事实写入黑板，重路由后继续可用
         try:
@@ -335,16 +396,19 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
                 "completion": int((esc_usage or {}).get("completion_tokens") or 0),
                 "estimated": bool((esc_usage or {}).get("estimated")),
             })
+            budget.consume(esc_usage)
         if new_dec.mode == "dag":
             if esc_usage:
                 total_llm_calls += 1
+            budget.upgrade_limit(_request_token_limit(omni_cfg, is_dag=True))
             return {"_dag_plan": new_dec.plan, "decision": new_dec,
                     "prior_steps": total_steps, "prior_obs": total_obs,
                     "prior_clars": total_clars, "usage": esc_usage,
                     "tokens": tot_tokens, "llm_calls": total_llm_calls,
                     "steps_ms": step_ms_list, "tools_injected": tools_counts,
                     "tools_injected_names": tools_names,
-                    "escalations": escalations_meta, "blackboard": bb}
+                    "escalations": escalations_meta, "blackboard": bb,
+                    "token_budget": budget}
         cur = new_dec
 
     if not last_out or not last_out.get("ok"):
@@ -675,14 +739,24 @@ def _execute_dag_step(pstep, common):
         if d == "analytics" and mode == "read":
             max_steps = 4
 
+        budget = common.get("token_budget")
+        if budget is not None and budget.exhausted():
+            return _failure_dag_result(
+                step_no, d or "", mode, "请求级 Token 预算已耗尽，已跳过该子步骤",
+                error_code="TOKEN_BUDGET_EXHAUSTED",
+            )
+        step_max_tokens = max(1000, budget.remaining()) if budget is not None else agentmod.DEFAULT_MAX_TOKENS
+
         t0 = time.time()
         sub_out = agentmod.run_agent(
-            sub_goal, run_tools, max_steps=max_steps, context_block=step_ctx,
+            sub_goal, run_tools, max_steps=max_steps, max_tokens=step_max_tokens, context_block=step_ctx,
             on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
             erp=common["erp"], history=common.get("history"),
             active_actions=common.get("active_actions"),
         )
         ms = int((time.time() - t0) * 1000)
+        if budget is not None and isinstance(sub_out, dict):
+            budget.consume(sub_out.get("tokens") or {})
         if not isinstance(sub_out, dict):
             sub_out = {"ok": False, "message": "子 Agent 返回格式异常"}
         if not sub_out.get("ok"):
@@ -729,19 +803,31 @@ def _execute_dag_step(pstep, common):
                 art.ok = True
                 if "上游条件未满足，已跳过写步骤" not in art.notes:
                     art.notes.append("上游条件未满足，已跳过写步骤")
+            elif budget is not None and budget.exhausted():
+                incomplete = True
+                partial_failure = {
+                    "step": step_no, "domain": d,
+                    "error_code": "TOKEN_BUDGET_EXHAUSTED",
+                    "message": "请求级 Token 预算已耗尽，跳过写步骤强制收口重试",
+                }
+                if "请求级 Token 预算已耗尽" not in art.notes:
+                    art.notes.append("请求级 Token 预算已耗尽")
             else:
                 retry_goal = (
                     sub_goal + "\n\n【强制收口】请立即调用写工具起草，或说明缺失参数并返回澄清；"
                     "不要继续查询，也不要重复已完成的查询。"
                 )
+                retry_max_tokens = max(1000, budget.remaining()) if budget is not None else agentmod.DEFAULT_MAX_TOKENS
                 t1 = time.time()
                 retry_out = agentmod.run_agent(
-                    retry_goal, run_tools, max_steps=1, context_block=step_ctx,
+                    retry_goal, run_tools, max_steps=1, max_tokens=retry_max_tokens, context_block=step_ctx,
                     on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
                     erp=common["erp"], history=common.get("history"),
                     active_actions=common.get("active_actions"),
                 )
                 ms += int((time.time() - t1) * 1000)
+                if budget is not None and isinstance(retry_out, dict):
+                    budget.consume(retry_out.get("tokens") or {})
                 if not isinstance(retry_out, dict):
                     retry_out = {"ok": False, "message": "子 Agent 重试返回格式异常"}
                 retry_art = artifact_from_agent_result(
@@ -799,6 +885,16 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
                   planner_ms=0):
     from .blackboard import RunBlackboard
     bb = common["blackboard"]
+    if common.get("token_budget") is None:
+        init_spent = int((base_tokens or {}).get("prompt") or 0) + int((base_tokens or {}).get("completion") or 0)
+        if not base_tokens and plan_usage:
+            init_spent = int(plan_usage.get("prompt_tokens") or 0) + int(plan_usage.get("completion_tokens") or 0)
+        common["token_budget"] = _TokenBudget(
+            _request_token_limit(common.get("omni_cfg"), is_dag=True),
+            spent=init_spent,
+        )
+    else:
+        common["token_budget"].upgrade_limit(_request_token_limit(common.get("omni_cfg"), is_dag=True))
     cap = _wave_parallel_cap(common["omni_cfg"])
     waves = _compute_waves(plan.get("steps") or [])
     results_by_step = {}
@@ -1370,6 +1466,7 @@ def _run_revision(decision, text, slots, erp, prof, eff_perm, omni_cfg, tool_ctx
             sub_decision, text, prof, erp, None, [target_slot], eff_perm, omni_cfg,
             str(omni_cfg.get("native_tools") or "auto"), tmp_ctx, local_emit,
             base_context=base_context, prior_facts_block="",
+            max_tokens_override=_request_token_limit(omni_cfg, is_dag=False),
         )
     except Exception as e:
         pf = {"step": target_idx + 1, "domain": target_slot.get("domain") or "",
@@ -1584,6 +1681,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
     prior_escalation_tools_names = []
     prior_escalation_meta = []
     escalated_from = ""
+    shared_token_budget = None
 
     if plan is None:
         single_out = _run_single_with_escalation(
@@ -1606,6 +1704,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
             prior_escalation_tools_names = single_out.get("tools_injected_names") or []
             prior_escalation_meta = single_out.get("escalations") or []
             escalated_from = getattr(route_decision, "escalated_from", "") or ""
+            shared_token_budget = single_out.get("token_budget")
         else:
             resp = single_out["response"]
             resp.setdefault("actions", [])
@@ -1624,6 +1723,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         "blackboard": blackboard, "on_event": on_event,
         "on_event_lock": threading.Lock(), "images": images,
         "previous_draft": previous_draft, "attachments": attachments,
+        "token_budget": shared_token_budget,
     }
     base_tokens = {
         "prompt": int(plan_usage.get("prompt_tokens") or 0),

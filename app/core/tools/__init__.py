@@ -9,6 +9,7 @@
 - `route()` 保留为**未知域兜底检索**（BM25 优先 + 只读核心工具兜底），
   单域专家模式改用 `REGISTRY.for_domain(...)` 全量注入域内 4–9 个工具。
 """
+import inspect
 import json
 import re
 import threading
@@ -191,6 +192,24 @@ class ToolRegistry(object):
             if sp.compact_schema and (not isinstance(sp.compact_schema, dict)
                                       or sp.compact_schema.get("type") != "object"):
                 errs.append(f"compact_schema 必须是 type=object 的 dict：{sp.name}")
+            try:
+                sig = inspect.signature(sp.handler)
+                pos_params = [
+                    p for p in sig.parameters.values()
+                    if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                  inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                has_varargs = any(
+                    p.kind == inspect.Parameter.VAR_POSITIONAL
+                    for p in sig.parameters.values()
+                )
+                if not has_varargs:
+                    if len(pos_params) < 2:
+                        errs.append(f"handler 签名至少需要 2 个位置参数 (args, ctx)：{sp.name}")
+                    elif pos_params[0].name == "ctx":
+                        errs.append(f"handler 参数顺序错误（首参为 ctx，应为 (args, ctx)）：{sp.name}")
+            except (TypeError, ValueError):
+                pass
         # 跨包契约：逃生元工具签名不得漂移（WP-1 K0 冻结）
         try:
             contractsmod.assert_signature(escalate_routing, "escalate_routing")
@@ -334,9 +353,11 @@ def to_agent_tools(specs, ctx):
             "args_hint": sp.args_hint,
             "internal": sp.internal,
             "terminal": sp.terminal,
+            "terminal_on_draft": bool(sp.terminal_on_draft),
             "read_only": sp.read_only,
             "risk": sp.risk,
             "args_schema": sp.args_schema,
+            "compact_schema": sp.compact_args_schema(),
             "run": (lambda s: lambda args: s.handler(args or {}, ctx))(sp),
         }
     return out

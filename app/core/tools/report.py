@@ -109,16 +109,6 @@ def _report_inout_summary(args, ctx):
         return {"error": f"进销存汇总失败：{str(e)[:120]}"}, None
 
 
-@register_tool(
-    name="report_party_rank", domain="report", risk="L0", read_only=True,
-    desc="按累计采购净额/销售净额输出供应商和客户排行榜",
-    args_schema={
-        "type": "object",
-        "properties": {"top": {"type": "integer", "description": "默认10"}},
-    },
-    examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
-    domains=["report"],
-)
 def _top_parties_scoped(ctx, top):
     """往来单位净额排行；受限成员走带 3 维度过滤的隔离 SQL 路径。"""
     try:
@@ -165,6 +155,16 @@ def _top_parties_scoped(ctx, top):
     return {"suppliers": topn(sup), "customers": topn(cus)}
 
 
+@register_tool(
+    name="report_party_rank", domain="report", risk="L0", read_only=True,
+    desc="按累计采购净额/销售净额输出供应商和客户排行榜",
+    args_schema={
+        "type": "object",
+        "properties": {"top": {"type": "integer", "description": "默认10"}},
+    },
+    examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
+    domains=["report"],
+)
 def _report_party_rank(args, ctx):
     top = min(max(int((args or {}).get("top") or 10), 1), 30)
     try:
