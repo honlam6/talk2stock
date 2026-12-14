@@ -749,5 +749,130 @@ class TestResolverK2(unittest.TestCase):
         self.assertIn("未找到单据", miss["message"])
 
 
+class _PatchFakeErp(object):
+    """K3 patch_action 专用假 ERP：material_id 按商品名解析，便于验证锁定/解锁。"""
+
+    def __init__(self):
+        self.masters = {"supplier": {5: {"id": 5, "supplier": "永辉超市", "telephone": "13800000000",
+                                         "phoneNum": "13800000000", "enabled": True}}}
+        self.live_calls = 0
+
+    def master_get(self, ent, rid):
+        self.live_calls += 1
+        row = (self.masters.get(ent) or {}).get(int(rid))
+        return dict(row) if row else None
+
+    def default_depot_name(self, direction="in"):
+        return "原料仓"
+
+    def find_depot(self, name):
+        return {"id": 1, "name": name}, "exact"
+
+    def find_party(self, name, ptype):
+        return {"id": 5, "supplier": name}, "exact"
+
+    def find_material(self, name):
+        mid = 20 if str(name) == "雪碧" else 10
+        return {"id": mid, "name": name, "unit": "瓶", "unitId": 99, "barCode": f"BC{mid}"}, "exact"
+
+    def stock(self, mid, did=None):
+        return 100
+
+    def accounts(self):
+        return [{"id": 25, "name": "基本户"}]
+
+
+class TestClarificationGateK3(unittest.TestCase):
+    """K3：Clarification Gate（ADR-16）与零信任 patch_action。"""
+
+    def setUp(self):
+        self.erp = _FakeOmniErp()
+        self.patch_erp = _PatchFakeErp()
+        self.admin_ctx = perms.PermissionContext(login="admin", role="admin")
+        self.omni_cfg = {"enabled": True, "write_levels": ["L1", "L2"], "allow_l3_admin": True,
+                         "domains": ["purchase", "sales", "inventory", "finance", "master", "workflow"]}
+
+    def test_purchase_order_missing_party_and_qty_returns_clarification_without_draft(self):
+        act = actmod.resolve_action("bill.create", {
+            "biz": "purchase_order", "items": [{"name": "可乐"}],
+        }, erp=self.erp)
+        self.assertEqual(act.get("status"), "needs_clarification")
+        self.assertEqual(act.get("confirm_token"), "")
+        self.assertIsNone(act.get("before"))
+        fields = {m["field"] for m in act["missing_fields"]}
+        self.assertIn("party", fields)
+        self.assertIn("items[0].qty", fields)
+        self.assertIn("往来单位", act["question"])
+
+    def test_money_in_missing_amount_returns_clarification(self):
+        act = actmod.resolve_action("finance.create", {
+            "ftype": "money_in", "party": "永辉超市",
+        }, erp=self.erp)
+        self.assertEqual(act.get("status"), "needs_clarification")
+        self.assertEqual(act.get("confirm_token"), "")
+        self.assertTrue(any(m["field"] == "amount" for m in act["missing_fields"]))
+
+    def test_clarification_never_issues_token_and_cannot_execute(self):
+        clar = actmod.resolve_action("bill.create", {"biz": "sale_out", "items": []}, erp=self.erp)
+        prep = actmod.prepare_action(clar, perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertFalse(prep["ok"])
+        self.assertEqual(prep["confirm_token"], "")
+        self.assertEqual(prep["status"], "needs_clarification")
+        res = actmod.execute_action("", clar, erp=self.erp, role="admin",
+                                    perm_ctx=self.admin_ctx, omni_cfg=self.omni_cfg)
+        self.assertFalse(res["ok"])
+
+    def test_hard_required_table_covers_all_14_kinds(self):
+        from core.actions.base import ACTION_KINDS, HARD_REQUIRED
+
+        self.assertEqual(set(HARD_REQUIRED), set(ACTION_KINDS))
+
+    def test_patch_action_zero_trust_ignores_forged_risk_and_refetches_live_before(self):
+        draft = actmod.resolve_action("master.update", {
+            "entity": "supplier", "id": 5, "changes": {"telephone": "13900001111"}, "reason": "客户换号",
+        }, erp=self.patch_erp)
+        self.assertEqual(draft["risk"], "L2")
+        self.patch_erp.live_calls = 0
+        # 客户端伪造：risk 降级、伪造 before / confirm_code / diff
+        patched = actmod.patch_action(draft, {
+            "risk": "L1", "before": {"id": 5, "telephone": "伪造"},
+            "confirm_code": "FAKE", "diff": [{"field": "telephone", "before": "x", "after": "y"}],
+            "errors": [], "warnings": [],
+            "telephone": "13700007777",
+        }, erp=self.patch_erp)
+        self.assertEqual(patched["risk"], "L2")                       # 伪造 risk 被丢弃
+        self.assertNotEqual(patched["before"].get("telephone"), "伪造")   # 伪造 before 被丢弃
+        self.assertEqual(patched["before"]["telephone"], "13800000000")   # 现查 live_before
+        self.assertGreaterEqual(self.patch_erp.live_calls, 1)
+        self.assertEqual(patched["before_hash"], gatemod.digest_of(patched["before"]))
+        self.assertEqual(patched["payload"]["fields"]["telephone"], "13700007777")
+        self.assertEqual(patched.get("confirm_code", ""), "")           # 伪造确认码被丢弃
+
+    def test_patch_action_qty_only_keeps_material_lock_and_name_change_unlocks(self):
+        draft = actmod.resolve_action("bill.create", {
+            "biz": "purchase_in", "party": "永辉超市", "depot": "原料仓",
+            "items": [{"name": "可乐", "qty": 10, "price": 3}],
+        }, erp=self.patch_erp)
+        self.assertEqual(draft["payload"]["items"][0]["material_id"], 10)
+
+        # E03：只改数量 → 保留 material_id 锁定
+        qty_only = actmod.patch_action(draft, {"items": [{"qty": 80}]}, erp=self.patch_erp)
+        self.assertEqual(qty_only["payload"]["items"][0]["material_id"], 10)
+        self.assertEqual(qty_only["payload"]["items"][0]["qty"], 80)
+
+        # E04：改商品名 → 解锁并重新三级匹配
+        renamed = actmod.patch_action(draft, {"items": [{"name": "雪碧", "qty": 10}]}, erp=self.patch_erp)
+        self.assertEqual(renamed["payload"]["items"][0]["material_id"], 20)
+
+    def test_patch_action_returns_clarification_instead_of_draft(self):
+        draft = actmod.resolve_action("bill.create", {
+            "biz": "purchase_in", "party": "永辉超市", "depot": "原料仓",
+            "items": [{"name": "可乐", "qty": 10, "price": 3}],
+        }, erp=self.patch_erp)
+        clar = actmod.patch_action(draft, {"items": [{"qty": 0}]}, erp=self.patch_erp)
+        self.assertEqual(clar.get("status"), "needs_clarification")
+        self.assertEqual(clar.get("confirm_token"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -180,3 +180,356 @@ def validate_action_draft(action):
         errs.append("L3 高危操作缺少二次确认码（confirm_code）")
     errs.extend(str(e) for e in (action.get("errors") or []) if e)
     return errs
+
+
+# --------------------------------------------------------------------------
+# K3 · Clarification Gate（ADR-16 贯通 / R15 严禁静默编造交易要素）
+# --------------------------------------------------------------------------
+# 14 类操作的 HARD_REQUIRED 权威表（spec/tool-and-action-contract.md §2.3）。
+# 缺失任一项必须返回 ClarificationRequest（confirm_token=""），严禁编造默认值出草稿。
+HARD_REQUIRED = {
+    "bill.create": {
+        "_default": ("items[].name", "items[].qty>0"),
+        "purchase_apply": ("items[].name", "items[].qty>0"),
+        "purchase_order": ("party", "items[].name", "items[].qty>0"),
+        "purchase_in": ("party", "items[].name", "items[].qty>0"),
+        "purchase_return": ("party", "items[].name", "items[].qty>0"),
+        "sale_order": ("party", "items[].name", "items[].qty>0"),
+        "sale_out": ("party", "items[].name", "items[].qty>0"),
+        "sale_return": ("party", "items[].name", "items[].qty>0"),
+        "retail_out": ("items[].name", "items[].qty>0"),
+        "retail_back": ("items[].name", "items[].qty>0"),
+        "other_in": ("items[].name", "items[].qty>0"),
+        "other_out": ("items[].name", "items[].qty>0"),
+        "allocation_out": ("depot", "to_depot", "items[].name", "items[].qty>0"),
+        "assemble": ("items[].name", "items[].qty>0"),
+        "disassemble": ("items[].name", "items[].qty>0"),
+        "stocktake": ("depot", "items[].name", "items[].actual_qty>=0"),
+    },
+    "finance.create": {
+        "money_in": ("party", "amount>0"),
+        "money_out": ("party", "amount>0"),
+        "item_in": ("amount>0", "in_out_item"),
+        "item_out": ("amount>0", "in_out_item"),
+        "giro": ("account", "to_account", "amount>0"),
+        "advance_in": ("party", "to_account", "amount>0"),
+    },
+    "master.create": ("entity", "name"),
+    "master.update": ("entity", "id|name", "changes", "reason"),
+    "master.toggle": ("entity", "id|name", "enabled", "reason"),
+    "bill.update": ("number", "changes|items|header_ops|item_ops", "reason"),
+    "finance.update": ("number", "changes|rows|header_ops|item_ops", "reason"),
+    "bill.audit": ("number|numbers", "reason"),
+    "bill.unaudit": ("number|numbers", "reason"),
+    "finance.audit": ("number|numbers", "reason"),
+    "finance.unaudit": ("number|numbers", "reason"),
+    "order.close": ("number|numbers", "reason"),
+    "bill.void": ("number|numbers", "reason"),
+    "finance.void": ("number|numbers", "reason"),
+}
+
+_FIELD_LABELS = {
+    "party": "往来单位",
+    "depot": "仓库",
+    "to_depot": "调入仓库",
+    "items": "商品明细",
+    "items[].name": "商品名称",
+    "items[].qty": "数量",
+    "items[].actual_qty": "实盘数量",
+    "amount": "金额",
+    "account": "转出账户",
+    "to_account": "转入/收款账户",
+    "in_out_item": "收支项目",
+    "entity": "主数据类型",
+    "name": "名称",
+    "id|name": "档案 ID 或名称",
+    "changes": "变更字段",
+    "reason": "变更原因",
+    "number": "单据编号",
+    "number|numbers": "单据编号",
+    "enabled": "启用/停用",
+}
+
+_FIELD_REASONS = {
+    "party": "交易对手必须由用户指定，严禁 AI 替用户挑供应商/客户",
+    "items[].qty": "交易数量必须大于 0（模糊量词一律追问，不猜 1）",
+    "items[].name": "必须指明商品名称",
+    "items[].actual_qty": "盘点必须提供实盘数量（≥ 0）",
+    "amount": "金额必须大于 0（严禁不问自填金额）",
+    "reason": "L2/L3 变更与高危操作必须留下审计原因",
+    "number|numbers": "必须提供可唯一定位的单据编号",
+    "id|name": "必须提供档案 id 或能唯一定位的名称",
+}
+
+
+def _to_num(v, default=0.0):
+    try:
+        return default if v in (None, "") else float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _missing(field, reason=None, label=None):
+    return {
+        "field": field,
+        "label": label or _FIELD_LABELS.get(field, field),
+        "reason": reason or _FIELD_REASONS.get(field, f"缺少必填要素：{field}"),
+        "required": True,
+    }
+
+
+def _items_missing(items, biz):
+    out = []
+    if not isinstance(items, (list, tuple)) or not items:
+        return [_missing("items", "至少需要一项商品明细")]
+    for i, it in enumerate(items):
+        it = it if isinstance(it, dict) else {}
+        if not str(it.get("name") or "").strip():
+            out.append(_missing(f"items[{i}].name", "必须指明商品名称"))
+        if biz == "stocktake":
+            # 与 resolve_bill_create 同口径：实盘数量可由 actual_qty 或 qty 提供
+            aq = it.get("actual_qty") if it.get("actual_qty") is not None else it.get("qty")
+            if aq is None or _to_num(aq, -1.0) < 0:
+                out.append(_missing(f"items[{i}].actual_qty", "盘点必须提供实盘数量（≥ 0）"))
+        elif _to_num(it.get("qty")) <= 0:
+            out.append(_missing(f"items[{i}].qty"))
+    return out
+
+
+def missing_hard_fields(kind, payload):
+    """按 HARD_REQUIRED 表检查缺失的关键交易要素，返回缺失项列表（空表示可继续解析）。"""
+    p = payload if isinstance(payload, dict) else {}
+    k = str(kind or "")
+    spec = HARD_REQUIRED.get(k)
+    if spec is None:
+        return []
+    if k == "bill.create":
+        biz = str(p.get("biz") or "purchase_in").strip()
+        need = spec.get(biz, spec["_default"])
+        out = []
+        if "party" in need and not str(p.get("party") or "").strip():
+            out.append(_missing("party"))
+        if "depot" in need and not str(p.get("depot") or "").strip():
+            out.append(_missing("depot"))
+        if "to_depot" in need and not str(p.get("to_depot") or "").strip():
+            out.append(_missing("to_depot"))
+        if any(x.startswith("items") for x in need):
+            out.extend(_items_missing(p.get("items"), biz))
+        return out
+    if k == "finance.create":
+        ftype = str(p.get("ftype") or "money_in").strip()
+        need = spec.get(ftype, spec.get("money_in"))
+        rows = p.get("rows") if isinstance(p.get("rows"), (list, tuple)) else []
+        total = sum(abs(_to_num(r.get("eachAmount") or r.get("amount"))) for r in rows if isinstance(r, dict))
+        amount = _to_num(p.get("amount")) + total
+        out = []
+        if "party" in need and not str(p.get("party") or "").strip():
+            out.append(_missing("party"))
+        if "amount>0" in need and amount <= 0:
+            out.append(_missing("amount"))
+        if "account" in need and not (p.get("account_id") or str(p.get("account") or "").strip()):
+            out.append(_missing("account"))
+        if "to_account" in need:
+            has_to = bool(p.get("to_account_id") or str(p.get("to_account") or "").strip()
+                          or any((r.get("accountId") or r.get("to_account")) for r in rows if isinstance(r, dict)))
+            if not has_to:
+                out.append(_missing("to_account"))
+        if "in_out_item" in need:
+            has_item = bool(p.get("in_out_item_id") or str(p.get("in_out_item") or "").strip()
+                            or any(r.get("inOutItemId") for r in rows if isinstance(r, dict)))
+            if not has_item:
+                out.append(_missing("in_out_item"))
+        return out
+    if k == "master.create":
+        fields = p.get("fields") if isinstance(p.get("fields"), dict) else {}
+        out = []
+        if not str(p.get("entity") or "").strip():
+            out.append(_missing("entity"))
+        nm = str(fields.get("name") or fields.get("supplier") or fields.get("单位名称") or "").strip()
+        if not nm:
+            out.append(_missing("name"))
+        return out
+    if k in ("master.update", "master.toggle"):
+        out = []
+        if not str(p.get("entity") or "").strip():
+            out.append(_missing("entity"))
+        if p.get("id") in (None, "") and not str(p.get("name") or p.get("target_name") or "").strip():
+            out.append(_missing("id|name"))
+        if k == "master.update":
+            changes = p.get("changes")
+            if not (isinstance(changes, dict) and changes):
+                out.append(_missing("changes"))
+        else:
+            if "enabled" not in p:
+                out.append(_missing("enabled"))
+        if not str(p.get("reason") or "").strip():
+            out.append(_missing("reason"))
+        return out
+    if k in ("bill.update", "finance.update"):
+        out = []
+        if not str(p.get("number") or p.get("bill_no") or "").strip():
+            out.append(_missing("number"))
+        has_change = bool(
+            (isinstance(p.get("changes"), dict) and p.get("changes"))
+            or p.get("items") or p.get("rows")
+            or p.get("header_ops") or p.get("item_ops")
+        )
+        if not has_change:
+            out.append(_missing("changes", "至少需要一项变更字段或行明细"))
+        if not str(p.get("reason") or "").strip():
+            out.append(_missing("reason"))
+        return out
+    if k in ("bill.audit", "bill.unaudit", "finance.audit", "finance.unaudit",
+             "order.close", "bill.void", "finance.void"):
+        out = []
+        nums = p.get("numbers") if p.get("numbers") is not None else p.get("number")
+        if not normalize_id_list(nums):
+            out.append(_missing("number|numbers"))
+        if not str(p.get("reason") or "").strip():
+            out.append(_missing("reason"))
+        return out
+    return []
+
+
+def make_clarification(kind, domain, missing, question="", candidates=None,
+                       suggestions=None, partial_payload=None, title=""):
+    """构造 ClarificationRequest dict（status=needs_clarification，confirm_token=""）。"""
+    labels = "、".join(dict.fromkeys(str(m.get("label") or m.get("field")) for m in (missing or [])))
+    q = question or f"执行 {kind} 还缺少：{labels}。请补充后再试（系统不会替你编造交易要素）。"
+    clar = ClarificationRequest(
+        kind=str(kind or ""), domain=str(domain or "core"),
+        title=title or "需要补充关键信息",
+        question=q,
+        missing_fields=list(missing or []),
+        candidates=list(candidates or []),
+        suggestions=list(suggestions or []),
+        partial_payload=dict(partial_payload or {}),
+    )
+    return clar.to_dict()
+
+
+def domain_of_kind(kind):
+    k = str(kind or "")
+    if k.startswith("bill."):
+        return "workflow" if k != "bill.create" else "purchase"
+    if k.startswith("finance."):
+        return "finance"
+    if k.startswith("master."):
+        return "master"
+    if k == "order.close":
+        return "workflow"
+    return "core"
+
+
+def clarify_if_missing(kind, payload):
+    """Clarification Gate 统一入口：缺 HARD_REQUIRED 即返回澄清对象，否则 None。"""
+    missing = missing_hard_fields(kind, payload)
+    if not missing:
+        return None
+    p = payload if isinstance(payload, dict) else {}
+    partial = {k: v for k, v in p.items() if k not in ("items", "rows", "fields")}
+    return make_clarification(kind, domain_of_kind(kind), missing, partial_payload=partial)
+
+
+# --------------------------------------------------------------------------
+# K3 · patch_action（零信任补丁：ADR-27 / R16）
+# --------------------------------------------------------------------------
+def _merge_item_edits(old_items, new_items, id_key="material_id"):
+    """行级补丁合并（按行号对齐，部分字段补丁友好）。
+
+    - E03 只改数量/单价/备注 → 保留原行 `material_id` 锁定；
+    - E04 改商品名 → 立即清除原 `material_id`，触发重新三级匹配（防张冠李戴）。
+    """
+    out = []
+    olds = [dict(x) for x in (old_items or []) if isinstance(x, dict)]
+    for i, new in enumerate(new_items or []):
+        if not isinstance(new, dict):
+            out.append(new)
+            continue
+        old = olds[i] if i < len(olds) else {}
+        row = dict(old)
+        row.update(new)
+        new_name = str(row.get("name") or "").strip()
+        old_name = str(old.get("name") or "").strip()
+        if new_name and old_name and new_name != old_name:
+            row.pop(id_key, None)          # 改名 → 解锁，触发重新三级匹配
+        out.append(row)
+    return out
+
+
+_PATCH_LOCATOR_KEYS = (
+    "number", "bill_no", "numbers", "ids", "id", "entity", "name", "target_name",
+    "reason", "to_status", "target_type", "order_kind", "unit", "bar_code", "barcode",
+    "enabled", "party_type", "type",
+)
+
+_UPDATE_KINDS = ("bill.update", "finance.update", "master.update", "master.toggle")
+_FLOW_KINDS = ("bill.audit", "bill.unaudit", "finance.audit", "finance.unaudit",
+               "order.close", "bill.void", "finance.void")
+
+
+def patch_action(action_draft, edits, erp=None, omni_cfg=None):
+    """零信任补丁：丢弃客户端 before/risk/confirm_code/diff，重解析并现查 live_before。
+
+    - 丢弃 `ZERO_TRUST_DROPPED_KEYS`（客户端伪造的 before/risk/confirm_code/diff 等）；
+    - 改商品名 → 解锁 `material_id`（换交易对手 → 解锁 `organ_id`）；仅改数量/单价 → 保留锁定；
+    - L2/L3 强制现查 `live_before` 并重算 risk（risk 由服务端 resolve 决定，绝不信任客户端）；
+    - 触发澄清时返回 ClarificationRequest（confirm_token=""），绝不产出草稿。
+
+    返回新 ActionDraft v2（附带 `diff_from_prev` 与重算后的 `before_hash`）。
+    """
+    from .. import actions as _pkg   # 延迟导入，避免 base ↔ 包级循环依赖
+
+    if not isinstance(action_draft, dict) or is_clarification(action_draft):
+        raise ValueError("patch_action 需要一个可提交的 ActionDraft")
+    kind = str(action_draft.get("kind") or "")
+    if kind not in ACTION_KINDS:
+        raise ValueError(f"未知 ActionDraft kind：{kind}")
+    ed = dict(edits or {})
+    for k in ZERO_TRUST_DROPPED_KEYS:      # 零信任：一律丢弃客户端伪造字段
+        ed.pop(k, None)
+
+    src_payload = dict(action_draft.get("payload") or {})
+    target = dict(action_draft.get("target") or {})
+
+    if kind in _UPDATE_KINDS or kind in _FLOW_KINDS:
+        # 变更/流转类：只用定位键 + 本次补丁重解析，绝不复用客户端回传的 diff/before
+        payload = {}
+        for k in _PATCH_LOCATOR_KEYS:
+            if src_payload.get(k) not in (None, ""):
+                payload[k] = src_payload[k]
+            elif target.get(k) not in (None, ""):
+                payload[k] = target[k]
+            elif action_draft.get(k) not in (None, ""):
+                payload[k] = action_draft[k]
+        if kind == "master.update" and "changes" not in ed:
+            ed = {"changes": {k: v for k, v in ed.items() if k not in _PATCH_LOCATOR_KEYS}}
+        payload.update(ed)
+    else:
+        payload = dict(src_payload)
+        old_party = str(payload.get("party") or "")
+        for k, v in ed.items():
+            if k == "items" and isinstance(v, list):
+                payload["items"] = _merge_item_edits(payload.get("items"), v)
+            elif k == "rows" and isinstance(v, list):
+                payload["rows"] = _merge_item_edits(payload.get("rows"), v, id_key="billId")
+            else:
+                payload[k] = v
+        if "party" in ed and str(ed.get("party") or "") != old_party:
+            payload.pop("organ_id", None)       # 换交易对手 → 解锁 organ_id 重新匹配
+
+    new_act = _pkg.resolve_action(kind, payload, erp=erp, omni_cfg=omni_cfg)
+    if is_clarification(new_act):
+        return new_act
+
+    risk = str(new_act.get("risk") or "L1").upper()
+    if risk in ("L2", "L3"):
+        from .workflow import fetch_live_before   # 延迟导入，避免循环依赖
+        live = fetch_live_before(new_act, erp)
+        if live is None:
+            raise ValueError("无法现查 ERP 当前状态（live_before），零信任补丁已拒绝（fail-closed）")
+        new_act["before"] = live
+    new_act["diff_from_prev"] = compute_diff(action_draft.get("payload") or {},
+                                             new_act.get("payload") or {})
+    new_act["before_hash"] = snapshot_hash(new_act.get("before"))
+    return new_act
