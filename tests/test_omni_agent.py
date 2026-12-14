@@ -266,5 +266,49 @@ class TestWp3R1EmptyResponseSelfHeal(unittest.TestCase):
         self.assertEqual(out["meta"]["empty_retries"], 1)
 
 
+class TestWp3R2AgentFastFail(unittest.TestCase):
+    """WP-3 / R2：网关超时 / 5xx / 429 快速熔断必须结构化失败，不得烧步数或假成功。"""
+
+    def setUp(self):
+        llmmod._quirks.clear()
+
+    def _tools(self):
+        return {
+            "stock_query": {
+                "desc": "查库存", "args_hint": "{}", "read_only": True,
+                "args_schema": {"type": "object", "properties": {}},
+                "run": lambda a: ({"stock": 50}, "可乐库存 50 瓶"),
+            },
+        }
+
+    def _prof(self):
+        return {"model": "mock-native", "base_url": "http://x", "api_key": "k"}
+
+    def test_native_timeout_returns_structured_failure(self):
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat_with_tools",
+                               side_effect=llmmod.LLMTimeoutError("first_chunk", 35.0)):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="auto")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error_code"], "LLM_TIMEOUT")
+        self.assertTrue(out["recoverable"])
+
+    def test_json_loop_timeout_stops_immediately(self):
+        calls = {"n": 0}
+
+        def fake_chat(prof, msgs, **kw):
+            calls["n"] += 1
+            raise llmmod.LLMFastFailError("LLM_UPSTREAM_ERROR", "AI 接口报错 HTTP 503")
+
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat", side_effect=fake_chat):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=4,
+                                     native_tools="off")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error_code"], "LLM_UPSTREAM_ERROR")
+        self.assertEqual(calls["n"], 1, "网关熔断不得当观察喂回继续烧步数")
+
+
 if __name__ == "__main__":
     unittest.main()

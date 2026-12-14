@@ -222,6 +222,11 @@ class _EmptyResponseError(RuntimeError):
     """网关/模型返回空响应（content 为空且没有 tool_calls）。"""
 
 
+def _zero_tokens():
+    """网关熔断时尚未产生任何用量的空 token 账。"""
+    return {"prompt": 0, "completion": 0, "estimated": False}
+
+
 def _is_empty_llm_text(raw):
     """空响应判定：None / 空串 / 纯空白；其余类型交给 _extract_json 原有报错路径。"""
     if raw is None:
@@ -232,11 +237,20 @@ def _is_empty_llm_text(raw):
 def _empty_failure(goal, steps, tokens, started, observations, notes, prof,
                    llm_calls=0, empty_retries=0, protocol=""):
     """空输出自愈耗尽后的显式失败：严禁以 ok=True 返回「查询了 N 步」（R1）。"""
+    return _runtime_failure(
+        EMPTY_ERROR_CODE, "AI 模型连续返回空响应，请点击重试或切换模型档案",
+        steps, tokens, started, observations, prof,
+        llm_calls=llm_calls, empty_retries=empty_retries, protocol=protocol)
+
+
+def _runtime_failure(error_code, message, steps, tokens, started, observations, prof,
+                     llm_calls=0, empty_retries=0, protocol=""):
+    """运行时显式失败（空响应 / 网关超时 / 5xx / 429）：一律 ok=False + recoverable。"""
     res = {
         "ok": False,
-        "error_code": EMPTY_ERROR_CODE,
+        "error_code": str(error_code or "LLM_UPSTREAM_ERROR"),
         "recoverable": True,
-        "message": "AI 模型连续返回空响应，请点击重试或切换模型档案",
+        "message": str(message or "AI 服务暂时不可用，请稍后重试"),
         "answer": "",
         "final_raw": "",
         "grounded": False,
@@ -302,14 +316,24 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             if nt_mode == "on":
                 raise
             # auto 模式静默回落手写 JSON 循环
+        except llmmod.LLMFastFailError as e:
+            # R2：流式超时 / 5xx / 429 快速熔断——结构化失败交前端重试或 Planner 回落
+            return _runtime_failure(
+                getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), [], _zero_tokens(),
+                time.time(), [], prof, protocol="native_tools")
 
-    return _run_agent_json(
-        goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
-        context_block=context_block, on_event=on_event, prompt_template=prompt_template,
-        decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
-        parallel_readonly=parallel_readonly,
-        erp=erp, history=history, active_actions=active_actions,
-    )
+    try:
+        return _run_agent_json(
+            goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+            context_block=context_block, on_event=on_event, prompt_template=prompt_template,
+            decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
+            parallel_readonly=parallel_readonly,
+            erp=erp, history=history, active_actions=active_actions,
+        )
+    except llmmod.LLMFastFailError as e:
+        return _runtime_failure(
+            getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), [], _zero_tokens(),
+            time.time(), [], prof, protocol="json_loop")
 
 
 def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
@@ -380,6 +404,15 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             break
         try:
             act = decide()
+        except llmmod.LLMFastFailError as e:
+            obs = {"error": "AI 网关熔断：%s" % str(e)[:160]}
+            rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
+            steps.append(rec)
+            _emit(on_event, {"type": "step", "step": rec})
+            return _runtime_failure(
+                getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
+                started, observations, prof, llm_calls=llm_calls,
+                empty_retries=empty_retries, protocol="json_loop")
         except _EmptyResponseError as e:
             obs = {"error": "AI 返回空响应：%s" % str(e)[:120]}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
@@ -500,6 +533,11 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
                               llm_calls=llm_calls, empty_retries=empty_retries,
                               protocol="json_loop")
+    except llmmod.LLMFastFailError as e:
+        return _runtime_failure(
+            getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
+            started, observations, prof, llm_calls=llm_calls,
+            empty_retries=empty_retries, protocol="json_loop")
     except Exception:
         pass
 

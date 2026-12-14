@@ -12,19 +12,268 @@
   网关不支持时按字符粗估并标注 estimated，统计失败绝不阻断业务）
 - 网络错误 / 5xx 指数退避重试（4xx 参数问题不重试）
 """
+import http.client
+import io
 import json
 import os
 import re
+import socket
 import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from . import config as cfgmod
 from .erp import BILL_TYPES, _norm_text
 
 TIMEOUT = 120
+
+# --------------------------------------------------------------------------
+# R2 流式四段式超时与快速熔断（spec/multi-agent-runtime.md §6.2 / ADR-29）
+# --------------------------------------------------------------------------
+CONNECT_TIMEOUT = 8.0            # TCP/TLS 建连
+FIRST_CHUNK_TIMEOUT = 35.0       # 首块（思考/推理模型档案默认）
+FIRST_CHUNK_TIMEOUT_PLAIN = 15.0  # 首块（非思考模型档案）
+INTER_CHUNK_TIMEOUT = 25.0       # 块间静默
+WALL_TIMEOUT = 60.0              # 单次 LLM 调用总墙钟
+PLANNER_WALL_TIMEOUT = 30.0      # Planner 总墙钟
+NON_STREAM_TIMEOUT = 60.0        # 仅协议不兼容时才允许的非流式兜底
+FAST_RETRY_BACKOFF = 1.5         # 唯一一次短退避
+MAX_FAST_RETRIES = 1
+PROTOCOL_FALLBACK_STATUS = (400, 404, 422)   # 仅这些状态码允许降级/切非流式
+_THINKING_MODEL_HINTS = ("reason", "think", "qwq", "hy4", "deepseek", "kimi")
+_THINKING_MODEL_RE = None        # 延迟编译（避免模块导入期正则开销）
+
+_DEFAULT_TIMEOUTS = {
+    "connect": CONNECT_TIMEOUT,
+    "first_chunk": FIRST_CHUNK_TIMEOUT,
+    "inter_chunk": INTER_CHUNK_TIMEOUT,
+    "wall": WALL_TIMEOUT,
+}
+
+
+class LLMFastFailError(RuntimeError):
+    """禁止回落阻塞非流式的快速熔断错误（超时 / 5xx / 429 / 流中断）。"""
+
+    def __init__(self, error_code, message, status=None, phase=""):
+        super().__init__(message)
+        self.error_code = error_code
+        self.status = status
+        self.phase = phase
+
+
+class LLMTimeoutError(LLMFastFailError):
+    """四段式超时熔断：首块 / 块间 / 墙钟。"""
+
+    def __init__(self, phase, timeout, detail=""):
+        super().__init__(
+            "LLM_TIMEOUT",
+            "LLM_TIMEOUT[%s]：超过 %ss 未收到数据%s"
+            % (phase, timeout, ("（%s）" % detail) if detail else ""),
+            phase=phase,
+        )
+        self.timeout = timeout
+
+
+def _now():
+    """单调时钟（单测可替换，避免真实等待）。"""
+    return time.monotonic()
+
+
+def _backoff_sleep(seconds):
+    """短退避（单测可替换）。"""
+    time.sleep(seconds)
+
+
+def _http_detail(e):
+    """安全读取 HTTPError 响应体前 300 字。"""
+    try:
+        raw = e.read()
+    except Exception:
+        raw = b""
+    if isinstance(raw, (bytes, bytearray)):
+        return raw.decode("utf-8", "replace")[:300]
+    return str(raw)[:300]
+
+
+def _fast_fail_http(e, detail):
+    """HTTP 429/5xx：快速失败，绝不回落 120s 阻塞非流式。"""
+    if e.code == 429:
+        return LLMFastFailError("LLM_RATE_LIMITED", "AI 接口限流 HTTP 429：%s" % detail, status=e.code)
+    return LLMFastFailError("LLM_UPSTREAM_ERROR", "AI 接口报错 HTTP %s：%s" % (e.code, detail), status=e.code)
+
+
+def _is_thinking_profile(prof):
+    """判断档案是否为思考/推理模型（首块超时 35s vs 15s）。未知时按思考模型保护。"""
+    global _THINKING_MODEL_RE
+    p = prof or {}
+    if "thinking" in p:
+        return bool(p.get("thinking"))
+    eb = p.get("extra_body")
+    if isinstance(eb, dict):
+        if "enable_thinking" in eb:
+            return bool(eb.get("enable_thinking"))
+        if "thinking" in eb:
+            return True
+    if str(p.get("reasoning_effort") or "").strip():
+        return True
+    model = str(p.get("model") or "").lower()
+    if any(h in model for h in _THINKING_MODEL_HINTS):
+        return True
+    if _THINKING_MODEL_RE is None:
+        import re as _re
+        _THINKING_MODEL_RE = _re.compile(r"(?:^|[-_.])(r1|o1|o3)(?:$|[-_.])")
+    return bool(_THINKING_MODEL_RE.search(model))
+
+
+def _stream_timeouts(prof, purpose=""):
+    """按档案/用途解析四段式超时；档案显式配置优先。"""
+    p = prof or {}
+    thinking = _is_thinking_profile(p)
+    first = float(p.get("first_chunk_timeout")
+                  or (FIRST_CHUNK_TIMEOUT if thinking else FIRST_CHUNK_TIMEOUT_PLAIN))
+    is_planner = str(purpose or "") in ("planner", "omni_plan")
+    wall = float(p.get("wall_timeout") or (PLANNER_WALL_TIMEOUT if is_planner else WALL_TIMEOUT))
+    return {
+        "connect": float(p.get("connect_timeout") or CONNECT_TIMEOUT),
+        "first_chunk": first,
+        "inter_chunk": float(p.get("inter_chunk_timeout") or INTER_CHUNK_TIMEOUT),
+        "wall": wall,
+    }
+
+
+def _socket_of(resp):
+    """尽力取到底层 socket（mock 响应取不到时返回 None，不影响超时判定）。"""
+    for path in (("fp", "raw", "_sock"), ("fp", "_sock"), ("_sock",), ("sock",)):
+        obj = resp
+        for attr in path:
+            obj = getattr(obj, attr, None)
+            if obj is None:
+                break
+        if obj is not None and hasattr(obj, "settimeout"):
+            return obj
+    return None
+
+
+def _set_read_timeout(resp, seconds):
+    sock = _socket_of(resp)
+    if sock is None:
+        return False
+    try:
+        sock.settimeout(max(0.001, float(seconds)))
+        return True
+    except Exception:
+        return False
+
+
+def _iter_sse_lines(resp, first_chunk_timeout=FIRST_CHUNK_TIMEOUT,
+                    inter_chunk_timeout=INTER_CHUNK_TIMEOUT, wall_timeout=WALL_TIMEOUT,
+                    started=None, stats=None):
+    """逐行读取 SSE，带四段式超时。
+
+    任何到达的行（含 SSE 心跳注释行与 delta.reasoning_content 思考流）都刷新活跃计时，
+    避免误杀正常思考中的模型；首字节时间写入 stats["ttfb_ms"]。
+    """
+    t0 = started if started is not None else _now()
+    last_active = t0
+    saw_activity = False
+    while True:
+        now = _now()
+        elapsed = now - t0
+        if elapsed > wall_timeout:
+            raise LLMTimeoutError("wall", wall_timeout)
+        phase_timeout = inter_chunk_timeout if saw_activity else first_chunk_timeout
+        idle = now - last_active
+        if idle >= phase_timeout:
+            raise LLMTimeoutError("inter_chunk" if saw_activity else "first_chunk", phase_timeout)
+        _set_read_timeout(resp, min(phase_timeout - idle, wall_timeout - elapsed))
+        try:
+            raw = resp.readline()
+        except (TimeoutError, socket.timeout):
+            now = _now()
+            if now - t0 > wall_timeout:
+                raise LLMTimeoutError("wall", wall_timeout)
+            raise LLMTimeoutError("inter_chunk" if saw_activity else "first_chunk", phase_timeout)
+        except http.client.HTTPException as e:
+            raise LLMFastFailError("LLM_STREAM_BROKEN", "流式响应中断：%s" % e)
+        except OSError as e:
+            raise LLMFastFailError("LLM_STREAM_BROKEN", "流式连接异常：%s" % e)
+        if not raw:
+            return
+        now = _now()
+        last_active = now
+        if not saw_activity:
+            saw_activity = True
+            if stats is not None:
+                stats["ttfb_ms"] = int((now - t0) * 1000)
+        yield raw
+
+
+def _open_stream(url, payload, api_key, ssl_context=None, extra_headers=None,
+                 connect_timeout=CONNECT_TIMEOUT, first_chunk_timeout=FIRST_CHUNK_TIMEOUT):
+    """建连（connect=8s）后把 socket 超时切到首块超时，再取响应头。
+
+    用 http.client 直连是为了把「建连超时」与「首块超时」真正分开——
+    urllib.request.urlopen 的 timeout 同时覆盖建连与等待响应头，无法满足四段式要求。
+    """
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer %s" % api_key,
+        "Accept": "text/event-stream",
+    }
+    for k, v in (extra_headers or {}).items():
+        if k and v:
+            headers[str(k)] = str(v)
+    parts = urlsplit(url)
+    host = parts.hostname
+    if not host:
+        raise LLMFastFailError("LLM_BAD_URL", "无效的网关地址：%s" % url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    path = parts.path or "/"
+    if parts.query:
+        path = path + "?" + parts.query
+    if parts.scheme == "https":
+        conn = http.client.HTTPSConnection(host, port, timeout=connect_timeout, context=ssl_context)
+    else:
+        conn = http.client.HTTPConnection(host, port, timeout=connect_timeout)
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            try:
+                sock.settimeout(first_chunk_timeout)
+            except Exception:
+                pass
+        resp = conn.getresponse()
+    except (TimeoutError, socket.timeout) as e:
+        _close_stream(conn, None)
+        raise LLMTimeoutError("first_chunk", first_chunk_timeout, "建连或首包超时：%s" % e)
+    except Exception:
+        _close_stream(conn, None)
+        raise
+    if resp.status >= 400:
+        try:
+            detail = resp.read()[:600]
+        except Exception:
+            detail = b""
+        status, reason, hdrs = resp.status, resp.reason, resp.headers
+        _close_stream(conn, resp)
+        raise urllib.error.HTTPError(url, status, reason, hdrs, io.BytesIO(detail))
+    return conn, resp
+
+
+def _close_stream(conn, resp):
+    for obj in (resp, conn):
+        if obj is None:
+            continue
+        try:
+            obj.close()
+        except Exception:
+            pass
+
 
 # 提示词版本号：每次改动 SYSTEM_PROMPT 都要更新，并写进审计日志（迭代留痕）。
 # 变更记录：
@@ -205,32 +454,45 @@ def _insecure_context():
     return ctx
 
 
-def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=None):
+def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=None,
+          stats=None, timeouts=None):
     """发请求，返回 (文本, usage)。usage 为 None 表示网关未返回精确用量。
-    extra_headers：档案级自定义请求头（config.json 档案里配），随请求原样带上。"""
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-        "Accept": "text/event-stream" if stream else "application/json",
-    }
-    for k, v in (extra_headers or {}).items():
-        if k and v:
-            headers[str(k)] = str(v)
-    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    kw = {"timeout": TIMEOUT}
-    if ssl_context is not None:
-        kw["context"] = ssl_context
-    with urllib.request.urlopen(req, **kw) as r:
-        if not stream:
+    extra_headers：档案级自定义请求头（config.json 档案里配），随请求原样带上。
+    stream=True 时走 R2 四段式超时（connect/首块/块间/墙钟，心跳与思考流刷新活跃计时）。
+    """
+    if not stream:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+        }
+        for k, v in (extra_headers or {}).items():
+            if k and v:
+                headers[str(k)] = str(v)
+        req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+        kw = {"timeout": NON_STREAM_TIMEOUT}
+        if ssl_context is not None:
+            kw["context"] = ssl_context
+        with urllib.request.urlopen(req, **kw) as r:
             j = json.loads(r.read().decode("utf-8", "replace"))
             content = j["choices"][0]["message"]["content"]
             return content, _norm_usage(j.get("usage"))
-        # SSE 流式：逐行读取 "data: {...}"，拼接 choices[0].delta.content；
-        # include_usage 时 usage 挂在最后一个 chunk（choices 为空），先抓再跳过
-        text = ""
-        usage = None
-        for raw in r:
+
+    # ---- SSE 流式：逐行读取 "data: {...}"，拼接 choices[0].delta.content ----
+    # include_usage 时 usage 挂在最后一个 chunk（choices 为空），先抓再跳过
+    to = dict(_DEFAULT_TIMEOUTS, **(timeouts or {}))
+    started = _now()
+    conn, resp = _open_stream(url, payload, api_key, ssl_context=ssl_context,
+                              extra_headers=extra_headers,
+                              connect_timeout=to["connect"],
+                              first_chunk_timeout=to["first_chunk"])
+    text = ""
+    usage = None
+    try:
+        for raw in _iter_sse_lines(resp, first_chunk_timeout=to["first_chunk"],
+                                   inter_chunk_timeout=to["inter_chunk"],
+                                   wall_timeout=to["wall"], started=started, stats=stats):
             line = raw.decode("utf-8", "replace").strip()
             if not line or not line.startswith("data:"):
                 continue
@@ -251,27 +513,29 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
             piece = delta.get("content")
             if isinstance(piece, str):
                 text += piece
-        return text, usage
+            # delta.reasoning_content（思考流）只用于刷新活跃计时，不进正文
+    finally:
+        _close_stream(conn, resp)
+    return text, usage
 
 
-def _post_retry(url, payload, api_key, stream=False, ssl_context=None, retries=2, extra_headers=None):
-    """带重试的 POST：仅网络错误 / 5xx 指数退避重试，4xx（参数问题）重试无意义。"""
-    delay = 0.6
+def _post_retry(url, payload, api_key, stream=False, ssl_context=None,
+                retries=MAX_FAST_RETRIES, extra_headers=None, stats=None, timeouts=None):
+    """带重试的 POST：超时 / 5xx / 429 / 网络错误最多短退避重试 1 次（R2 快速熔断）。"""
+    delay = FAST_RETRY_BACKOFF
     for attempt in range(retries + 1):
         try:
             return _post(url, payload, api_key, stream=stream, ssl_context=ssl_context,
-                         extra_headers=extra_headers)
+                         extra_headers=extra_headers, stats=stats, timeouts=timeouts)
         except urllib.error.HTTPError as e:
-            if e.code >= 500 and attempt < retries:
-                time.sleep(delay)
-                delay *= 2.5
+            if (e.code >= 500 or e.code == 429) and attempt < retries:
+                _backoff_sleep(delay)
                 continue
             raise
-        except (urllib.error.URLError, TimeoutError, OSError):
-            # URLError(超时/DNS/拒连) 与读取中途断流；POST 幂等（纯生成），重试安全
+        except (LLMFastFailError, urllib.error.URLError, TimeoutError, OSError):
+            # 超时 / 流中断 / 拒连：POST 幂等（纯生成），只允许这一次短退避重试
             if attempt < retries:
-                time.sleep(delay)
-                delay *= 2.5
+                _backoff_sleep(delay)
                 continue
             raise
 
@@ -460,10 +724,14 @@ def _base_payload(prof, messages, force_json=True, purpose="", extra_effort=None
 
 def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_effort=None,
           decision_max_tokens=None):
-    """单次对话调用（三级降级 + 重试 + 用量记录），返回模型文本。
+    """单次对话调用（流式优先 + 精准降级 + 用量记录），返回模型文本。
     purpose 标记调用来源（parse/ask_select/ask_answer/agent/insight/test），进用量台账。
-    collect 传入 dict 时，把本次 usage 写入其中（调用方做会话级合计/预算用）。
-    reasoning_effort：调用方建议的推理强度（档案显式设置优先），见 _base_payload。"""
+    collect 传入 dict 时，把本次 usage（及 ttfb_ms）写入其中。
+    reasoning_effort：调用方建议的推理强度（档案显式设置优先），见 _base_payload。
+
+    R2 降级纪律：只有 HTTP 400/404/422（协议不兼容）才允许继续降级乃至切非流式；
+    超时 / 5xx / 429 / 连接异常一律快速失败，绝不叠加 120s 阻塞非流式调用。
+    """
     started = time.time()
     if prof.get("merge_system"):
         messages = _merge_system(messages)
@@ -471,19 +739,11 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
     ctx = _insecure_context() if prof.get("insecure") else None
     extra_headers = prof.get("extra_headers") or None   # 档案级自定义头（如 X-Prompt-Mode 分流）
     text, usage, last_err = None, None, None
+    stats = {}
+    protocol_fallback = False
+    to = _stream_timeouts(prof, purpose)
 
-    # 1) 流式 + response_format（优先；很多推理端点非流式会挂起）+ include_usage
-    base = _base_payload(prof, messages, force_json=force_json, purpose=purpose,
-                         extra_effort=reasoning_effort,
-                         decision_max_tokens=decision_max_tokens)
-    try:
-        payload = dict(base, stream=True)
-        if not _has_quirk(prof, "no_stream_options"):
-            payload["stream_options"] = {"include_usage": True}
-        text, usage = _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx, extra_headers=extra_headers)
-    except urllib.error.HTTPError as e:
-        raw_err = e.read()
-        detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
+    def _record_quirks(detail):
         if "stream_options" in detail:
             _add_quirk(prof, "no_stream_options")   # 该端点不认此参数，记住并立即降级
         if "reasoning" in detail.lower():
@@ -492,34 +752,68 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
             if k and str(k) in detail:
                 _add_quirk(prof, "no_extra_body")
                 break
-        last_err = "HTTP %s %s" % (e.code, detail)
-    except Exception as e:
-        last_err = e
 
-    # 2) 流式，不带 response_format / stream_options（兼容不支持这些参数的端点）
-    if not (text and text.strip()):
+    def _attempt(level):
         base = _base_payload(prof, messages, force_json=force_json, purpose=purpose,
                              extra_effort=reasoning_effort,
                              decision_max_tokens=decision_max_tokens)   # 重建：quirks 可能刚记上
-        try:
+        if level == 1:      # 流式 + response_format + stream_options
+            payload = dict(base, stream=True)
+            if not _has_quirk(prof, "no_stream_options"):
+                payload["stream_options"] = {"include_usage": True}
+            return _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx,
+                               extra_headers=extra_headers, stats=stats, timeouts=to)
+        if level == 2:      # 流式，去掉 response_format / stream_options
             payload = {k: v for k, v in base.items() if k != "response_format"}
             payload["stream"] = True
-            text, usage = _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx, extra_headers=extra_headers)
-        except Exception as e:
-            last_err = e
+            return _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx,
+                               extra_headers=extra_headers, stats=stats, timeouts=to)
+        payload = {k: v for k, v in base.items() if k != "response_format"}
+        return _post_retry(url, payload, prof["api_key"], stream=False, ssl_context=ctx,
+                           extra_headers=extra_headers)
 
-    # 3) 非流式兜底
+    # 1) 流式 + response_format（优先；很多推理端点非流式会挂起）+ include_usage
+    try:
+        text, usage = _attempt(1)
+    except urllib.error.HTTPError as e:
+        detail = _http_detail(e)
+        _record_quirks(detail)
+        if e.code in PROTOCOL_FALLBACK_STATUS:
+            last_err = "HTTP %s %s" % (e.code, detail)
+            protocol_fallback = True
+        else:
+            raise _fast_fail_http(e, detail)
+    except LLMFastFailError:
+        raise
+    except Exception as e:
+        raise LLMFastFailError("LLM_UPSTREAM_ERROR", "AI 接口连接失败：%s" % e)
+
+    # 2) 流式，不带 response_format / stream_options（兼容不支持这些参数的端点）
     if not (text and text.strip()):
-        base = _base_payload(prof, messages, force_json=force_json, purpose=purpose,
-                             extra_effort=reasoning_effort,
-                             decision_max_tokens=decision_max_tokens)
         try:
-            payload = {k: v for k, v in base.items() if k != "response_format"}
-            text, usage = _post_retry(url, payload, prof["api_key"], stream=False, ssl_context=ctx, extra_headers=extra_headers)
+            text, usage = _attempt(2)
         except urllib.error.HTTPError as e:
-            raw_err = e.read()
-            detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
+            detail = _http_detail(e)
+            _record_quirks(detail)
+            if e.code in PROTOCOL_FALLBACK_STATUS:
+                last_err = "HTTP %s %s" % (e.code, detail)
+                protocol_fallback = True
+            else:
+                raise _fast_fail_http(e, detail)
+        except LLMFastFailError:
+            raise
+        except Exception as e:
+            raise LLMFastFailError("LLM_UPSTREAM_ERROR", "AI 接口连接失败：%s" % e)
+
+    # 3) 非流式兜底：仅协议不兼容（400/404/422）时允许；超时/5xx/429 绝不阻塞
+    if not (text and text.strip()) and protocol_fallback:
+        try:
+            text, usage = _attempt(3)
+        except urllib.error.HTTPError as e:
+            detail = _http_detail(e)
             raise RuntimeError(f"AI 接口报错 {e.code}：{detail}")
+        except LLMFastFailError:
+            raise
         except Exception as e:
             raise RuntimeError(f"AI 接口连接失败：{e}（流式也失败：{last_err}）")
 
@@ -534,6 +828,8 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
     if collect is not None:
         collect.clear()
         collect.update(usage)
+        if stats.get("ttfb_ms") is not None:
+            collect["ttfb_ms"] = int(stats["ttfb_ms"])
     return text
 
 
@@ -542,7 +838,25 @@ class NativeToolsUnsupportedError(RuntimeError):
     pass
 
 
+def _retry_fast(fn):
+    """最多 1 次短退避重试（仅超时 / 5xx / 429 / 网络错误；4xx 参数问题不重试）。"""
+    for attempt in range(MAX_FAST_RETRIES + 1):
+        try:
+            return fn()
+        except urllib.error.HTTPError as e:
+            if (e.code >= 500 or e.code == 429) and attempt < MAX_FAST_RETRIES:
+                _backoff_sleep(FAST_RETRY_BACKOFF)
+                continue
+            raise
+        except (LLMFastFailError, urllib.error.URLError, TimeoutError, OSError):
+            if attempt < MAX_FAST_RETRIES:
+                _backoff_sleep(FAST_RETRY_BACKOFF)
+                continue
+            raise
+
+
 def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None):
+    """非流式原生 tools 请求（仅协议不兼容 400/404/422 时才允许调用）。"""
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
@@ -553,38 +867,38 @@ def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None):
         if k and v:
             headers[str(k)] = str(v)
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    kw = {"timeout": TIMEOUT}
+    kw = {"timeout": NON_STREAM_TIMEOUT}
     if ssl_context is not None:
         kw["context"] = ssl_context
     with urllib.request.urlopen(req, **kw) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_headers=None):
-    """流式发送原生 tools 请求并拼装 content / tool_calls / usage（避免推理端点非流式挂起）。"""
+def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_headers=None,
+                           stats=None, timeouts=None):
+    """流式发送原生 tools 请求并拼装 content / tool_calls / usage（避免推理端点非流式挂起）。
+
+    R2：四段式超时 + 思考流心跳刷新活跃计时；零事件返回 None（由调用方按空响应处理，
+    绝不回落阻塞非流式）。
+    """
     sp = dict(payload, stream=True, stream_options={"include_usage": True})
-    body = json.dumps(sp, ensure_ascii=False).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-        "Accept": "text/event-stream",
-    }
-    for k, v in (extra_headers or {}).items():
-        if k and v:
-            headers[str(k)] = str(v)
-    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    kw = {"timeout": min(TIMEOUT, 60)}
-    if ssl_context is not None:
-        kw["context"] = ssl_context
+    to = dict(_DEFAULT_TIMEOUTS, **(timeouts or {}))
+    started = _now()
+    conn, resp = _open_stream(url, sp, api_key, ssl_context=ssl_context,
+                              extra_headers=extra_headers,
+                              connect_timeout=to["connect"],
+                              first_chunk_timeout=to["first_chunk"])
     content_parts = []
     tc_acc = {}  # index -> {"id": str, "name": str, "arguments": list[str]}
     usage = None
     got_chunk = False
-    with urllib.request.urlopen(req, **kw) as r:
-        for raw in r:
+    try:
+        for raw in _iter_sse_lines(resp, first_chunk_timeout=to["first_chunk"],
+                                   inter_chunk_timeout=to["inter_chunk"],
+                                   wall_timeout=to["wall"], started=started, stats=stats):
             line = raw.decode("utf-8", "replace").strip()
             if not line or line.startswith(":"):
-                continue
+                continue          # SSE 心跳注释行：已刷新活跃计时
             if not line.startswith("data:"):
                 continue
             data_str = line[5:].strip()
@@ -603,6 +917,7 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
             delta = (choices[0] or {}).get("delta") or {}
             if delta.get("content"):
                 content_parts.append(str(delta["content"]))
+            # delta.reasoning_content（思考流）只刷新活跃计时，不进正文
             for tc in (delta.get("tool_calls") or []):
                 idx = int(tc.get("index") or 0)
                 slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": []})
@@ -613,6 +928,8 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
                     slot["name"] += str(fn["name"])
                 if fn.get("arguments"):
                     slot["arguments"].append(str(fn["arguments"]))
+    finally:
+        _close_stream(conn, resp)
     if not got_chunk:
         return None
     tc_list = []
@@ -633,9 +950,12 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
 
 def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None,
                      reasoning_effort=None, decision_max_tokens=None):
-    """发送 OpenAI 原生 tools 请求（流式优先 + 非流式兜底），返回标准化 message dict：
+    """发送 OpenAI 原生 tools 请求（流式优先），返回标准化 message dict：
     {"content": str, "tool_calls": [{"id": str, "name": str, "arguments": dict}]}。
     端点不认 tools 时记录 no_native_tools quirk 并抛 NativeToolsUnsupportedError。
+
+    R2：仅 HTTP 400/404/422 且报错体含协议不兼容特征时才允许切非流式；
+    超时 / 5xx / 429 快速失败；流式 200 零事件按空响应返回（交由 R1 空输出自愈）。
     """
     if _has_quirk(prof, "no_native_tools"):
         raise NativeToolsUnsupportedError("该模型档案已记录不支持原生 tools")
@@ -650,39 +970,67 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
     url = prof["base_url"].rstrip("/") + "/chat/completions"
     ctx = _insecure_context() if prof.get("insecure") else None
     extra_headers = prof.get("extra_headers") or None
+    stats = {}
     j = None
+    protocol_fallback = False
     try:
-        j = _post_raw_stream_tools(url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers)
+        j = _retry_fast(lambda: _post_raw_stream_tools(
+            url, payload, prof["api_key"], ssl_context=ctx,
+            extra_headers=extra_headers, stats=stats,
+            timeouts=_stream_timeouts(prof, purpose)))
     except urllib.error.HTTPError as e:
-        raw_err = e.read()
-        detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
+        detail = _http_detail(e)
         low = detail.lower()
-        if e.code in (400, 404, 422) and ("tool" in low or "function" in low or "unsupported" in low):
-            _add_quirk(prof, "no_native_tools")
-            raise NativeToolsUnsupportedError(detail)
-        # stream_options 等流式兼容报错时退回非流式
-        j = None
-    except Exception:
-        j = None
+        if e.code in PROTOCOL_FALLBACK_STATUS:
+            if "tool" in low or "function" in low or "unsupported" in low:
+                _add_quirk(prof, "no_native_tools")
+                raise NativeToolsUnsupportedError(detail)
+            if "stream" in low or "sse" in low:
+                protocol_fallback = True     # 流式协议不兼容 → 允许切非流式
+            else:
+                raise RuntimeError(f"AI 接口报错 {e.code}：{detail}")
+        else:
+            raise _fast_fail_http(e, detail)
+    except LLMFastFailError:
+        raise
+    except Exception as e:
+        raise LLMFastFailError("LLM_UPSTREAM_ERROR", "AI 原生 tools 流式请求失败：%s" % e)
 
-    if j is None:
+    if j is None and protocol_fallback:
         try:
-            j = _post_raw_json(url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers)
+            j = _retry_fast(lambda: _post_raw_json(
+                url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers))
         except urllib.error.HTTPError as e:
-            raw_err = e.read()
-            detail = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[:300]
+            detail = _http_detail(e)
             low = detail.lower()
-            if e.code in (400, 404, 422) and ("tool" in low or "function" in low or "unsupported" in low):
+            if e.code in PROTOCOL_FALLBACK_STATUS and ("tool" in low or "function" in low or "unsupported" in low):
                 _add_quirk(prof, "no_native_tools")
                 raise NativeToolsUnsupportedError(detail)
             raise RuntimeError(f"AI 接口报错 {e.code}：{detail}")
+        except LLMFastFailError:
+            raise
         except Exception as e:
             raise RuntimeError(f"AI 原生 tools 请求失败：{e}")
 
-    choices = j.get("choices") or []
-    if not choices:
-        raise NativeToolsUnsupportedError("AI 响应缺少 choices")
-    msg = (choices[0] or {}).get("message") or {}
+    if j is None:
+        # 流式 200 但零事件：按空响应返回，绝不回落阻塞非流式（R1 空输出自愈接管）
+        msg = {"content": "", "tool_calls": []}
+        usage = {
+            "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
+            "completion_tokens": 0,
+            "estimated": True,
+        }
+    else:
+        choices = j.get("choices") or []
+        if not choices:
+            raise NativeToolsUnsupportedError("AI 响应缺少 choices")
+        msg = (choices[0] or {}).get("message") or {}
+        usage = _norm_usage(j.get("usage")) or {
+            "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
+            "completion_tokens": _estimate_tokens(json.dumps(msg, ensure_ascii=False)),
+            "estimated": True,
+        }
+
     tcs = []
     for i, tc in enumerate(msg.get("tool_calls") or []):
         fn = (tc or {}).get("function") or {}
@@ -700,15 +1048,12 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
             "arguments": parsed_args if isinstance(parsed_args, dict) else {},
         })
 
-    usage = _norm_usage(j.get("usage")) or {
-        "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
-        "completion_tokens": _estimate_tokens(json.dumps(msg, ensure_ascii=False)),
-        "estimated": True,
-    }
     _record_usage(prof, purpose, usage, int((time.time() - started) * 1000))
     if collect is not None:
         collect.clear()
         collect.update(usage)
+        if stats.get("ttfb_ms") is not None:
+            collect["ttfb_ms"] = int(stats["ttfb_ms"])
     return {"content": str(msg.get("content") or ""), "tool_calls": tcs}
 
 
