@@ -176,5 +176,139 @@ class TestOmniAgentAndDualProtocol(unittest.TestCase):
                 self.assertIn(exp_dom, plan["domains"], f"{row['id']} missing domain {exp_dom}")
 
 
+class TestWp3R1EmptyResponseSelfHeal(unittest.TestCase):
+    """WP-3 / R1：空返回吞错修复（spec/multi-agent-runtime.md §6.1）。"""
+
+    def setUp(self):
+        llmmod._quirks.clear()
+
+    def _tools(self):
+        return {
+            "stock_query": {
+                "desc": "查库存", "args_hint": "{}", "read_only": True,
+                "args_schema": {"type": "object", "properties": {}},
+                "run": lambda a: ({"stock": 50}, "可乐库存 50 瓶"),
+            },
+        }
+
+    def _prof(self):
+        return {"model": "mock-native", "base_url": "http://x", "api_key": "k"}
+
+    def test_native_empty_turn_self_heals_with_raised_tokens(self):
+        """首轮空返回 → 提额到 3000 重试 1 次成功，绝不假成功。"""
+        seen_tokens = []
+
+        def fake_tools(prof, messages, openai_tools, **kw):
+            seen_tokens.append(kw.get("decision_max_tokens"))
+            if len(seen_tokens) == 1:
+                return {"content": "", "tool_calls": []}          # empty_turn
+            if len(seen_tokens) == 2:
+                return {"content": "", "tool_calls": [
+                    {"id": "c1", "name": "stock_query", "arguments": {}}]}
+            return {"content": "可乐库存 50 瓶", "tool_calls": []}
+
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat_with_tools", side_effect=fake_tools):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="auto")
+        self.assertTrue(out["ok"])
+        self.assertIn("50", out["answer"])
+        self.assertEqual(out["meta"]["empty_retries"], 1)
+        self.assertEqual(out["meta"]["protocol"], "native_tools")
+        self.assertGreaterEqual(seen_tokens[1], 3000, "自愈重试必须把 decision_max_tokens 提到 3000")
+
+    def test_native_empty_then_json_loop_still_empty_returns_failure(self):
+        """原生两轮皆空 → auto 切 JSON 循环仍空 → ok=False / LLM_EMPTY_RESPONSE。"""
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat_with_tools",
+                               return_value={"content": "", "tool_calls": []}), \
+             mock.patch.object(llmmod, "_chat", return_value="") as m_chat:
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="auto")
+        self.assertFalse(out["ok"], "严禁以 ok=True 吞掉空响应")
+        self.assertEqual(out["error_code"], "LLM_EMPTY_RESPONSE")
+        self.assertTrue(out["recoverable"])
+        self.assertNotIn("查询了", str(out.get("answer") or ""))
+        self.assertGreaterEqual(m_chat.call_count, 1, "auto 模式必须切手写 JSON 循环再试")
+
+    def test_native_empty_with_mode_on_does_not_fall_back(self):
+        """native_tools="on" 时不回落 JSON 循环，直接显式失败。"""
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat_with_tools",
+                               return_value={"content": "", "tool_calls": []}), \
+             mock.patch.object(llmmod, "_chat", side_effect=AssertionError("on 模式不应回落")):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="on")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error_code"], "LLM_EMPTY_RESPONSE")
+
+    def test_json_loop_empty_retries_once_then_fails(self):
+        """手写 JSON 循环：空响应先自愈重试 1 次，仍空则 ok=False。"""
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat", return_value="   ") as m_chat:
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="off")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error_code"], "LLM_EMPTY_RESPONSE")
+        self.assertTrue(out["recoverable"])
+        self.assertEqual(m_chat.call_count, 2, "空响应自愈只重试 1 次")
+
+    def test_json_loop_empty_then_valid_succeeds(self):
+        """手写 JSON 循环：首轮空、提额重试后正常 → 正常收尾。"""
+        replies = ["", json.dumps({"thought": "查库存", "tool": "stock_query", "args": {}}),
+                   json.dumps({"thought": "答", "final": "可乐库存 50 瓶"})]
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat", side_effect=replies):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="off")
+        self.assertTrue(out["ok"])
+        self.assertIn("50", out["answer"])
+        self.assertEqual(out["meta"]["empty_retries"], 1)
+
+
+class TestWp3R2AgentFastFail(unittest.TestCase):
+    """WP-3 / R2：网关超时 / 5xx / 429 快速熔断必须结构化失败，不得烧步数或假成功。"""
+
+    def setUp(self):
+        llmmod._quirks.clear()
+
+    def _tools(self):
+        return {
+            "stock_query": {
+                "desc": "查库存", "args_hint": "{}", "read_only": True,
+                "args_schema": {"type": "object", "properties": {}},
+                "run": lambda a: ({"stock": 50}, "可乐库存 50 瓶"),
+            },
+        }
+
+    def _prof(self):
+        return {"model": "mock-native", "base_url": "http://x", "api_key": "k"}
+
+    def test_native_timeout_returns_structured_failure(self):
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat_with_tools",
+                               side_effect=llmmod.LLMTimeoutError("first_chunk", 35.0)):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=3,
+                                     native_tools="auto")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error_code"], "LLM_TIMEOUT")
+        self.assertTrue(out["recoverable"])
+
+    def test_json_loop_timeout_stops_immediately(self):
+        calls = {"n": 0}
+
+        def fake_chat(prof, msgs, **kw):
+            calls["n"] += 1
+            raise llmmod.LLMFastFailError("LLM_UPSTREAM_ERROR", "AI 接口报错 HTTP 503")
+
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self._prof()), \
+             mock.patch.object(llmmod, "_chat", side_effect=fake_chat):
+            out = agentmod.run_agent("可乐还有多少库存", self._tools(), max_steps=4,
+                                     native_tools="off")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error_code"], "LLM_UPSTREAM_ERROR")
+        self.assertEqual(calls["n"], 1, "网关熔断不得当观察喂回继续烧步数")
+
+
 if __name__ == "__main__":
     unittest.main()
