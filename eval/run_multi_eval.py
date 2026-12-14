@@ -52,6 +52,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--live-llm", action="store_true", required=True)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--cases", default="eval/fixtures/multi_domain_v5_legacy.jsonl",
+                    help="跨域用例 JSONL（默认旧集留档；v6 新集传 eval/multi_domain_cases_v6.jsonl）")
+    ap.add_argument("--tag", default="", help="输出文件名后缀（如 v6-new / v6-legacy / v5-baseline）")
+    ap.add_argument("--threshold", type=float, default=0.90, help="通过率门槛（默认 0.90；旧集 1.0 / 新集 0.933）")
     ap.add_argument("--llm-base", default="http://127.0.0.1:3065/v1")
     ap.add_argument("--llm-model", default="hy4flash-free")
     ap.add_argument("--llm-key", default="")
@@ -59,8 +63,9 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args()
 
-    path = os.path.join(REPO_ROOT, "eval", "multi_domain_cases.jsonl")
-    cases = [json.loads(ln) for ln in open(path, encoding="utf-8") if ln.strip()]
+    path = args.cases if os.path.isabs(args.cases) else os.path.join(REPO_ROOT, args.cases)
+    cases = [json.loads(ln) for ln in open(path, encoding="utf-8")
+             if ln.strip() and not ln.strip().startswith('{"_comment"')]
     if args.limit:
         cases = cases[:args.limit]
 
@@ -120,10 +125,17 @@ def main():
 
                 dup_drafts = sum(1 for w in (r.get("warnings") or []) if "重复" in w)
                 plan_src = str(plan.get("source") or (r.get("meta") or {}).get("plan_source") or "")
-                ok = bool(r.get("ok")) and dom_ok and act_ok and grounded and kw_ok
+                negative_ok = True
+                skipped = bool(any(s.get("skipped") for s in (r.get("steps") or []))
+                               or "跳过" in ans or "无需" in ans or "条件不满足" in ans)
+                if c.get("negative") or c.get("expect_skipped"):
+                    negative_ok = (not got_actions) and skipped
+                ok = bool(r.get("ok")) and dom_ok and act_ok and grounded and kw_ok and negative_ok
                 rec = {
                     "id": c["id"], "ok": ok, "infra_error": False,
                     "dom_ok": dom_ok, "act_ok": act_ok, "grounded": grounded, "kw_ok": kw_ok,
+                    "negative": bool(c.get("negative")), "negative_ok": negative_ok,
+                    "skipped": skipped,
                     "plan_domains": sorted(plan_doms), "plan_source": plan_src,
                     "got_actions": got_actions, "expect_actions": exp_actions,
                     "dup_drafts": dup_drafts, "latency_ms": lat_ms, "tokens": tot_tok,
@@ -176,9 +188,14 @@ def main():
         "planner_fallback_count": fb_cnt,
         "planner_fallback_rate": round(fb_cnt / max(len(valid), 1), 4),
         "p50_ms": p50, "p95_ms": p95, "avg_tokens": avg_tok,
+        "cases": os.path.relpath(path, REPO_ROOT),
+        "threshold": args.threshold,
+        "negative_cases": sum(1 for c in cases if c.get("negative")),
+        "negative_skipped": sum(1 for x in valid if x.get("negative") and x.get("negative_ok")),
     }
-    jpath = os.path.join(out_dir, f"omni-multi-{day}.json")
-    mpath = os.path.join(out_dir, f"omni-multi-{day}.md")
+    tag = ("-" + args.tag) if args.tag else ""
+    jpath = os.path.join(out_dir, f"omni-multi-{day}{tag}.json")
+    mpath = os.path.join(out_dir, f"omni-multi-{day}{tag}.md")
     with open(jpath, "w", encoding="utf-8") as f:
         json.dump({"summary": summary, "results": results}, f, ensure_ascii=False, indent=2)
 
@@ -186,7 +203,8 @@ def main():
         f"# Omni v5 跨域复合任务实盘评测报告（{day}）",
         f"- 模型：`{summary['model']}` · 接口：`{summary['base_url']}`",
         f"- 日期：{summary['date']} · 机器：{summary['machine']} · 提交：`{summary['commit']}`",
-        f"- **跨域通过率（E4）**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ 90.0%",
+        f"- **跨域通过率（E4）**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ {args.threshold*100:.1f}%",
+        f"- **用例集**：`{summary['cases']}`（条件阴性 {summary['negative_cases']} 条，跳过 {summary['negative_skipped']} 条）",
         f"- **重复草稿数**：{dup_total} — 目标 0",
         f"- **规划器回落率**：{fb_cnt}/{len(valid)} ({summary['planner_fallback_rate']*100:.1f}%)",
         f"- **infra_error**：{infra_cnt}/{len(results)}",
@@ -199,12 +217,12 @@ def main():
         lines.append("- 无")
     else:
         for x in failed:
-            lines.append(f"- `{x['id']}`: dom={x.get('dom_ok')}({x.get('plan_domains')}) act={x.get('act_ok')}({x.get('got_actions')} vs {x.get('expect_actions')}) gr={x.get('grounded')} kw={x.get('kw_ok')}")
+            lines.append(f"- `{x['id']}`: dom={x.get('dom_ok')}({x.get('plan_domains')}) act={x.get('act_ok')}({x.get('got_actions')} vs {x.get('expect_actions')}) gr={x.get('grounded')} kw={x.get('kw_ok')} neg={x.get('negative_ok')} skipped={x.get('skipped')}")
     with open(mpath, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
-    print(f"[Multi Eval] pass={ok_cnt}/{len(valid)} ({acc*100:.1f}%), dup_drafts={dup_total}, fb={fb_cnt}, P50={p50}ms, P95={p95}ms, avg_tok={avg_tok} -> {mpath}")
-    return 0 if (not summary["invalidated_by_infra"] and acc >= 0.90) else 1
+    print(f"[Multi Eval] cases={os.path.basename(path)} pass={ok_cnt}/{len(valid)} ({acc*100:.1f}%), dup_drafts={dup_total}, fb={fb_cnt}, P50={p50}ms, P95={p95}ms, avg_tok={avg_tok} -> {mpath}")
+    return 0 if (not summary["invalidated_by_infra"] and acc >= args.threshold) else 1
 
 
 if __name__ == "__main__":

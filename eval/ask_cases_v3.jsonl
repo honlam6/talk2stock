@@ -7,11 +7,11 @@
 {"id": "v3_07", "domain": "purchase", "text": "供应商采购净额排行", "expect_tool": "report_party_rank", "alt_tools": ["sql_query", "query_bills"], "expect_contains_any": ["排行", "永辉", "美宜佳", "玖龙", "张记", "净额"]}
 {"id": "v3_08", "domain": "purchase", "text": "上次可乐跟谁买的", "expect_tool": "search_history", "alt_tools": ["query_bills", "stock_trace", "sql_query"], "expect_contains_any": ["可乐", "可口可乐", "美宜佳", "采购", "历史", "单"]}
 {"id": "v3_09", "domain": "purchase", "text": "华南原料厂未结清采购款有哪些", "expect_tool": "unpaid_bills", "alt_tools": ["debts", "party_statement"], "expect_contains_any": ["欠款", "未结", "0", "元", "没有", "无", "永辉", "玖龙"]}
-{"id": "v3_10", "domain": "purchase", "text": "查一下最近的采购单据", "expect_tool": "query_bills", "alt_tools": ["recent_bills", "purchase_orders", "sales_orders", "sql_query"], "expect_contains_any": ["单", "元", "永辉", "采购", "销售"]}
+{"id": "v3_10", "domain": "purchase", "text": "查一下最近的采购单据", "expect_tool": "recent_bills", "alt_tools": ["query_bills", "purchase_orders", "sales_orders", "sql_query"], "expect_contains_any": ["单", "元", "永辉", "采购", "销售"]}
 {"id": "v3_11", "domain": "sales", "text": "查未发货的销售订单", "expect_tool": "sales_orders", "alt_tools": ["order_fulfillment", "query_bills", "sql_query"], "expect_contains_any": ["销售订单", "订单", "0", "没有", "无"]}
 {"id": "v3_12", "domain": "sales", "text": "销售订单履约进度", "expect_tool": "order_fulfillment", "alt_tools": ["purchase_orders", "sales_orders", "sql_query"], "expect_contains_any": ["订单", "履约", "入库", "出库", "0", "没有", "未找到", "无"]}
 {"id": "v3_13", "domain": "sales", "text": "给永辉超市下销售订单 100 瓶可乐", "expect_tool": "draft_sales_order", "alt_tools": ["draft_order"], "expect_contains_any": ["草稿", "销售", "零售", "确认", "客户", "请提供", "缺少"]}
-{"id": "v3_14", "domain": "sales", "text": "按销售订单 XSDD001 转销售出库", "expect_tool": "draft_sales_order", "alt_tools": ["draft_order"], "expect_contains_any": ["草稿", "销售", "零售", "确认", "客户", "请提供", "缺少"]}
+{"id": "v3_14", "domain": "sales", "text": "按销售订单 XSDD001 转销售出库", "expect_tool": "draft_order_to_bill", "alt_tools": ["sales_orders", "order_fulfillment"], "expect_contains_any": ["草稿", "销售", "零售", "确认", "客户", "请提供", "缺少"]}
 {"id": "v3_15", "domain": "sales", "text": "大客户销售排行榜", "expect_tool": "report_party_rank", "alt_tools": ["sql_query", "query_bills"], "expect_contains_any": ["排行", "永辉", "美宜佳", "玖龙", "张记", "净额"]}
 {"id": "v3_16", "domain": "sales", "text": "今天卖了多少钱", "expect_tool": "today_stats", "alt_tools": ["month_stats", "query_bills"], "expect_contains_any": ["今天", "今日", "采购", "销售", "0", "元"]}
 {"id": "v3_17", "domain": "sales", "text": "本月销售额多少", "expect_tool": "month_stats", "alt_tools": ["today_stats", "report_profit"], "expect_contains_any": ["本月", "采购", "销售", "元"]}

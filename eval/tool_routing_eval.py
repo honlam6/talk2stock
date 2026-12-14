@@ -20,7 +20,7 @@ from core import perms as permsmod  # noqa: E402
 from core import tools as toolsmod  # noqa: E402
 
 
-def evaluate():
+def evaluate(out_path=None, json_path=None, tag=""):
     toolsmod.ensure_loaded()
     v3_path = os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl")
     with open(v3_path, encoding="utf-8") as f:
@@ -52,7 +52,8 @@ def evaluate():
 
     out_dir = os.path.join(REPO_ROOT, "eval", "results")
     os.makedirs(out_dir, exist_ok=True)
-    md_path = os.path.join(out_dir, "tool-routing.md")
+    md_path = out_path or os.path.join(out_dir, ("tool-routing-%s.md" % tag) if tag else "tool-routing.md")
+    json_path = json_path or (os.path.join(out_dir, ("tool-routing-%s.json" % tag)) if tag else "")
     lines = [
         "# Omni v5 工具路由纯 BM25 离线评测报告（D1）",
         f"- 注册工具总数：{len(toolsmod.REGISTRY.all_specs())}",
@@ -69,6 +70,13 @@ def evaluate():
             lines.append(f"- `{m['id']}` 期望 `{m['expect']}`：{m['text']}（实际返回：{', '.join(m['got'])}）")
     with open(md_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+    if json_path:
+        os.makedirs(os.path.dirname(os.path.abspath(json_path)), exist_ok=True)
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump({"recall": hits / max(n, 1), "hits": hits, "total": n,
+                       "avg_injected": avg_inj, "min_injected": min_inj,
+                       "max_injected": max_inj, "misses": misses,
+                       "cases": "eval/ask_cases_v3.jsonl"}, f, ensure_ascii=False, indent=2)
 
     print(
         f"[Tool Routing Eval] recall={hits}/{n} ({recall*100:.1f}%), "
@@ -81,4 +89,10 @@ def evaluate():
 
 
 if __name__ == "__main__":
-    sys.exit(evaluate())
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="", help="Markdown 输出路径")
+    ap.add_argument("--json-out", default="", help="JSON 指标输出路径")
+    ap.add_argument("--tag", default="", help="输出文件名后缀（如 v6）")
+    args = ap.parse_args()
+    sys.exit(evaluate(out_path=args.out or None, json_path=args.json_out or None, tag=args.tag))

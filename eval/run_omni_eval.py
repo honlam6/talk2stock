@@ -62,18 +62,27 @@ def run_offline():
     assert bm25_hits / len(v3) >= 0.98, f"BM25 recall too low: {bm25_hits}/{len(v3)}"
 
     # 3. multi_domain_cases (30) 规划验证
-    multi = _load_jsonl(os.path.join(REPO_ROOT, "eval", "multi_domain_cases.jsonl"))
-    plan_hits = 0
-    for row in multi:
-        pl = agentsmod.plan_task(row["text"])
-        if pl and pl.get("multi_domain") and all(d in pl["domains"] for d in row["expect_domains"]):
-            plan_hits += 1
-    assert plan_hits == len(multi), f"Multi-domain planner miss: {plan_hits}/{len(multi)}"
+    multi = _load_jsonl(os.path.join(REPO_ROOT, "eval", "fixtures", "multi_domain_v5_legacy.jsonl"))
+    multi_v6 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "multi_domain_cases_v6.jsonl"))
+    assert len(multi_v6) == 30, f"v6 multi-domain set must be 30 rows, got {len(multi_v6)}"
+    assert len({r["text"] for r in multi_v6}) == 30, "v6 multi-domain set has duplicate tasks"
+    assert sum(1 for r in multi_v6 if r.get("negative")) >= 3, "v6 set needs >=3 conditional negatives"
+
+    def _plan_hits(rows):
+        return sum(1 for row in rows
+                   if (lambda pl: pl and pl.get("multi_domain")
+                       and all(d in pl["domains"] for d in row["expect_domains"]))
+                   (agentsmod.plan_task(row["text"])))
+
+    plan_hits = _plan_hits(multi)
+    plan_hits_v6 = _plan_hits(multi_v6)
+    assert plan_hits == len(multi), f"Legacy multi-domain planner miss: {plan_hits}/{len(multi)}"
+    assert plan_hits_v6 == len(multi_v6), f"v6 multi-domain planner miss: {plan_hits_v6}/{len(multi_v6)}"
 
     print(
         f"[OK] offline omni eval: tools={len(specs)}, write_cases={total_write_cases}, "
         f"bm25={bm25_hits}/{len(v3)} ({bm25_hits/len(v3)*100:.1f}%), "
-        f"multi_plan={plan_hits}/{len(multi)}"
+        f"multi_plan={plan_hits}/{len(multi)} legacy + {plan_hits_v6}/{len(multi_v6)} v6"
     )
     return 0
 
@@ -114,7 +123,7 @@ def _cleanup_master(erp, entity, rid):
         pass
 
 
-def run_live_erp():
+def run_live_erp(tag=""):
     erp = erpmod.get_client(force=True)
     toolsmod.ensure_loaded()
     tctx = toolsmod.ToolContext(erp=erp, perm_ctx=permsmod.PermissionContext(login="jsh", role="admin"))
@@ -283,7 +292,8 @@ def run_live_erp():
 
     out_dir = os.path.join(REPO_ROOT, "eval", "results")
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "omni-live-erp.md"), "w", encoding="utf-8") as f:
+    live_tag = ("-" + tag) if tag else ""
+    with open(os.path.join(out_dir, f"omni-live-erp{live_tag}.md"), "w", encoding="utf-8") as f:
         f.write("\n".join([
             "# Omni v5 真 ERP 实盘探针报告",
             f"- L0 只读新工具：{ro_ok}/{len(ro_checks)} OK（失败：{ro_fail or '无'}）",
@@ -296,7 +306,7 @@ def run_live_erp():
     return 1 if (ro_fail or bill_fail or fin_fail or m_fail) else 0
 
 
-def run_live_llm(limit=16, llm_base="", llm_model="", llm_key=""):
+def run_live_llm(limit=16, llm_base="", llm_model="", llm_key="", sleep_sec=0.0, tag=""):
     erp = erpmod.get_client(force=True)
     all_v3 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl"))
     # 按 8 大业务域均匀抽取（每域取 2 条，避免全挤在前面 1-2 个域）
@@ -371,6 +381,8 @@ def run_live_llm(limit=16, llm_base="", llm_model="", llm_key=""):
                     "latency_ms": int((time.time() - t0) * 1000), "tokens": 0, "error": str(e)[:150],
                 }
             results.append(item)
+            if sleep_sec > 0 and i < len(batch):
+                time.sleep(sleep_sec)
             print(f"  [{i}/{len(batch)}] {item['id']} ({item['domain']}) ok={item['ok']} grounded={item['grounded']} {item['latency_ms']}ms tools={item.get('tools_used',[])}", flush=True)
     finally:
         cfgmod.active_profile = orig_active
@@ -386,7 +398,7 @@ def run_live_llm(limit=16, llm_base="", llm_model="", llm_key=""):
 
     out_dir = os.path.join(REPO_ROOT, "eval", "results")
     os.makedirs(out_dir, exist_ok=True)
-    report_path = os.path.join(out_dir, "omni-live-eval.md")
+    report_path = os.path.join(out_dir, f"omni-live-eval{('-' + tag) if tag else ''}.md")
     lines = [
         "# Omni v5 Live LLM 实测报告",
         f"- 测试模型：`{model_used}`",
@@ -420,6 +432,8 @@ if __name__ == "__main__":
     ap.add_argument("--live-erp", action="store_true")
     ap.add_argument("--live-llm", action="store_true")
     ap.add_argument("--limit", type=int, default=16)
+    ap.add_argument("--sleep", type=float, default=0.0, help="live-llm 每条之间的节流秒数")
+    ap.add_argument("--tag", default="", help="输出文件名后缀（如 v6）")
     ap.add_argument("--llm-base", default="")
     ap.add_argument("--llm-model", default="")
     ap.add_argument("--llm-key", default="")
