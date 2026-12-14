@@ -411,3 +411,89 @@ class TestWp4M1Router(unittest.TestCase):
         self.assertEqual(m_chat.call_count, 1)
         self.assertEqual(len(res["meta"].get("escalations") or []), 1)
         self.assertEqual(res["meta"].get("escalated_from"), "inventory")
+
+
+class TestWp4M2Profiles(unittest.TestCase):
+    """WP-4 / M2：profiles 对齐 ADR-16、WP-2 工具域与 analytics/system 专家。"""
+
+    def setUp(self):
+        toolsmod.ensure_loaded()
+        self.cfg = {
+            "enabled": True,
+            "write_levels": ["L1", "L2", "L3"],
+            "allow_l3_admin": True,
+            "domains": ["core", "purchase", "sales", "retail", "inventory",
+                        "finance", "master", "report", "workflow", "analytics", "system"],
+            "max_tools_injected": 16,
+        }
+        self.adm = permsmod.PermissionContext(login="admin", role="admin")
+
+    def test_all_write_tools_registered_and_not_cross_domain(self):
+        from core.agents.profiles import validate_profiles
+        self.assertEqual(validate_profiles(toolsmod.REGISTRY), [])
+        for dom, prof in DOMAIN_PROFILES.items():
+            if dom == "retail":
+                continue
+            for name in prof.get("write_tools") or set():
+                sp = toolsmod.REGISTRY.get(name)
+                self.assertIsNotNone(sp, f"{dom} 写工具未注册：{name}")
+                self.assertFalse(sp.read_only, f"{dom} 的 {name} 不能是只读工具")
+                self.assertIn(sp.risk, ("L1", "L2", "L3"))
+                self.assertTrue(dom in sp.domains or (set(prof.get("domains") or []) & set(sp.domains)),
+                                f"{dom} 越界写工具 {name} -> {sp.domains}")
+        # 每个专家域在 Mode A 注入时都只暴露本域写工具
+        for dom, prof in DOMAIN_PROFILES.items():
+            if dom == "retail":
+                continue
+            specs = toolsmod.REGISTRY.for_domain(
+                dom, perm_ctx=self.adm, omni_cfg=self.cfg,
+                include_writes=True, include_escape=True,
+            )
+            specs = agentsmod._filter_domain_specs(specs, prof)
+            writes = {s.name for s in specs if not s.read_only}
+            self.assertTrue(writes <= set(prof.get("write_tools") or set()),
+                            f"{dom} 暴露了越界写工具：{writes - set(prof.get('write_tools') or set())}")
+
+    def test_profiles_remove_fabrication_rules_and_follow_adr16(self):
+        blob = "\n".join(
+            "\n".join(prof.get("rules") or [])
+            for prof in DOMAIN_PROFILES.values()
+        )
+        for banned in ("首个供应商", "随便选", "随便挑", "欠款不足", "强行起草", "不要因欠款不足"):
+            self.assertNotIn(banned, blob)
+        self.assertIn("ClarificationRequest", blob)
+        self.assertIn("绝不静默填入", blob)
+
+    def test_analytics_profile_exists_and_mode_a_mounts_escape_tool(self):
+        self.assertIn("analytics", DOMAIN_PROFILES)
+        self.assertEqual(DOMAIN_PROFILES["analytics"]["write_tools"], set())
+        specs = toolsmod.REGISTRY.for_domain(
+            "analytics", perm_ctx=self.adm, omni_cfg=self.cfg,
+            include_writes=True, include_escape=True,
+        )
+        names = {s.name for s in specs}
+        self.assertIn("sql_query", names)
+        self.assertIn("escalate_routing", names)
+        self.assertTrue(all(s.read_only for s in specs if s.name != "escalate_routing"))
+
+        purchase_specs = toolsmod.REGISTRY.for_domain(
+            "purchase", perm_ctx=self.adm, omni_cfg=self.cfg,
+            include_writes=True, include_escape=True,
+        )
+        self.assertIn("escalate_routing", {s.name for s in purchase_specs})
+        self.assertIn("draft_purchase_order", {s.name for s in purchase_specs})
+        self.assertNotIn("draft_finance", {s.name for s in purchase_specs})
+
+    def test_restricted_member_has_no_free_sql_in_analytics(self):
+        member = permsmod.PermissionContext(
+            login="m", role="member", depot_flag=True, customer_flag=True,
+            allowed_depots={1}, allowed_customers={20}, degraded=False,
+        )
+        specs = toolsmod.REGISTRY.for_domain(
+            "analytics", perm_ctx=member, omni_cfg=self.cfg,
+            include_writes=False, include_escape=True,
+        )
+        names = {s.name for s in specs}
+        self.assertNotIn("sql_query", names)
+        self.assertNotIn("db_schema", names)
+        self.assertIn("escalate_routing", names)
