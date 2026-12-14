@@ -23,9 +23,14 @@ restore_live_cfg() {
 trap restore_live_cfg EXIT
 
 MODE="${1:-}"
-LLM_BASE="${T2S_LLM_BASE:-http://127.0.0.1:3065/v1}"
-LLM_MODEL="${T2S_LLM_MODEL:-hy4flash}"
+# 默认走标准 OpenAI 兼容的 OpenRouter（用户指令：不再用本机自建网关跑评测）。
+# Key 依次取：T2S_LLM_KEY → app/.env 的 T2S_KEY_OPENROUTER_FREE；模型可用 T2S_LLM_MODEL 覆盖。
+LLM_BASE="${T2S_LLM_BASE:-https://openrouter.ai/api/v1}"
+LLM_MODEL="${T2S_LLM_MODEL:-deepseek/deepseek-v4.1-flash-1214}"
 LLM_KEY="${T2S_LLM_KEY:-}"
+if [[ -z "$LLM_KEY" && -f app/.env ]]; then
+  LLM_KEY="$(grep '^T2S_KEY_OPENROUTER_FREE=' app/.env | cut -d= -f2- || true)"
+fi
 SLEEP="${T2S_EVAL_SLEEP:-1}"
 STAMP="$(date +%Y%m%d)"
 SERIAL=(--workers 1 --sleep "$SLEEP")
