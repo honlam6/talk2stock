@@ -55,6 +55,15 @@
 
     function say(msg) { live.textContent = msg || ''; }
 
+    var actionsEl = null;      // 当前槽位的操作条（编辑时只局部刷新，避免输入失焦）
+    function refreshActions() {
+      var s = store.slot();
+      if (!s || !actionsEl || !actionsEl.parentNode) { return; }
+      var next = renderActions(s);
+      actionsEl.parentNode.replaceChild(next, actionsEl);
+      actionsEl = next;
+    }
+
     function render() {
       body.innerHTML = '';
       var slots = store.slots();
@@ -100,7 +109,8 @@
       if (s.conflicts && s.conflicts.length) { wrap.appendChild(renderConflicts(s)); }
       if (s.error && !s.obsolete) { wrap.appendChild(h('p', {class: 'ae-error', role: 'alert', text: s.error})); }
       if (s.partial_failures && s.partial_failures.length) { wrap.appendChild(renderRetry(s)); }
-      wrap.appendChild(renderActions(s));
+      actionsEl = renderActions(s);
+      wrap.appendChild(actionsEl);
       return wrap;
     }
 
@@ -322,7 +332,10 @@
       }).catch(function (e) { store.markFailed(i, e && e.message); render(); });
     }
 
-    var unsub = store.subscribe(function () { /* 状态变更由调用方决定是否重绘 */ });
+    var unsub = store.subscribe(function (evt) {
+      /* 输入类事件只刷新操作条（按钮可用态/确认码），不整块重绘，避免打断输入与光标 */
+      if (evt === 'edit' || evt === 'edit:item' || evt === 'confirm:code') { refreshActions(); }
+    });
     render();
 
     return {
