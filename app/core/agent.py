@@ -474,7 +474,14 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
     # ADR-22：双协议决策（原生 tools 优先，失败自动无缝回落手写 JSON 循环）
     nt_mode = str(native_tools or "off").lower()
     has_schemas = bool(tools) and all(isinstance(t.get("args_schema"), dict) for t in tools.values())
-    if nt_mode in ("auto", "on") and has_schemas and prompt_template is None:
+    # 档案必须真的具备端点与模型名才谈得上「原生 tools」；否则（mock 档案 / 配置缺失）
+    # auto 模式回落手写 JSON 循环，on 模式给明确错误，绝不抛裸 KeyError。
+    native_capable = bool(prof.get("base_url")) and bool(prof.get("model"))
+    if nt_mode == "on" and not native_capable:
+        return _runtime_failure(
+            "LLM_PROFILE_INVALID", "当前模型档案缺少 base_url/model，无法使用原生 tools 协议",
+            [], _zero_tokens(), time.time(), [], prof, protocol="native_tools")
+    if nt_mode in ("auto", "on") and has_schemas and prompt_template is None and native_capable:
         try:
             return _run_agent_native(
                 goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
