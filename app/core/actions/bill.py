@@ -180,7 +180,293 @@ def resolve_bill_create(payload, erp=None):
     )
 
 
+# --------------------------------------------------------------------------
+# K4 · 结构化 header_ops + item_ops 行级编辑与确定性重算
+# --------------------------------------------------------------------------
+_ROW_FIELD_ALIASES = {
+    "qty": "operNumber", "oper_number": "operNumber", "number": "operNumber",
+    "price": "unitPrice", "unit_price": "unitPrice",
+    "material_id": "materialId", "m_type": "mType", "bar_code": "barCode",
+    "depot_id": "depotId", "another_depot_id": "anotherDepotId",
+    "sn_list": "snList", "batch_number": "batchNumber",
+}
+_ROW_DIFF_FIELDS = ("name", "materialId", "barCode", "unit", "operNumber", "unitPrice",
+                    "allPrice", "depotId", "anotherDepotId", "mType", "remark")
+_MONEY_HEADER_FIELDS = ("payAmount", "deposit", "payType", "discount", "discountMoney",
+                        "discountLastMoney", "totalPrice", "changeAmount")
+_NO_DISCOUNT_BIZ = ("other_in", "other_out", "allocation_out", "assemble", "disassemble")
+
+
+def _biz_from_head(head):
+    """由表头 type/subType 反查 biz（重算符号规则依赖）。"""
+    t = str((head or {}).get("type") or "")
+    st = str((head or {}).get("subType") or (head or {}).get("sub_type") or "")
+    for biz, spec in BILL_TYPES_EXTENDED.items():
+        if spec[0] == t and spec[1] == st:
+            return biz
+    return ""
+
+
+def _row_id(row):
+    return str((row or {}).get("id") or "")
+
+
+def _normalize_header_ops(header_ops):
+    """支持 [{field, value}] / [{field, to}] / {field: value} 三种写法。"""
+    out = []
+    if isinstance(header_ops, dict):
+        for f, v in header_ops.items():
+            out.append({"field": str(f), "value": v})
+    elif isinstance(header_ops, (list, tuple)):
+        for op in header_ops:
+            if not isinstance(op, dict):
+                continue
+            field = str(op.get("field") or op.get("name") or "").strip()
+            if not field:
+                continue
+            val = op.get("value") if "value" in op else op.get("to", op.get("after"))
+            out.append({"field": field, "value": val})
+    return out
+
+
+def _normalize_item_ops(item_ops):
+    """规范化 item_ops；对已规范化的 ops（含 fields 子字典）保持幂等。"""
+    out = []
+    for op in (item_ops or []):
+        if not isinstance(op, dict):
+            continue
+        kind = str(op.get("op") or op.get("action") or "update").strip().lower()
+        if kind not in ("add", "update", "delete"):
+            kind = "update"
+        rid = op.get("id") if op.get("id") is not None else op.get("item_id")
+        fields = {}
+        if isinstance(op.get("fields"), dict):          # 已规范化形态（merge 重放）
+            for k, v in op["fields"].items():
+                fields[_ROW_FIELD_ALIASES.get(str(k), str(k))] = v
+        else:
+            src = op.get("row") if isinstance(op.get("row"), dict) else op
+            for k, v in src.items():
+                if k in ("op", "action", "id", "item_id", "index", "row", "fields"):
+                    continue
+                fields[_ROW_FIELD_ALIASES.get(str(k), str(k))] = v
+        out.append({"op": kind, "id": ("" if rid is None else str(rid)),
+                    "index": op.get("index"), "fields": fields})
+    return out
+
+
+def _resolve_row(row, erp, errors, warnings, idx):
+    """按 resolve_bill_create 同口径重解析 materialId / barCode / unit / depotId 并重算 allPrice。"""
+    row = dict(row or {})
+    name = str(row.get("name") or "").strip()
+    mrow = None
+    if erp is not None and name and hasattr(erp, "find_material"):
+        try:
+            mrow, mkind = erp.find_material(name)
+            if mkind == "ambiguous":
+                warnings.append(f"第{idx}行商品「{name}」有多个同名规格，请确认")
+            elif not mrow:
+                errors.append(f"第{idx}行未找到商品「{name}」")
+        except Exception as e:
+            errors.append(f"第{idx}行商品解析失败：{e}")
+    elif row.get("materialId") and erp is not None and hasattr(erp, "material_by_id"):
+        try:
+            mrow = erp.material_by_id(int(row["materialId"]))
+        except Exception:
+            mrow = None
+    if mrow:
+        row["materialId"] = mrow.get("id")
+        if not row.get("name"):
+            row["name"] = mrow.get("name")
+        req_unit = str(row.get("unit") or mrow.get("unit") or "个")
+        use_unit = mrow.get("unit") or req_unit
+        grp = erp.unit_group_by_id(mrow.get("unitId") or mrow.get("unit_id")) if hasattr(erp, "unit_group_by_id") else None
+        if grp and hasattr(erp, "unit_allowed") and erp.unit_allowed(grp, req_unit):
+            use_unit = req_unit
+        row["unit"] = use_unit
+        bc = mrow.get("barCode") or ""
+        if hasattr(erp, "material_barcode"):
+            try:
+                bc = erp.material_barcode(mrow["id"], use_unit) or bc
+            except Exception:
+                pass
+        row["barCode"] = bc
+    if not row.get("depotId") and row.get("depot") and erp is not None and hasattr(erp, "find_depot"):
+        try:
+            drow, _ = erp.find_depot(str(row.get("depot")))
+            if drow:
+                row["depotId"] = drow.get("id")
+        except Exception:
+            pass
+    qty = _num(row.get("operNumber"))
+    price = _num(row.get("unitPrice"))
+    row["operNumber"] = qty
+    row["unitPrice"] = price
+    row["allPrice"] = round(qty * price, 2)
+    rate = _num(row.get("taxRate"))
+    if rate > 0:
+        tax_inclusive = False
+        if erp is not None and hasattr(erp, "price_tax_flag"):
+            try:
+                tax_inclusive = bool(erp.price_tax_flag())
+            except Exception:
+                tax_inclusive = False
+        all_price = row["allPrice"]
+        if tax_inclusive:
+            real = round(all_price / (1 + rate / 100.0), 2)
+            row["taxMoney"] = round(real * rate / 100.0, 2)
+            row["taxLastMoney"] = all_price
+        else:
+            row["taxMoney"] = round(all_price * rate / 100.0, 2)
+            row["taxLastMoney"] = round(all_price + row["taxMoney"], 2)
+        row["taxRate"] = rate
+    return row
+
+
+def _recompute_head(head, rows, biz, warnings=None):
+    """按 BILL_TYPES_EXTENDED 方向符号重算 totalPrice / discountLastMoney / changeAmount。"""
+    head = dict(head or {})
+    spec = BILL_TYPES_EXTENDED.get(biz)
+    if not spec:
+        return head
+    _t, _st, _pt, _dir, neg_total, neg_change, has_acc = spec
+    if biz in ("assemble", "disassemble"):
+        total = round(sum(_num(r.get("allPrice")) for r in rows), 2)
+    else:
+        total = round(sum(
+            _num(r.get("taxLastMoney")) if r.get("taxLastMoney") is not None else _num(r.get("allPrice"))
+            for r in rows), 2)
+    old_total = head.get("totalPrice")
+    head["totalPrice"] = -abs(total) if neg_total else abs(total)
+    head["discountLastMoney"] = 0 if biz in _NO_DISCOUNT_BIZ else abs(total)
+    if has_acc:
+        pay_type = str(head.get("payType") or "")
+        if biz in ("purchase_order", "sale_order"):
+            deposit = _num(head.get("deposit"))
+            change = round(deposit, 2) if deposit else abs(_num(head.get("changeAmount")))
+        elif head.get("payAmount") not in (None, ""):
+            change = round(_num(head.get("payAmount")), 2)
+        elif pay_type in ("记账", "挂账", "赊账"):
+            change = 0.0
+        else:
+            change = total
+    else:
+        change = 0.0
+    head["changeAmount"] = -abs(change) if neg_change else abs(change)
+    if warnings is not None and old_total is not None and _num(old_total) != _num(head["totalPrice"]):
+        warnings.append(f"表头 totalPrice 已按明细重算：{old_total} → {head['totalPrice']}")
+    return head
+
+
+def _fulfilled_map(number, biz, erp):
+    """订单已下游履约数量 {material_id_or_name: qty}（用于部分履约订单改数量校验）。"""
+    down = {"purchase_order": "采购", "sale_order": "销售"}.get(biz, "")
+    if not down or erp is None:
+        return {}
+    if hasattr(erp, "order_fulfilled_map"):
+        try:
+            return erp.order_fulfilled_map(number, down) or {}
+        except Exception:
+            return {}
+    try:
+        from .. import dbread as dbmod
+        from .. import ledger as ledgermod
+        sql = (
+            "SELECT di.material_id, m.name AS material, SUM(IFNULL(di.oper_number,0)) AS done_qty "
+            "FROM jsh_depot_head h JOIN jsh_depot_item di ON di.header_id=h.id "
+            "AND IFNULL(di.delete_flag,'0')!='1' LEFT JOIN jsh_material m ON m.id=di.material_id "
+            f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.tenant_id={ledgermod.tenant_subquery()} "
+            f"AND h.sub_type='{down}' AND h.link_number='{number}' GROUP BY di.material_id, m.name"
+        )
+        out = {}
+        for r in dbmod._run(sql, limit=200)["rows"]:
+            key = r.get("material_id") or r.get("material")
+            out[str(key)] = _num(r.get("done_qty"))
+        return out
+    except Exception:
+        return {}
+
+
+def apply_ops_to_state(head, items, header_ops=None, item_ops=None, erp=None):
+    """把结构化 header_ops + item_ops 应用到给定状态并确定性重算。
+
+    返回 {"head", "rows", "errors", "warnings", "diff", "header_ops", "item_ops"}。
+    """
+    base_head = dict(head or {})
+    base_items = [dict(r) for r in (items or []) if isinstance(r, dict)]
+    h_ops = _normalize_header_ops(header_ops)
+    i_ops = _normalize_item_ops(item_ops)
+    errors, warnings, diff = [], [], []
+
+    after = dict(base_head)
+    for op in h_ops:
+        f = op["field"]
+        before_v = after.get(f)
+        after[f] = op["value"]
+        if before_v != op["value"]:
+            diff.append({"field": f, "before": before_v, "after": op["value"]})
+
+    rows = [dict(r) for r in base_items]
+    for n, op in enumerate(i_ops, 1):
+        kind, rid, fields = op["op"], op["id"], op["fields"]
+        if kind == "add":
+            new_row = dict(fields)
+            if not str(new_row.get("name") or "").strip():
+                errors.append(f"item_ops 第{n}条新增行缺少商品名称")
+            rows.append(_resolve_row(new_row, erp, errors, warnings, len(rows) + 1))
+            continue
+        hit = None
+        if rid:
+            hit = next((r for r in rows if _row_id(r) == rid), None)
+        elif op.get("index") is not None:
+            try:
+                hit = rows[int(op["index"])]
+            except (IndexError, ValueError, TypeError):
+                hit = None
+        if hit is None:
+            errors.append(f"item_ops 第{n}条未找到明细行 id={rid or op.get('index')}")
+            continue
+        if kind == "delete":
+            rows = [r for r in rows if r is not hit]
+            diff.append({"field": f"items[id={rid}].deleted", "before": True, "after": False})
+            continue
+        before_row = dict(hit)
+        hit.update(fields)
+        idx = rows.index(hit) + 1
+        resolved = _resolve_row(hit, erp, errors, warnings, idx)
+        rows[rows.index(hit)] = resolved
+        for f in _ROW_DIFF_FIELDS:
+            if before_row.get(f) != resolved.get(f):
+                diff.append({"field": f"items[{idx - 1}].{f}", "before": before_row.get(f),
+                             "after": resolved.get(f)})
+
+    if not rows:
+        errors.append("至少需要一项商品明细（不能把明细行全部删空）")
+    biz = _biz_from_head(base_head)
+    for idx, r in enumerate(rows, 1):
+        if biz == "stocktake":
+            if _num(r.get("operNumber")) < 0:
+                errors.append(f"第{idx}行实盘数量不能为负")
+        else:
+            if _num(r.get("operNumber")) <= 0:
+                errors.append(f"第{idx}行数量必须大于 0")
+        if _num(r.get("unitPrice")) < 0:
+            errors.append(f"第{idx}行单价不能为负")
+
+    money_touched = bool(i_ops) or any(op["field"] in _MONEY_HEADER_FIELDS for op in h_ops)
+    if money_touched and biz:
+        after = _recompute_head(after, rows, biz, warnings)
+
+    return {"head": after, "rows": rows, "errors": errors, "warnings": warnings,
+            "diff": diff, "header_ops": h_ops, "item_ops": i_ops, "biz": biz}
+
+
 def resolve_bill_update(payload, erp=None):
+    """L2 改单：支持结构化 header_ops + item_ops（绑定 depot_item.id）与确定性重算。
+
+    - 未审核（status='0'）：表头 + 行明细全量重解析与重算，生成表头/行级 diff；
+    - 已审核（status='1'）：硬拦截并返回双路径引导（反审核后改 / 红冲重开）；
+    - 已完成（status='2'）：禁止直接改单；部分履约（status='3'）：校验新数量 ≥ 已履约数。
+    """
     erp = erp or get_client()
     p = dict(payload or {})
     number = str(p.get("number") or "").strip()
@@ -198,11 +484,65 @@ def resolve_bill_update(payload, erp=None):
             errors=[res.get("message") or f"未找到单据 {number}"],
         )
     head = detail["head"]
-    if str(head.get("status") or "") != "0":
-        return make_action_draft(
+    base_items = [dict(r) for r in (detail.get("items") or []) if isinstance(r, dict)]
+    status = str(head.get("status") or "")
+    biz = _biz_from_head(head)
+
+    if status != "0":
+        alternatives = [
+            {"path": "A", "action": "bill.unaudit",
+             "desc": "先起草反审核（L2）→ 确认后再修改 → 再审核"},
+            {"path": "B", "action": "reverse",
+             "desc": "生成红冲冲销单（reverse.py）+ 重开正确新单"},
+        ]
+        if status == "2":
+            msg = f"单据 {number} 已完成（status=2），禁止直接改单，请用红冲冲销后重开"
+        elif status == "3":
+            msg = f"单据 {number} 部分履约（status=3），不能直接修改，请先反审核或改用红冲"
+        else:
+            msg = f"单据 {number} 状态为 {status}（非未审核），不能直接修改，请先反审核或改用红冲"
+        errors = [msg]
+        if status == "3" and p.get("item_ops"):
+            # 部分履约订单：即便先反审核，新数量也不得小于已下游履约数量（提前校验）
+            st = apply_ops_to_state(head, base_items, p.get("header_ops"), p.get("item_ops"), erp=erp)
+            errors.extend(st["errors"])
+            done = _fulfilled_map(number, biz, erp)
+            for idx, r in enumerate(st["rows"], 1):
+                key = str(r.get("materialId") or r.get("name") or "")
+                if key in done and _num(r.get("operNumber")) < done[key]:
+                    errors.append(f"第{idx}行新数量 {_num(r.get('operNumber'))} 小于已履约数量 {done[key]}")
+        act = make_action_draft(
             "bill.update", "workflow", "L2", f"修改单据 {number}", p, before=head, reason=reason,
-            errors=[f"单据 {number} 状态为 {head.get('status')}（非未审核），不能直接修改，请先反审核或改用红冲"],
+            errors=errors,
         )
+        act["alternatives"] = alternatives
+        return act
+
+    header_ops = p.get("header_ops")
+    item_ops = p.get("item_ops")
+    if header_ops or item_ops:
+        st = apply_ops_to_state(head, base_items, header_ops, item_ops, erp=erp)
+        errors, warnings, diff = list(st["errors"]), list(st["warnings"]), list(st["diff"])
+        new_payload = {
+            "head_id": head.get("id"),
+            "number": number,
+            "info": st["head"],
+            "rows": st["rows"],
+            "header_ops": st["header_ops"],
+            "item_ops": st["item_ops"],
+        }
+        act = make_action_draft(
+            "bill.update", "workflow", "L2", f"修改单据 {number}", new_payload,
+            target={"head_id": head.get("id"), "number": number},
+            before=bill_before_snapshot(head), diff=diff, reason=reason,
+            summary=f"修改未审核单据 {number}（{len(diff)} 项变更）",
+            warnings=warnings, errors=errors,
+        )
+        act["ops"] = {"header_ops": st["header_ops"], "item_ops": st["item_ops"],
+                      "base_head": dict(head), "base_items": base_items}
+        return act
+
+    # —— 兼容旧路径：changes + 整表 items 透传（行为与 v5 完全一致）——
     changes = dict(p.get("changes") or {})
     after = dict(head, **changes)
     diff = compute_diff(head, after, fields=list(changes.keys()))
@@ -217,13 +557,16 @@ def resolve_bill_update(payload, erp=None):
         "info": after,
         "rows": p.get("items") or detail.get("items") or [],
     }
-    return make_action_draft(
+    act = make_action_draft(
         "bill.update", "workflow", "L2", f"修改单据 {number}", new_payload,
         target={"head_id": head.get("id"), "number": number},
         before=bill_before_snapshot(head),
         diff=diff, reason=reason,
         summary=f"修改未审核单据 {number}（{len(diff)} 项变更）",
     )
+    act["ops"] = {"header_ops": _normalize_header_ops(changes), "item_ops": [],
+                  "base_head": dict(head), "base_items": base_items}
+    return act
 
 
 def execute_bill_action(action, erp):

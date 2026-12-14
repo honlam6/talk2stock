@@ -9,6 +9,7 @@ from .base import (
     apply_batch_escalation,
     clarify_if_missing,
     is_clarification,
+    merge_concurrent_ops,
     patch_action,
     snapshot_hash,
     validate_action_draft,

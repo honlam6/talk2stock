@@ -533,3 +533,148 @@ def patch_action(action_draft, edits, erp=None, omni_cfg=None):
                                              new_act.get("payload") or {})
     new_act["before_hash"] = snapshot_hash(new_act.get("before"))
     return new_act
+
+
+# --------------------------------------------------------------------------
+# K4 · merge_concurrent_ops（乐观锁冲突真行级合并，spec/editing-and-edge-cases.md §3）
+# --------------------------------------------------------------------------
+def _split_live(live_before):
+    if isinstance(live_before, dict) and ("head" in live_before or "items" in live_before):
+        head = live_before.get("head") or {}
+        items = [dict(r) for r in (live_before.get("items") or []) if isinstance(r, dict)]
+        return dict(head), items
+    return dict(live_before or {}), []
+
+
+def _row_id(row):
+    return str((row or {}).get("id") or "")
+
+
+def _concurrent_changes(base_head, base_items, live_head, live_items, skip_fields=("id", "updateTime")):
+    """他人改动（base → live）：表头字段级 + 明细行级（含新增/删除）。"""
+    out = []
+    for f in sorted(set(base_head) | set(live_head)):
+        if f in skip_fields:
+            continue
+        if base_head.get(f) != live_head.get(f):
+            out.append({"target": "header", "field": f,
+                        "base": base_head.get(f), "live_by_other": live_head.get(f)})
+    base_by_id = {_row_id(r): r for r in base_items}
+    live_by_id = {_row_id(r): r for r in live_items}
+    for rid, brow in base_by_id.items():
+        lrow = live_by_id.get(rid)
+        if lrow is None:
+            out.append({"target": f"item:{rid}", "field": "_deleted",
+                        "base": brow, "live_by_other": None})
+            continue
+        for f in sorted(set(brow) | set(lrow)):
+            if f == "id":
+                continue
+            if brow.get(f) != lrow.get(f):
+                out.append({"target": f"item:{rid}", "field": f,
+                            "base": brow.get(f), "live_by_other": lrow.get(f)})
+    for rid, lrow in live_by_id.items():
+        if rid not in base_by_id:
+            out.append({"target": f"item:{rid}", "field": "_added", "base": None, "live_by_other": lrow})
+    return out
+
+
+def _your_changes(ops, base_head, base_items):
+    """我方意图（base → 你的补丁），用于三方对照。"""
+    out = []
+    base_by_id = {_row_id(r): r for r in base_items}
+    for op in (ops.get("header_ops") or []):
+        f = op.get("field")
+        out.append({"target": "header", "field": f,
+                    "base": base_head.get(f), "yours": op.get("value")})
+    for op in (ops.get("item_ops") or []):
+        rid = str(op.get("id") or "")
+        brow = base_by_id.get(rid, {})
+        if op.get("op") == "delete":
+            out.append({"target": f"item:{rid}", "field": "_deleted", "base": brow, "yours": None})
+            continue
+        if op.get("op") == "add":
+            out.append({"target": "item:new", "field": "_added", "base": None,
+                        "yours": op.get("fields") or {}})
+            continue
+        for f, v in (op.get("fields") or {}).items():
+            out.append({"target": f"item:{rid}", "field": f, "base": brow.get(f), "yours": v})
+    return out
+
+
+def merge_concurrent_ops(action, live_before):
+    """并发冲突真行级合并。
+
+    - 目标已被他人删除 / 已审核 / 已完成 → `obsolete`（ok=False）；
+    - 他人改的是**不同字段/不同行** → 在 live 上精确重放我方 ops，`auto_merged_disjoint`；
+    - 他人改了**同一表头字段或同一行 item_id**（或删了我正在改的行）→ `conflict_requires_choice`
+      返回三方对照 `conflicts[{target, field, base, live_by_other, yours}]`，**严禁静默覆写**。
+    """
+    kind = str((action or {}).get("kind") or "")
+    ops = dict((action or {}).get("ops") or {})
+    live_head, live_items = _split_live(live_before)
+    if not live_head and not live_items:
+        return {"ok": False, "obsolete": True, "merge_status": "obsolete",
+                "message": "目标单据已被其他人删除或不可查，当前修改已失效"}
+
+    status = str(live_head.get("status") or "")
+    if status and status != "0":
+        return {"ok": False, "obsolete": True, "merge_status": "obsolete",
+                "message": f"目标单据已被其他人审核/结案（status={status}），当前修改已失效"}
+
+    base_head = dict(ops.get("base_head") or (action or {}).get("before") or {})
+    base_items = [dict(r) for r in (ops.get("base_items") or []) if isinstance(r, dict)]
+    concurrent = _concurrent_changes(base_head, base_items, live_head, live_items)
+    yours = _your_changes(ops, base_head, base_items)
+
+    our_header_fields = {str(op.get("field")) for op in (ops.get("header_ops") or [])}
+    our_row_ids = {str(op.get("id")) for op in (ops.get("item_ops") or []) if op.get("id")}
+
+    yours_by_target = {}
+    for y in yours:
+        yours_by_target.setdefault((y["target"], y["field"]), y["yours"])
+
+    conflicts = []
+    for c in concurrent:
+        tgt, f = c["target"], c["field"]
+        if tgt == "header":
+            if f in our_header_fields:
+                conflicts.append({"target": tgt, "field": f, "base": c["base"],
+                                  "live_by_other": c["live_by_other"],
+                                  "yours": yours_by_target.get((tgt, f))})
+        elif tgt.startswith("item:"):
+            rid = tgt.split(":", 1)[1]
+            if rid in our_row_ids:
+                conflicts.append({"target": tgt, "field": f, "base": c["base"],
+                                  "live_by_other": c["live_by_other"],
+                                  "yours": yours_by_target.get((tgt, f))})
+
+    if conflicts:
+        return {"ok": True, "merge_status": "conflict_requires_choice",
+                "conflicts": conflicts, "concurrent_diff": concurrent, "your_diff": yours,
+                "merged": None,
+                "message": "他人与你修改了同一字段/同一行，必须逐项选择「保留我的 / 采纳最新」后重签"}
+
+    if kind in ("bill.update",):
+        from .bill import apply_ops_to_state as _apply
+    elif kind in ("finance.update",):
+        from .finance import apply_ops_to_state as _apply
+    else:
+        _apply = None
+
+    if _apply is None:
+        return {"ok": True, "merge_status": "no_concurrent_change" if not concurrent else "auto_merged_disjoint",
+                "conflicts": [], "concurrent_diff": concurrent, "your_diff": yours,
+                "merged": {"head": live_head, "items": live_items}}
+
+    st = _apply(live_head, live_items, ops.get("header_ops"), ops.get("item_ops"), erp=None)
+    if st["errors"]:
+        return {"ok": False, "merge_status": "conflict_requires_choice", "conflicts": [],
+                "concurrent_diff": concurrent, "your_diff": yours, "merged": None,
+                "errors": st["errors"],
+                "message": "合并后状态未通过确定性校验，需人工重新编辑"}
+    return {"ok": True,
+            "merge_status": "auto_merged_disjoint" if concurrent else "no_concurrent_change",
+            "conflicts": [], "concurrent_diff": concurrent, "your_diff": yours,
+            "merged": {"head": st["head"], "items": st["rows"], "diff": st["diff"]},
+            "warnings": st["warnings"]}

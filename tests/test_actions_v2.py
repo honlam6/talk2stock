@@ -874,5 +874,149 @@ class TestClarificationGateK3(unittest.TestCase):
         self.assertEqual(clar.get("confirm_token"), "")
 
 
+class _OpsFakeErp(object):
+    """K4 行级编辑/并发合并专用假 ERP（明细行绑定 depot_item.id）。"""
+
+    def __init__(self):
+        self.head = {
+            "id": 101, "number": "XSCK001", "status": "0", "type": "出库", "subType": "销售",
+            "totalPrice": 100, "changeAmount": 100, "discountLastMoney": 100,
+            "payType": "现收", "remark": "orig",
+        }
+        self.items = [
+            {"id": 1, "materialId": 10, "name": "可乐", "unit": "瓶", "barCode": "BC10",
+             "operNumber": 10, "unitPrice": 5, "allPrice": 50, "depotId": 1},
+            {"id": 2, "materialId": 20, "name": "雪碧", "unit": "瓶", "barCode": "BC20",
+             "operNumber": 10, "unitPrice": 5, "allPrice": 50, "depotId": 1},
+        ]
+
+    def bill_detail_by_number(self, number):
+        if number != "XSCK001":
+            return None
+        return {"head": dict(self.head), "items": [dict(r) for r in self.items]}
+
+    def find_material(self, name):
+        mid = 20 if str(name) == "雪碧" else 10
+        return {"id": mid, "name": name, "unit": "瓶", "unitId": None, "barCode": f"BC{mid}"}, "exact"
+
+    def material_by_id(self, mid):
+        return {"id": mid, "name": "可乐" if int(mid) == 10 else "雪碧", "unit": "瓶",
+                "barCode": f"BC{mid}"}
+
+    def find_depot(self, name):
+        return {"id": 1, "name": name}, "exact"
+
+    def price_tax_flag(self):
+        return False
+
+
+class TestRowLevelOpsK4(unittest.TestCase):
+    """K4：header_ops + item_ops 行级增删改、确定性重算与真行级并发合并。"""
+
+    def setUp(self):
+        self.erp = _OpsFakeErp()
+
+    def _update(self, **kw):
+        payload = {"number": "XSCK001", "reason": "改单"}
+        payload.update(kw)
+        return actmod.resolve_action("bill.update", payload, erp=self.erp)
+
+    def test_item_qty_change_recomputes_row_and_header_totals(self):
+        act = self._update(item_ops=[{"op": "update", "id": 1, "qty": 20}])
+        self.assertEqual(act["errors"], [], act["errors"])
+        rows = {str(r["id"]): r for r in act["payload"]["rows"]}
+        self.assertEqual(rows["1"]["operNumber"], 20)
+        self.assertEqual(rows["1"]["allPrice"], 100.0)          # 行级重算
+        self.assertEqual(rows["2"]["allPrice"], 50.0)           # 未改行保持
+        self.assertEqual(act["payload"]["info"]["totalPrice"], 150.0)   # 表头同步重算
+        self.assertEqual(act["payload"]["info"]["changeAmount"], 150.0)
+        self.assertTrue(any(d["field"].endswith("operNumber") for d in act["diff"]))
+
+    def test_item_add_and_delete_and_empty_rows_blocked(self):
+        act = self._update(item_ops=[
+            {"op": "delete", "id": 2},
+            {"op": "add", "name": "雪碧", "qty": 4, "price": 5, "depot_id": 1},
+        ])
+        self.assertEqual(act["errors"], [], act["errors"])
+        ids = [str(r.get("id") or "") for r in act["payload"]["rows"]]
+        self.assertNotIn("2", ids)
+        self.assertEqual(len(act["payload"]["rows"]), 2)
+        self.assertEqual(act["payload"]["info"]["totalPrice"], 70.0)
+
+        empty = self._update(item_ops=[{"op": "delete", "id": 1}, {"op": "delete", "id": 2}])
+        self.assertTrue(any("至少需要一项商品明细" in e for e in empty["errors"]), empty["errors"])
+
+    def test_non_positive_qty_and_negative_price_blocked(self):
+        act = self._update(item_ops=[{"op": "update", "id": 1, "qty": 0}])
+        self.assertTrue(any("数量必须大于 0" in e for e in act["errors"]), act["errors"])
+        act2 = self._update(item_ops=[{"op": "update", "id": 1, "price": -1}])
+        self.assertTrue(any("单价不能为负" in e for e in act2["errors"]), act2["errors"])
+
+    def test_audited_bill_blocked_with_dual_path_alternatives(self):
+        self.erp.head["status"] = "1"
+        act = self._update(header_ops=[{"field": "remark", "value": "x"}])
+        self.assertTrue(any("不能直接修改" in e for e in act["errors"]), act["errors"])
+        paths = {a["path"] for a in act["alternatives"]}
+        self.assertEqual(paths, {"A", "B"})
+        self.assertTrue(any("unaudit" in a["action"] for a in act["alternatives"]))
+
+    def test_disjoint_rows_auto_merge(self):
+        """A 改第 1 行单价 + B 改第 2 行数量 → 真行级自动合并，保留双方改动。"""
+        action_a = self._update(item_ops=[{"op": "update", "id": 1, "unitPrice": 6}])
+        self.assertEqual(action_a["errors"], [], action_a["errors"])
+        # B 已提交：第 2 行数量 10 → 20
+        live_items = [dict(r) for r in self.erp.items]
+        live_items[1]["operNumber"] = 20
+        live_items[1]["allPrice"] = 100.0
+        live_head = dict(self.erp.head, totalPrice=150.0, changeAmount=150.0)
+        res = actmod.merge_concurrent_ops(action_a, {"head": live_head, "items": live_items})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["merge_status"], "auto_merged_disjoint")
+        self.assertEqual(res["conflicts"], [])
+        merged = {str(r["id"]): r for r in res["merged"]["items"]}
+        self.assertEqual(merged["1"]["unitPrice"], 6)        # A 的改动生效
+        self.assertEqual(merged["2"]["operNumber"], 20)      # B 的改动保留
+        self.assertEqual(res["merged"]["head"]["totalPrice"], 160.0)
+
+    def test_same_row_conflict_requires_choice(self):
+        """改同一行单价 → 强制三方对照，严禁静默覆写。"""
+        action_a = self._update(item_ops=[{"op": "update", "id": 1, "unitPrice": 6}])
+        live_items = [dict(r) for r in self.erp.items]
+        live_items[0]["unitPrice"] = 7
+        live_items[0]["allPrice"] = 70.0
+        res = actmod.merge_concurrent_ops(action_a, {"head": dict(self.erp.head), "items": live_items})
+        self.assertEqual(res["merge_status"], "conflict_requires_choice")
+        self.assertIsNone(res["merged"])
+        self.assertTrue(any(c["target"] == "item:1" and c["field"] == "unitPrice" for c in res["conflicts"]))
+        c = [c for c in res["conflicts"] if c["field"] == "unitPrice"][0]
+        self.assertEqual((c["base"], c["live_by_other"], c["yours"]), (5, 7, 6))
+
+    def test_obsolete_when_target_audited_by_other(self):
+        action_a = self._update(item_ops=[{"op": "update", "id": 1, "unitPrice": 6}])
+        res = actmod.merge_concurrent_ops(action_a, {"head": dict(self.erp.head, status="1"),
+                                                     "items": [dict(r) for r in self.erp.items]})
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["obsolete"])
+        self.assertEqual(res["merge_status"], "obsolete")
+
+    def test_finance_item_ops_recompute_header_sign(self):
+        class _FinErp(object):
+            def financial_detail_by_number(self, no):
+                if no != "FK001":
+                    return None
+                return {"head": {"id": 201, "billNo": "FK001", "status": "0", "type": "付款",
+                                 "totalPrice": -300, "changeAmount": -300, "discountMoney": 0},
+                        "items": [{"id": 9, "eachAmount": 300, "remark": ""}]}
+
+        act = actmod.resolve_action("finance.update", {
+            "number": "FK001", "reason": "改金额",
+            "item_ops": [{"op": "update", "id": 9, "eachAmount": 500}],
+        }, erp=_FinErp())
+        self.assertEqual(act["errors"], [], act["errors"])
+        self.assertEqual(act["payload"]["rows"][0]["eachAmount"], 500.0)      # 明细传正数
+        self.assertEqual(act["payload"]["info"]["totalPrice"], -500.0)        # 表头负
+        self.assertEqual(act["payload"]["info"]["changeAmount"], -500.0)
+
+
 if __name__ == "__main__":
     unittest.main()
