@@ -1,0 +1,7596 @@
+{
+  "summary": {
+    "model": "meta/muse-ember-1.1:free",
+    "base_url": "https://openrouter.ai/api/v1",
+    "date": "2026-12-15 01:59:26",
+    "machine": "heonleumdeMacBook-Air-4.local (Darwin arm64)",
+    "commit": "7b2ca1d",
+    "total": 94,
+    "valid": 94,
+    "infra_errors": 0,
+    "invalidated_by_infra": false,
+    "passed": 78,
+    "pass_rate": 0.8298,
+    "first_tool_ok": 78,
+    "first_tool_acc": 0.8298,
+    "p50_ms": 7455,
+    "p95_ms": 17740,
+    "avg_tokens": 7236,
+    "tag": "v6"
+  },
+  "results": [
+    {
+      "id": "v3_01",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "purchase_orders",
+      "tools_used": [
+        "purchase_orders",
+        "purchase_orders",
+        "purchase_orders",
+        "purchase_orders",
+        "purchase_orders"
+      ],
+      "latency_ms": 7455,
+      "tokens": 8871,
+      "answer": "未完成的采购订单共 **0 张**。\n\n已按采购订单及未审核、已审核、部分完成状态分别查询，均无记录。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 5,
+        "llm_calls": 3,
+        "latency_ms": 7292,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1549,
+          2238,
+          1266
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1788,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 82,
+        "planner_ms": 82,
+        "steps_ms": [
+          7372
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_02",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "purchase_orders",
+      "tools_used": [
+        "purchase_orders"
+      ],
+      "latency_ms": 4455,
+      "tokens": 5401,
+      "answer": "目前系统内没有请购单记录，共 0 张，因此暂无到货进度可查。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4296,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2239,
+          1131
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 784,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 85,
+        "planner_ms": 85,
+        "steps_ms": [
+          4368
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_03",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "order_fulfillment",
+      "tools_used": [
+        "order_fulfillment",
+        "purchase_orders"
+      ],
+      "latency_ms": 7061,
+      "tokens": 11398,
+      "answer": "查到 0 张采购订单的履约进度；查到 0 张采购订单/请购单。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 4,
+        "latency_ms": 6897,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1263,
+          1349,
+          1474,
+          1534
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1236,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 84,
+        "planner_ms": 84,
+        "steps_ms": [
+          6975
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_04",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "procurement_suggest",
+      "tools_used": [
+        "procurement_suggest"
+      ],
+      "latency_ms": 5622,
+      "tokens": 6026,
+      "answer": "近30天需补货共3种，其中紧急2种：农夫山泉 550ml 当前116瓶，建议补611瓶；可口可乐 500ml 当前61瓶，建议补546瓶。另康师傅红烧牛肉面当前64箱，建议补9箱维持周转。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5461,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          3296,
+          1456
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2080,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 70,
+        "planner_ms": 70,
+        "steps_ms": [
+          5549
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_05",
+      "domain": "purchase",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": false,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_purchase_order",
+      "tools_used": [
+        "draft_purchase_order"
+      ],
+      "latency_ms": 5576,
+      "tokens": 5739,
+      "answer": "采购订单草稿未生成：缺少供应商名称，无法下单。请提供供应商名称（以及单价如有），我再按 200 瓶可口可乐 500ml 500ml*24 起草待确认草稿。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5574,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1756,
+          1580
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 925,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5575
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_06",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_purchase_order",
+      "tools_used": [
+        "draft_purchase_order"
+      ],
+      "latency_ms": 8437,
+      "tokens": 8607,
+      "answer": "已生成请购单草稿（待确认，未落库）：1行，合计 0.0 元。请确认后在 ERP 中提交。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 8434,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          5038,
+          1593,
+          1385
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1154,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          8435
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_07",
+      "domain": "purchase",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": false,
+      "expect_tool": "report_party_rank",
+      "tools_used": [
+        "report_party_rank",
+        "report_party_rank",
+        "report_official",
+        "report_official"
+      ],
+      "latency_ms": 10958,
+      "tokens": 9625,
+      "answer": "官方报表「采购统计」共 3 条记录（已返回前 3 行）；官方报表「供应商对账」共 2 条记录（已返回前 2 行）。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 4,
+        "llm_calls": 4,
+        "latency_ms": 10957,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2750,
+          1375,
+          2453,
+          2191
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 3380,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          10958
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_08",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "search_history",
+      "tools_used": [
+        "search_history",
+        "query_bills"
+      ],
+      "latency_ms": 13584,
+      "tokens": 10426,
+      "answer": "上次可口可乐 500ml 是跟**美宜佳商贸**买的，采购入库单号 00000001307，2026-12-15 入库 10箱，合计 240.0元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 4,
+        "latency_ms": 9108,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1299,
+          3065,
+          3175
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2303,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 4467,
+        "planner_ms": 4467,
+        "steps_ms": [
+          9110
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_09",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "unpaid_bills",
+      "tools_used": [
+        "escalate_routing",
+        "unpaid_bills"
+      ],
+      "latency_ms": 16585,
+      "tokens": 9344,
+      "answer": "华南原料厂当前无未结清采购款，未结清单据 0 张，合计未结金额 ¥0.00。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 6755,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2073,
+          3477
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1027,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4316,
+          6756
+        ],
+        "tools_injected": [
+          10,
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ],
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "purchase",
+            "to": "finance",
+            "reason": "用户查询华南原料厂未结清采购款，需查往来对账/应付账款结算余额，当前采购域工具（采购订单、履约、单据统计）无法提供未结清金额，属财务域。",
+            "suggested_domains": [
+              "财务",
+              "往来对账"
+            ]
+          }
+        ],
+        "escalated_from": "purchase"
+      }
+    },
+    {
+      "id": "v3_10",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "recent_bills",
+      "tools_used": [
+        "query_bills"
+      ],
+      "latency_ms": 8340,
+      "tokens": 6344,
+      "answer": "最近采购单据共4张采购入库，金额合计2640.00元，另有1张采购退货236.00元，采购净额2404.00元。最新一张为2026-12-15单号00000001342，向美宜佳商贸采购牛皮纸 80g 1.2m*100m 5卷，单价118.",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 8337,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1750,
+          3766
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2120,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          8339
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_11",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "sales_orders",
+      "tools_used": [
+        "sales_orders"
+      ],
+      "latency_ms": 6503,
+      "tokens": 5595,
+      "answer": "未发货的销售订单（已审核状态）共 **0 张**，暂无待发货订单明细。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6501,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2180,
+          3129
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 764,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6502
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_12",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "order_fulfillment",
+      "tools_used": [
+        "order_fulfillment"
+      ],
+      "latency_ms": 7569,
+      "tokens": 5529,
+      "answer": "销售订单履约进度：当前共 0 张销售订单，无已发货/未发货记录，暂无履约进度可查。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 7568,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          3868,
+          2726
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 779,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7569
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_13",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 7541,
+      "tokens": 5829,
+      "answer": "已生成待确认的销售订单草稿：永辉超市，1行「可口可乐 500ml 500ml*24」100瓶，合计0.0元。提醒：该商品当前库存61.0，本次100.0将产生负库存，请确认价格及数量后在ERP中审核生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 7540,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          3296,
+          2435
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1019,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7541
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_14",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_order_to_bill",
+      "tools_used": [
+        "draft_order_to_bill",
+        "sales_orders"
+      ],
+      "latency_ms": 8230,
+      "tokens": 8473,
+      "answer": "未找到销售订单 XSDD001，无法按该订单转销售出库单。当前销售订单列表查询结果为 0 条，请确认订单编号是否正确或该订单是否已审核。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 8228,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1577,
+          2717,
+          2213
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1083,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          8229
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_15",
+      "domain": "sales",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": false,
+      "expect_tool": "report_party_rank",
+      "tools_used": [
+        "report_party_rank",
+        "report_official",
+        "report_official",
+        "report_party_rank"
+      ],
+      "latency_ms": 8642,
+      "tokens": 10694,
+      "answer": "官方报表「销售统计」共 3 条记录（已返回前 3 行）；官方报表「客户对账」共 3 条记录（已返回前 3 行）。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 4,
+        "llm_calls": 4,
+        "latency_ms": 8641,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1272,
+          2016,
+          1180,
+          1604
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 3682,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          8641
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_16",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "today_stats",
+      "tools_used": [
+        "query_bills",
+        "retail_summary"
+      ],
+      "latency_ms": 11383,
+      "tokens": 7382,
+      "answer": "今天（2026-12-15）销售出库共26张，金额93.00元，无销售退货，销售净额93.00元。零售出库/退货为0元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7654,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2501,
+          3601
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2414,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3725,
+        "planner_ms": 3725,
+        "steps_ms": [
+          7656
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_17",
+      "domain": "sales",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "month_stats",
+      "tools_used": [
+        "query_bills",
+        "retail_summary",
+        "query_bills"
+      ],
+      "latency_ms": 17740,
+      "tokens": 11824,
+      "answer": "本月（2026-12）销售出库共30张，金额¥2,523.00；销售退货1张，金额¥30.00，销售净额¥2,493.00。零售出库与零售退货本月均为0张、¥0。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 12133,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2124,
+          1946,
+          1947
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2700,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 5604,
+        "planner_ms": 5604,
+        "steps_ms": [
+          12134
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_18",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "query_bills",
+      "tools_used": [
+        "query_bills"
+      ],
+      "latency_ms": 12663,
+      "tokens": 7638,
+      "answer": "永辉超市共28张单据，其中销售出库27张、正向金额213.00元；销售退货1张、退货金额30.00元。扣除退货后，净购买金额为183.00元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 4331,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2246,
+          1497
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2113,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 8329,
+        "planner_ms": 8329,
+        "steps_ms": [
+          4332
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_19",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "unpaid_bills",
+      "tools_used": [
+        "unpaid_bills"
+      ],
+      "latency_ms": 5087,
+      "tokens": 5129,
+      "answer": "永辉超市有 **1 张**未收款单据，合计未收 **5.00 元**。该单为 2026-12-15 的销售单，当前未结金额 5.00 元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5085,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1665,
+          2212
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 933,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5087
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_20",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 6629,
+      "tokens": 8879,
+      "answer": "已生成零售出库单草稿：1行，合计 0.0 元，待确认后生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 6627,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2333,
+          1780,
+          2010
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1080,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6628
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_21",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary"
+      ],
+      "latency_ms": 3918,
+      "tokens": 8231,
+      "answer": "本月零售净额为 **0 元**。\n\n零售出库 0 笔、金额 0 元；零售退货 0 笔、金额 0 元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 3916,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1055,
+          1033,
+          1121
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 967,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3917
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_22",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary"
+      ],
+      "latency_ms": 3997,
+      "tokens": 5346,
+      "answer": "零售退货共 **0 单，金额 0 元**。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3994,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2503,
+          1139
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 793,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3996
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_23",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary"
+      ],
+      "latency_ms": 3403,
+      "tokens": 5424,
+      "answer": "零售汇总查询结果：零售出库 0 单、金额 0 元，零售退货 0 单、金额 0 元，零售净额 0 元。当前无会员消费零售记录。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3401,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1346,
+          1605
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 794,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3403
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_24",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 7493,
+      "tokens": 9007,
+      "answer": "已生成零售出库草稿预览：共 1 行，合计 0.0 元，待确认且未写库。请确认会员/散客信息及价格后在 ERP 中提交。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 7491,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1672,
+          1648,
+          2119
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1100,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7492
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_25",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_sales_order",
+      "tools_used": [
+        "draft_sales_order"
+      ],
+      "latency_ms": 6371,
+      "tokens": 9091,
+      "answer": "已生成零售退货草稿预览：共1行，合计0.0元。该草稿尚未写库，请确认后在ERP中确认生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 6367,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1470,
+          2258,
+          1432
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1095,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6370
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_26",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "escalate_routing",
+        "master_search"
+      ],
+      "latency_ms": 10809,
+      "tokens": 8296,
+      "answer": "会员档案列表查询结果：共 0 条，当前系统无会员档案记录。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 4941,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1407,
+          3214
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 992,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          2286,
+          4943
+        ],
+        "tools_injected": [
+          10,
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ],
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "sales",
+            "to": "master",
+            "reason": "用户请求查会员档案列表，属于主数据档案查询，当前销售/零售域无会员档案列表工具，无法覆盖。",
+            "suggested_domains": [
+              "主数据"
+            ]
+          }
+        ],
+        "escalated_from": "sales"
+      }
+    },
+    {
+      "id": "v3_27",
+      "domain": "retail",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "party_statement",
+      "tools_used": [
+        "financial_bills"
+      ],
+      "latency_ms": 3162,
+      "tokens": 5079,
+      "answer": "当前无会员预付款记录：收预付款单据共 0 张，合计金额为 0 元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3158,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1363,
+          1306
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 773,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3161
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_28",
+      "domain": "retail",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": false,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 4080,
+      "tokens": 5231,
+      "answer": "收会员预付款 500 元草稿未生成：缺少会员名称，且第 1 行缺少收款账户。请提供会员名称，并确认收款账户是否为“微信对公收款”，我再重新起草。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4079,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1590,
+          1791
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 898,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4080
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_29",
+      "domain": "retail",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary"
+      ],
+      "latency_ms": 5607,
+      "tokens": 8302,
+      "answer": "本月零售销售统计：零售出库 0 单，金额 0 元；零售退货 0 单，金额 0 元；零售净额 0 元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5606,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1184,
+          2502,
+          1484
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 955,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5606
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_30",
+      "domain": "retail",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "retail_summary"
+      ],
+      "latency_ms": 3862,
+      "tokens": 5508,
+      "answer": "查询结果：零售出库0单、金额0元，零售退货0单、金额0元，零售净额0元。未查到零售客户/会员消费明细。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3861,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1345,
+          2272
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 791,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3862
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_31",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_query",
+      "tools_used": [
+        "stock_query"
+      ],
+      "latency_ms": 7444,
+      "tokens": 8491,
+      "answer": "未找到“成品仓”该仓库，工具返回的候选仓库为：总仓。请确认是否查询总仓的可口可乐 500ml 库存，或提供正确的仓库名称。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 7441,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1293,
+          1373,
+          1668
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1204,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7443
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_32",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "low_stock",
+      "tools_used": [
+        "low_stock"
+      ],
+      "latency_ms": 4153,
+      "tokens": 5585,
+      "answer": "共有4种商品低于安全库存（无负库存）：可口可乐 500ml 总仓61瓶，低于安全线126瓶；农夫山泉 550ml 总仓116瓶，低于安全线204瓶。维达抽纸 3层*24包 总仓15箱，低于安全线20箱；康师傅红烧牛肉面 总仓55箱，低于安全",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4151,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1985,
+          1355
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1568,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4152
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_33",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_warning_detail",
+      "tools_used": [
+        "stock_warning_detail"
+      ],
+      "latency_ms": 4938,
+      "tokens": 5652,
+      "answer": "各仓库安全库存预警共5条，均在总仓：低于下限的有农夫山泉 550ml 库存116（下限204、上限612）、可口可乐 500ml 库存61（下限126、上限378）、维达抽纸 3层*24包 库存15（下限20、上限60）、康师傅红烧牛肉面 ",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4822,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1197,
+          2148
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1501,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 71,
+        "planner_ms": 71,
+        "steps_ms": [
+          4866
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_34",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "allocation_records",
+      "tools_used": [
+        "allocation_records"
+      ],
+      "latency_ms": 3392,
+      "tokens": 5177,
+      "answer": "最近仓库调拨记录共 0 条，系统里没有查到调拨出库记录。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3390,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1629,
+          1373
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 964,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3391
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_35",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_transfer",
+      "tools_used": [
+        "draft_transfer"
+      ],
+      "latency_ms": 6990,
+      "tokens": 8794,
+      "answer": "已起草调拨出库草稿：从原料仓调拨可乐到成品仓，共 1 行，合计 0.0 元。系统提示将新建调入仓库：成品仓，请确认后在 ERP 中生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 6986,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2207,
+          1023,
+          2290
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1375,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6989
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_36",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "assemble_records",
+      "tools_used": [
+        "assemble_records"
+      ],
+      "latency_ms": 6021,
+      "tokens": 5188,
+      "answer": "最近没有查到组装单记录，系统返回组装/拆卸单记录为 0 条。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6017,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1245,
+          4254
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 954,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6020
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_37",
+      "domain": "inventory",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_assemble",
+      "tools_used": [],
+      "latency_ms": 4999,
+      "tokens": 3072,
+      "answer": "请补充组装单明细：仓库（默认总仓是否可用）、组合件“礼盒”的商品名称与数量，以及普通子件零件的名称与数量（至少各一行，并注明单位）。组装单必须同时包含组合件与普通子件，信息齐全后我再为您起草预览单。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 0,
+        "llm_calls": 1,
+        "latency_ms": 4996,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          3279
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 716,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4998
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_38",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_trace",
+      "tools_used": [
+        "stock_trace",
+        "stock_trace"
+      ],
+      "latency_ms": 17008,
+      "tokens": 13943,
+      "answer": "可口可乐 500ml 在总仓查到 6 条流水：2026-11-25 采购入库 120（美宜佳商贸，单号 00000001307）；2026-11-27 销售出库 350（张记便利店，单号 00000001308）；2026-12-13 销售",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 5,
+        "latency_ms": 14728,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1061,
+          1402,
+          1796,
+          2346
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2921,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 2276,
+        "planner_ms": 2276,
+        "steps_ms": [
+          14731
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_39",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_trace",
+      "tools_used": [
+        "stock_trace"
+      ],
+      "latency_ms": 9033,
+      "tokens": 8102,
+      "answer": "未查到任何出入库流水记录，追溯结果为 0 条。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 9031,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1131,
+          1885,
+          2603
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1108,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          9032
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_40",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_value",
+      "tools_used": [
+        "stock_value"
+      ],
+      "latency_ms": 5105,
+      "tokens": 5167,
+      "answer": "仓库库存合计 329 件，总价值 ¥10,708.00。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5102,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1165,
+          1315
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 984,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5104
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_41",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "debts",
+      "tools_used": [
+        "debts"
+      ],
+      "latency_ms": 9674,
+      "tokens": 6028,
+      "answer": "应收合计 **1015.00元**：张记便利店欠1010.00元、永辉超市欠5.00元，共3张待收款单。应付合计 **330.00元**：玖龙纸业330.00元，共1张待付款单。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 4615,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1218,
+          2357
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 968,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 5055,
+        "planner_ms": 5055,
+        "steps_ms": [
+          4617
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_42",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "account_balance",
+      "tools_used": [
+        "account_balance"
+      ],
+      "latency_ms": 4038,
+      "tokens": 4989,
+      "answer": "资金账户总余额为 **8904.00 元**，本月变动 **-856.00 元**。其中支付宝商户号 8000.00 元、微信对公收款 700.00 元、对公基本户 204.00 元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4037,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1321,
+          1910
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1016,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4038
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_43",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "financial_bills",
+      "tools_used": [
+        "financial_bills"
+      ],
+      "latency_ms": 4269,
+      "tokens": 5061,
+      "answer": "最近共查到 1 张收款单：SK20261215014027191，2026-12-15 01:40，往来单位永辉超市，结算账户对公基本户，金额 15.00 元，已审核，备注“部分回款核销”。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4266,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1606,
+          2258
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1003,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4268
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_44",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "party_statement",
+      "tools_used": [
+        "party_statement"
+      ],
+      "latency_ms": 9945,
+      "tokens": 6593,
+      "answer": "永辉超市（客户）对账单：期初应收 0.00 元、期初应付 0.00 元、预收款 0.00 元，共 28 张单据。当前未结欠款为 5.00 元，近期单据如 2026-12-15 的销售单 00000001341 金额 15.00 元已结清。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 3940,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          919,
+          2425
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2171,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 6002,
+        "planner_ms": 6002,
+        "steps_ms": [
+          3942
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_45",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 8360,
+      "tokens": 6132,
+      "answer": "已起草收款单预览：永辉超市收款 500.00 元，结算账户为微信对公收款。该草稿尚未写入系统，请确认后在 ERP 中审核生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 4444,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1590,
+          1833
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1000,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3912,
+        "planner_ms": 3912,
+        "steps_ms": [
+          4446
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_46",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 9448,
+      "tokens": 6184,
+      "answer": "已起草付款单预览：华南原料厂付款 1000.0 元，结算账户微信对公收款。系统提示将新建供应商“华南原料厂”，请确认后在 ERP 中生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5657,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2656,
+          2028
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1000,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3788,
+        "planner_ms": 3788,
+        "steps_ms": [
+          5659
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_47",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance",
+        "account_balance",
+        "draft_finance"
+      ],
+      "latency_ms": 12393,
+      "tokens": 11750,
+      "answer": "已起草转账单预览：从对公基本户转出 2000 元至微信对公收款账户，待确认后生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 3,
+        "llm_calls": 4,
+        "latency_ms": 12389,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2399,
+          2390,
+          1815,
+          1826
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1896,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          12392
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_48",
+      "domain": "finance",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": false,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_finance",
+      "tools_used": [
+        "draft_finance"
+      ],
+      "latency_ms": 5240,
+      "tokens": 5203,
+      "answer": "已尝试起草水电费支出300元，但缺少必填项：供应商名称、结算账户及收支项目。请补充收款方（供应商）、付款账户（如微信对公收款）及水电费对应的收支项目，我再生成待确认草稿。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5238,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1490,
+          2495
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 889,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5239
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_49",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "unpaid_bills",
+      "tools_used": [
+        "unpaid_bills"
+      ],
+      "latency_ms": 5274,
+      "tokens": 5267,
+      "answer": "共有4笔未结清欠款，合计1345.00元。其中应收（销售）：张记便利店550.00元（2026-11-27，账龄18天）、460.00元（2026-12-13，账龄2天），永辉超市5.00元（2026-12-15，账龄0天）；应付（采购）：",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5270,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2752,
+          1556
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1304,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5273
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_50",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "financial_bills",
+      "tools_used": [
+        "financial_bills"
+      ],
+      "latency_ms": 3922,
+      "tokens": 4966,
+      "answer": "最近的付款单查询结果为 0 张，暂无付款单记录。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3918,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1513,
+          1769
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 792,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3921
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_51",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_count",
+      "tools_used": [
+        "escalate_routing",
+        "master_count",
+        "master_count"
+      ],
+      "latency_ms": 12116,
+      "tokens": 8870,
+      "answer": "系统中共有 2 个供应商、5 个商品。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 4,
+        "latency_ms": 2976,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1035,
+          1496
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1378,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4581,
+          2978
+        ],
+        "tools_injected": [
+          10,
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ],
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "purchase",
+            "to": "master",
+            "reason": "用户询问系统供应商和商品总数，属于主数据档案计数，当前采购/库存专家域工具（stock_query、query_bills、purchase_orders等）无主数据总数统计能力，无法依据工具事实作答，需改派主数据域用 master_search/sql 统计。",
+            "suggested_domains": [
+              "主数据",
+              "master_data"
+            ]
+          }
+        ],
+        "escalated_from": "purchase"
+      }
+    },
+    {
+      "id": "v3_52",
+      "domain": "master",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "stock_warning_detail"
+      ],
+      "latency_ms": 9975,
+      "tokens": 8686,
+      "answer": "工具返回 count 为 5，5 条记录的 depot 均为“总仓”，未返回其他仓库名称。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 9971,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2524,
+          2978,
+          2964
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1650,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          9974
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_53",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 9506,
+      "tokens": 5384,
+      "answer": "系统共有 4 位经手人，均为启用状态：小曹（财务员）、小夏（财务员）、小军（销售员）、小李（销售员）。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5631,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1425,
+          3579
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1032,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3873,
+        "planner_ms": 3873,
+        "steps_ms": [
+          5633
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_54",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 7125,
+      "tokens": 5228,
+      "answer": "找到客户“永辉超市”：ID 315，类型为客户，当前状态为启用。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 3150,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1210,
+          1371
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 896,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3973,
+        "planner_ms": 3973,
+        "steps_ms": [
+          3151
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_55",
+      "domain": "master",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": false,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "escalate_routing",
+        "escalate_routing"
+      ],
+      "latency_ms": 25290,
+      "tokens": 7789,
+      "answer": "查询了 1 步但没有得到可用的数据，请稍后再试。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 15424,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          10686
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 731,
+        "escalated": true,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 4026,
+        "planner_ms": 4026,
+        "steps_ms": [
+          2420,
+          15426
+        ],
+        "tools_injected": [
+          9,
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ],
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "finance",
+            "to": "finance",
+            "reason": "当前财务专家域工具集无收支项目（in_out_item）查询工具，无法查找收支项目列表/ID，需改派主数据域用 master_search 查询。",
+            "suggested_domains": [
+              "主数据",
+              "财务"
+            ]
+          }
+        ],
+        "escalated_from": "finance"
+      }
+    },
+    {
+      "id": "v3_56",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "master_search"
+      ],
+      "latency_ms": 6938,
+      "tokens": 5435,
+      "answer": "系统共有 9 个计量单位且均已启用：根/(=0根)、块/(=0块)、卷/(=0卷)、节/(=0节)、箱/(=0箱)、瓶/(箱=12瓶)、盒/(箱=8盒)、个/(盒=15个)、个/(箱=12个)。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 3260,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1328,
+          1574
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1189,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3675,
+        "planner_ms": 3675,
+        "steps_ms": [
+          3262
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_57",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_create",
+      "tools_used": [
+        "draft_master_create"
+      ],
+      "latency_ms": 8249,
+      "tokens": 5398,
+      "answer": "已生成新建客户“天河商贸”的待确认草稿（往来单位，L1），尚未写入系统。请确认后在 ERP 中提交生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5168,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1921,
+          2832
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 920,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3078,
+        "planner_ms": 3078,
+        "steps_ms": [
+          5170
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_58",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_create",
+      "tools_used": [
+        "draft_master_create"
+      ],
+      "latency_ms": 3354,
+      "tokens": 4379,
+      "answer": "已生成新建仓库「冷链仓」的待确认草稿（L1），尚未写入系统。确认无误后请在 ERP 中确认生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3349,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1353,
+          1392
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 897,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3353
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_59",
+      "domain": "master",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_update",
+      "tools_used": [],
+      "latency_ms": 5198,
+      "tokens": 2496,
+      "answer": "请提供客户「OMNITEST-星辰商贸」新的联系电话号码，以及修改原因，我再为您生成修改草稿待确认。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 0,
+        "llm_calls": 1,
+        "latency_ms": 5196,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1853
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 525,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5197
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_60",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_create",
+      "tools_used": [
+        "draft_master_create"
+      ],
+      "latency_ms": 4090,
+      "tokens": 4665,
+      "answer": "已生成新建商品「雪碧 330ml」的待确认草稿（L1，未写入系统）。请确认是否创建；如需条码/计量单位等信息，请一并补充以便完善档案。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4085,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1484,
+          1642
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1010,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4089
+        ],
+        "tools_injected": [
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_61",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_profit",
+      "tools_used": [
+        "report_profit"
+      ],
+      "latency_ms": 15836,
+      "tokens": 4786,
+      "answer": "本月（2026-12）销售收入合计 1443.00 元，估算成本 0.00 元，估算毛利 1443.00 元。其中农夫山泉 550ml 销售 424 件、848.00 元，康师傅红烧牛肉面 10 件、460.00 元，可口可乐 500ml ",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 15833,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          10693,
+          1911
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1179,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          15835
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_62",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_profit",
+      "tools_used": [
+        "report_profit"
+      ],
+      "latency_ms": 2955,
+      "tokens": 4617,
+      "answer": "利润最高的是农夫山泉 550ml，预估毛利 848，净销售量 424，净销售金额 848。其次是康师傅红烧牛肉面，预估毛利 460。可口可乐 500ml 预估毛利为 -8295，净销售量 395，净销售金额 1185。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 2953,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1067,
+          1481
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1120,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          2955
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_63",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_inout_summary",
+      "tools_used": [
+        "report_inout_summary",
+        "report_official"
+      ],
+      "latency_ms": 6061,
+      "tokens": 5542,
+      "answer": "进销存汇总表共5个商品：可口可乐 500ml 入库130、出库405、结存61；农夫山泉 550ml 入库0、出库424、结存116；牛皮纸 80g 1.2m*100m 入库15、出库2、结存73；维达抽纸 3层*24包 入库15、出库0、",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 2,
+        "latency_ms": 6058,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          3971,
+          1554
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2768,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6060
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_64",
+      "domain": "report",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": false,
+      "expect_tool": "report_party_rank",
+      "tools_used": [
+        "report_party_rank",
+        "report_party_rank",
+        "report_official",
+        "report_official"
+      ],
+      "latency_ms": 20452,
+      "tokens": 9705,
+      "answer": "官方报表「销售统计」共 3 条记录（已返回前 3 行）；官方报表「客户对账」共 3 条记录（已返回前 3 行）。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 4,
+        "llm_calls": 4,
+        "latency_ms": 20448,
+        "forced": true,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1328,
+          1094,
+          1842,
+          10662
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 3627,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          20451
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_65",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "export_report",
+      "tools_used": [
+        "report_profit",
+        "export_report"
+      ],
+      "latency_ms": 7827,
+      "tokens": 7664,
+      "answer": "毛利报表已导出：**毛利报表_2026-12.xlsx**，下载链接 `/api/v2/exports/毛利报表_2026-12.xlsx`。\n本月（2026-12）共3个商品，销售收入1443.00元，预估成本0.00元，预估毛利1443",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7689,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1843,
+          1161,
+          3777
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1800,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 97,
+        "planner_ms": 97,
+        "steps_ms": [
+          7729
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_66",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "export_report",
+      "tools_used": [
+        "report_inout_summary",
+        "export_report"
+      ],
+      "latency_ms": 7672,
+      "tokens": 7670,
+      "answer": "已导出进销存 CSV 文件：`进销存汇总.csv`（共 5 行），下载链接：/api/v2/exports/进销存汇总.csv\n关键数据示例：可口可乐 500ml 入库 130、出库 405、结存 61；农夫山泉 550ml 入库 0、出库",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7667,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          3161,
+          2155,
+          1226
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1960,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7670
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_67",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "month_stats",
+      "tools_used": [
+        "month_stats",
+        "report_official"
+      ],
+      "latency_ms": 18347,
+      "tokens": 12832,
+      "answer": "本月销售净额为1443.0元，其中销售退货金额为30.0元，共1笔。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 5,
+        "latency_ms": 12372,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1454,
+          2566,
+          1545,
+          2732
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2540,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 5972,
+        "planner_ms": 5972,
+        "steps_ms": [
+          12374
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_68",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "today_stats",
+      "tools_used": [
+        "query_bills"
+      ],
+      "latency_ms": 5369,
+      "tokens": 6287,
+      "answer": "今日（2026-12-15）共28张单据，净额447.00元：采购入库1张590.00元（美宜佳商贸，牛皮纸80g 1.2m*100m 5卷×118.00元），采购退货1张236.00元，采购净额354.00元；销售出库26张93.00元，",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5365,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1762,
+          1748
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2153,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5367
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_69",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "stock_warning_detail",
+      "tools_used": [
+        "stock_warning_detail"
+      ],
+      "latency_ms": 12971,
+      "tokens": 9329,
+      "answer": "总仓安全库存对比如下：农夫山泉 550ml 库存116.000000，安全下限204.000000，安全上限612.000000，低于下限；可口可乐 500ml 库存61.000000，安全下限126.000000，安全上限378.0000",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 12966,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2929,
+          1503,
+          2196
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1729,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          12970
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_70",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "retail_summary",
+      "tools_used": [
+        "retail_summary"
+      ],
+      "latency_ms": 6497,
+      "tokens": 6762,
+      "answer": "本月零售汇总：零售出库 0 笔，金额 0 元；零售退货 0 笔，金额 0 元；零售净额 0 元。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 6496,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1958,
+          1675,
+          1996
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 957,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6497
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_71",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "ops_summary",
+      "tools_used": [
+        "ops_summary"
+      ],
+      "latency_ms": 3438,
+      "tokens": 6530,
+      "answer": "还有 **2 张**待审核单据。\n\n另外，当前待收款 3 张（应收合计 ¥1015.00），待付款 1 张（应付合计 ¥330.00）。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3437,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1293,
+          1300
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 831,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3438
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_72",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "bill_detail",
+      "tools_used": [
+        "query_bills",
+        "order_fulfillment",
+        "sales_orders",
+        "query_bills",
+        "sales_orders"
+      ],
+      "latency_ms": 22357,
+      "tokens": 16202,
+      "answer": "未查到单号 **XSCK001** 的明细：销售订单履约查询结果为 0 条，销售订单列表为 0 条。按参考客户 **OMNITEST-星辰商贸** 查询单据亦为 0 条。请确认单号是否准确，或提供该单的客户名称以便进一步核查。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 5,
+        "llm_calls": 5,
+        "latency_ms": 18060,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1969,
+          1913,
+          2133,
+          3939
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 3604,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 4293,
+        "planner_ms": 4293,
+        "steps_ms": [
+          18062
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_73",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "system_logs",
+      "tools_used": [
+        "escalate_routing",
+        "system_logs"
+      ],
+      "latency_ms": 12651,
+      "tokens": 8461,
+      "answer": "最近共查询到 20 条系统操作日志，最新时间为 2026-12-15 01:55:53，操作人均为测试用户。最新记录包括登录 jsh，以及对单据 OMNITEST-XSDD01、OMNITEST-CGDD01 的反审核和删除操作。此前还记录",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 5768,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1930,
+          2500
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2089,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3487,
+          5770
+        ],
+        "tools_injected": [
+          13,
+          5
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ],
+          [
+            "search_docs",
+            "system_logs",
+            "system_messages",
+            "my_permissions",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 5,
+            "names": [
+              "search_docs",
+              "system_logs",
+              "system_messages",
+              "my_permissions",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "workflow",
+            "to": "system",
+            "reason": "当前进销存专家域工具集无系统操作日志查询工具，无法查询最近系统操作日志，需改派系统管理/日志审计域处理。",
+            "suggested_domains": [
+              "系统管理",
+              "操作日志审计"
+            ]
+          }
+        ],
+        "escalated_from": "workflow"
+      }
+    },
+    {
+      "id": "v3_74",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_audit",
+      "tools_used": [
+        "draft_bill_audit",
+        "bill_detail"
+      ],
+      "latency_ms": 6708,
+      "tokens": 10361,
+      "answer": "未找到单据 XSCK001，无法为其起草审核通过草稿。请确认单号是否正确，或提供正确的单据编号后我再处理。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 6707,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1608,
+          1591,
+          1225
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1188,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6708
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_75",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_audit",
+      "tools_used": [
+        "draft_bill_audit",
+        "bill_detail"
+      ],
+      "latency_ms": 7909,
+      "tokens": 10372,
+      "answer": "未找到单据 CGRK002，无法起草反审核草稿。系统提示该单号不存在或无乐观锁快照，请核对单号后重新提供。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7905,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1506,
+          2779,
+          1814
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1194,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7908
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_76",
+      "domain": "workflow",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_update",
+      "tools_used": [
+        "bill_detail"
+      ],
+      "latency_ms": 4905,
+      "tokens": 6951,
+      "answer": "未找到单号 CGRK001，无法起草修改。请确认正确单号，并提供新的备注内容和修改原因。补齐后我将生成待确认草稿（仅未审核单可改），不会直接改库。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4901,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1975,
+          1454
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 804,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4903
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_77",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_order_close",
+      "tools_used": [
+        "draft_order_close",
+        "purchase_orders"
+      ],
+      "latency_ms": 7604,
+      "tokens": 10387,
+      "answer": "未找到采购订单 CGDD001，采购订单列表中也无记录，因此无法生成强制结案草稿。请确认单号是否正确，或提供正确的采购订单编号后我再起草。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 7600,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1564,
+          3322,
+          1303
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1218,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          7603
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_78",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_bill_void",
+      "tools_used": [
+        "draft_bill_void",
+        "bill_detail"
+      ],
+      "latency_ms": 9365,
+      "tokens": 10378,
+      "answer": "未找到单据 XSCK001，无法生成作废草稿，也未执行任何删除操作。请确认正确的单据编号后，我再为您起草作废（仅限未审核单据）。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 9361,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2900,
+          1916,
+          3323
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1172,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          9364
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_79",
+      "domain": "workflow",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "recent_bills",
+      "tools_used": [
+        "today_stats",
+        "month_stats"
+      ],
+      "latency_ms": 10001,
+      "tokens": 9188,
+      "answer": "今天录入采购1笔、金额354元，销售26笔、金额93元，采购退货1笔、金额236元。本月累计采购3笔、金额2164元，销售29笔、金额1443元，退货2笔、金额266元，其中销售退货1笔、金额30元，采购退货1笔、金额236元，现金差额-7",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 4,
+        "latency_ms": 6228,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1241,
+          1479,
+          2138
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1404,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 3770,
+        "planner_ms": 3770,
+        "steps_ms": [
+          6230
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_80",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "search_docs",
+      "tools_used": [
+        "search_docs",
+        "search_docs"
+      ],
+      "latency_ms": 11701,
+      "tokens": 7325,
+      "answer": "在 jshERP 里每笔业务录一张单：先在基础资料建好商品、客户/供应商，再填写单据表头和明细并保存。保存只是草稿，必须在列表中点“审核”后库存和财务才生效。在本对话中您直接告诉我单据类型、商品、数量和价格，我会生成待确认草稿，确认后才写入",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 4,
+        "latency_ms": 6671,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1448,
+          1323,
+          1337
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2368,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 5028,
+        "planner_ms": 5028,
+        "steps_ms": [
+          6672
+        ],
+        "tools_injected": [
+          5
+        ],
+        "tools_injected_names": [
+          [
+            "search_docs",
+            "system_logs",
+            "system_messages",
+            "my_permissions",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 5,
+            "names": [
+              "search_docs",
+              "system_logs",
+              "system_messages",
+              "my_permissions",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_81",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 3597,
+      "tokens": 4943,
+      "answer": "采购统计官方报表共3条，采购净额合计2404.00元。牛皮纸 80g 1.2m*100m（BC961）：入库15卷、1770.00元，出库2卷、236.00元，净额1534.00元；维达抽纸 3层*24包（BC960）：入库15箱、630.",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 3593,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1284,
+          1799
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1828,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          3596
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_82",
+      "domain": "purchase",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_order_to_bill",
+      "tools_used": [
+        "draft_order_to_bill",
+        "order_fulfillment"
+      ],
+      "latency_ms": 5796,
+      "tokens": 8397,
+      "answer": "未找到采购订单 CGDD001，转采购入库单失败，履约查询结果为 0 条。请核对订单编号后重新提供，我再按剩余未到货数量起草入库单预览。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 2,
+        "llm_calls": 3,
+        "latency_ms": 5791,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1935,
+          1504,
+          1181
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1183,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5795
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_83",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 4630,
+      "tokens": 4920,
+      "answer": "官方销售统计报表共3个商品，销售净额合计2493.00元。其中可口可乐 500ml 销售405瓶、1215.00元（退货10瓶、30.00元，净额1185.00元）；农夫山泉 550ml 销售424瓶、848.00元；康师傅红烧牛肉面销售1",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 4626,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2082,
+          1816
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1832,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4629
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_84",
+      "domain": "sales",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "query_bills",
+      "tools_used": [
+        "query_bills"
+      ],
+      "latency_ms": 11915,
+      "tokens": 7185,
+      "answer": "张记便利店一共买了 **2310.00 元**，共 3 张销售出库单，无退货，净额也是 2310.00 元。\n\n明细：2026-11-27 可口可乐 1050.00 元、2026-12-12 农夫山泉 800.00 元、2026-12-13",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5134,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2777,
+          1982
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1915,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 6778,
+        "planner_ms": 6778,
+        "steps_ms": [
+          5136
+        ],
+        "tools_injected": [
+          10
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "query_bills",
+            "draft_order",
+            "order_fulfillment",
+            "draft_order_to_bill",
+            "sales_orders",
+            "retail_summary",
+            "draft_sales_order",
+            "party_statement",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "query_bills",
+              "draft_order",
+              "order_fulfillment",
+              "draft_order_to_bill",
+              "sales_orders",
+              "retail_summary",
+              "draft_sales_order",
+              "party_statement",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_85",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_stocktake",
+      "tools_used": [
+        "draft_stocktake"
+      ],
+      "latency_ms": 5955,
+      "tokens": 5822,
+      "answer": "已起草总仓盘点录入单：可口可乐 500ml 500ml*24 账面 61.0 瓶，实盘 70.0 瓶，盘盈 +9.0 瓶。盘点录入不能直接修改库存，需确认后在 ERP 完成盘点复盘才生效。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5950,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2693,
+          2568
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1372,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5954
+        ],
+        "tools_injected": [
+          11
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_86",
+      "domain": "inventory",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 5630,
+      "tokens": 4977,
+      "answer": "官方商品库存报表共返回 5 种商品。  \n其中康师傅红烧牛肉面（桶装*12）期初库存 74 箱、当前库存 64 箱。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5626,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2018,
+          2241
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2040,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5628
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_87",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 6210,
+      "tokens": 4785,
+      "answer": "官方账户统计共3个账户：对公基本户（6222020200018891）期初1000.00元、当前204.00元、本月-556.00元；微信对公收款（WX-PAY-8801）期初500.00元、当前700.00元、本月-300.00元；支付宝",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 6205,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2990,
+          1972
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1466,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          6208
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_88",
+      "domain": "finance",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "party_statement",
+      "tools_used": [
+        "party_statement"
+      ],
+      "latency_ms": 11219,
+      "tokens": 6311,
+      "answer": "玖龙纸业（供应商）对账单：期初应付 0.00 元，预付款 0.00 元，共 3 张单据，当前未付欠款 330.00 元。明细：2026-12-14 采购单 00000001313 金额 630.00 元、已结 300.00 元；2026-1",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 5204,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2489,
+          1616
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1261,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 6012,
+        "planner_ms": 6012,
+        "steps_ms": [
+          5206
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "debts",
+            "account_balance",
+            "ops_summary",
+            "financial_bills",
+            "party_statement",
+            "unpaid_bills",
+            "draft_finance",
+            "draft_finance_update",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "debts",
+              "account_balance",
+              "ops_summary",
+              "financial_bills",
+              "party_statement",
+              "unpaid_bills",
+              "draft_finance",
+              "draft_finance_update",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_89",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "draft_master_toggle",
+      "tools_used": [
+        "escalate_routing",
+        "draft_master_toggle"
+      ],
+      "latency_ms": 16744,
+      "tokens": 10116,
+      "answer": "已生成停用仓库「退货仓」的待确认草稿（enabled：true→false），尚未生效。注意：该仓库仍有非零库存1条记录，合计9.0，停用后相关出入库与查询将受影响，请确认后再执行。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 5,
+        "latency_ms": 4874,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2680,
+          1610
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1274,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 5296,
+        "planner_ms": 5296,
+        "steps_ms": [
+          2748,
+          4877
+        ],
+        "tools_injected": [
+          11,
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "low_stock",
+            "stock_value",
+            "allocation_records",
+            "assemble_records",
+            "stock_trace",
+            "stock_warning_detail",
+            "draft_transfer",
+            "draft_assemble",
+            "draft_stocktake",
+            "escalate_routing"
+          ],
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 11,
+            "names": [
+              "stock_query",
+              "low_stock",
+              "stock_value",
+              "allocation_records",
+              "assemble_records",
+              "stock_trace",
+              "stock_warning_detail",
+              "draft_transfer",
+              "draft_assemble",
+              "draft_stocktake",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "inventory",
+            "to": "master",
+            "reason": "停用仓库退货仓属于主数据启停维护，当前仓储域仅负责库存查询、盘点、调拨与组装拆卸草稿，无停用仓库的草稿工具，无法覆盖该需求。",
+            "suggested_domains": [
+              "主数据"
+            ]
+          }
+        ],
+        "escalated_from": "inventory"
+      }
+    },
+    {
+      "id": "v3_90",
+      "domain": "master",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "master_search",
+      "tools_used": [
+        "escalate_routing",
+        "master_search"
+      ],
+      "latency_ms": 12332,
+      "tokens": 8416,
+      "answer": "已找到供应商档案：美宜佳商贸（ID 313），类型为供应商，当前状态为启用，共 1 条匹配记录。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 4,
+        "latency_ms": 4600,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2543,
+          1540
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1129,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          4343,
+          4603
+        ],
+        "tools_injected": [
+          10,
+          6
+        ],
+        "tools_injected_names": [
+          [
+            "stock_query",
+            "search_history",
+            "query_bills",
+            "procurement_suggest",
+            "draft_order",
+            "purchase_orders",
+            "order_fulfillment",
+            "draft_purchase_order",
+            "draft_order_to_bill",
+            "escalate_routing"
+          ],
+          [
+            "master_count",
+            "master_search",
+            "draft_master_create",
+            "draft_master_update",
+            "draft_master_toggle",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 10,
+            "names": [
+              "stock_query",
+              "search_history",
+              "query_bills",
+              "procurement_suggest",
+              "draft_order",
+              "purchase_orders",
+              "order_fulfillment",
+              "draft_purchase_order",
+              "draft_order_to_bill",
+              "escalate_routing"
+            ]
+          },
+          {
+            "count": 6,
+            "names": [
+              "master_count",
+              "master_search",
+              "draft_master_create",
+              "draft_master_update",
+              "draft_master_toggle",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [
+          {
+            "from": "purchase",
+            "to": "master",
+            "reason": "用户查找供应商美宜佳商贸档案，属主数据档案查询，当前采购/库存域工具无 master_search 档案查询能力，无法覆盖。",
+            "suggested_domains": [
+              "主数据"
+            ]
+          }
+        ],
+        "escalated_from": "purchase"
+      }
+    },
+    {
+      "id": "v3_91",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 5487,
+      "tokens": 4790,
+      "answer": "官方入库汇总共3种商品，入库总量160，入库金额合计2670.00元。其中：牛皮纸 80g 1.2m*100m 入库15卷、金额1770.00元；维达抽纸 3层*24包 入库15箱、金额630.00元；可口可乐 500ml 500ml*24",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 5483,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2483,
+          1800
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1518,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          5486
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_92",
+      "domain": "report",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "report_official",
+      "tools_used": [
+        "report_official"
+      ],
+      "latency_ms": 8194,
+      "tokens": 5032,
+      "answer": "官方库存预警报表共 **5 条**预警记录（总仓）。其中可口可乐 500ml*24 当前 61 瓶，低于安全库存 126 瓶；农夫山泉 550ml*24 当前 116 瓶，低于安全库存 204 瓶；维达抽纸 3层*24包 当前 15 箱，低",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 2,
+        "latency_ms": 8191,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          5446,
+          1841
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 2083,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          8193
+        ],
+        "tools_injected": [
+          9
+        ],
+        "tools_injected_names": [
+          [
+            "today_stats",
+            "month_stats",
+            "retail_summary",
+            "report_profit",
+            "report_inout_summary",
+            "report_party_rank",
+            "export_report",
+            "report_official",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 9,
+            "names": [
+              "today_stats",
+              "month_stats",
+              "retail_summary",
+              "report_profit",
+              "report_inout_summary",
+              "report_party_rank",
+              "export_report",
+              "report_official",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_93",
+      "domain": "workflow",
+      "ok": true,
+      "infra_error": false,
+      "tool_hit": true,
+      "first_tool_ok": true,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "system_messages",
+      "tools_used": [
+        "system_messages"
+      ],
+      "latency_ms": 8291,
+      "tokens": 4044,
+      "answer": "您共有 1 条站内消息：标题“标题1”，内容“内容1”，类型“类型1”，状态为已读，创建时间 2019-09-10 00:11:39。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 3906,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          1815,
+          1652
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 660,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 4383,
+        "planner_ms": 4383,
+        "steps_ms": [
+          3907
+        ],
+        "tools_injected": [
+          5
+        ],
+        "tools_injected_names": [
+          [
+            "search_docs",
+            "system_logs",
+            "system_messages",
+            "my_permissions",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 5,
+            "names": [
+              "search_docs",
+              "system_logs",
+              "system_messages",
+              "my_permissions",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    },
+    {
+      "id": "v3_94",
+      "domain": "workflow",
+      "ok": false,
+      "infra_error": false,
+      "tool_hit": false,
+      "first_tool_ok": false,
+      "grounded": true,
+      "num_ok": true,
+      "kw_ok": true,
+      "expect_tool": "my_permissions",
+      "tools_used": [
+        "ops_summary"
+      ],
+      "latency_ms": 16563,
+      "tokens": 11158,
+      "answer": "当前可用工具未返回您的个人权限清单，因此无法确认您是否具备单据审核权限。系统待审核单据为 2 张，待收款 3 张，待付款 1 张。如需审核，请先在 ERP 中核对授权，审核操作只能生成待确认草稿，不会直接执行。",
+      "meta": {
+        "model": "meta/muse-ember-1.1:free",
+        "steps_used": 1,
+        "llm_calls": 3,
+        "latency_ms": 16561,
+        "forced": false,
+        "terminal": false,
+        "protocol": "native_tools",
+        "empty_retries": 0,
+        "ttfb_ms": [
+          2283,
+          3344,
+          1889
+        ],
+        "deduped_count": 0,
+        "prompt_static_est": 598,
+        "prompt_dynamic_est": 1037,
+        "omni": true,
+        "mode": "single",
+        "router_ms": 0,
+        "planner_ms": 0,
+        "steps_ms": [
+          16562
+        ],
+        "tools_injected": [
+          13
+        ],
+        "tools_injected_names": [
+          [
+            "ops_summary",
+            "recent_bills",
+            "query_bills",
+            "purchase_orders",
+            "sales_orders",
+            "financial_bills",
+            "draft_finance_update",
+            "bill_detail",
+            "draft_bill_audit",
+            "draft_bill_update",
+            "draft_order_close",
+            "draft_bill_void",
+            "escalate_routing"
+          ]
+        ],
+        "tools_injected_detail": [
+          {
+            "count": 13,
+            "names": [
+              "ops_summary",
+              "recent_bills",
+              "query_bills",
+              "purchase_orders",
+              "sales_orders",
+              "financial_bills",
+              "draft_finance_update",
+              "bill_detail",
+              "draft_bill_audit",
+              "draft_bill_update",
+              "draft_order_close",
+              "draft_bill_void",
+              "escalate_routing"
+            ]
+          }
+        ],
+        "escalations": [],
+        "escalated_from": ""
+      }
+    }
+  ]
+}

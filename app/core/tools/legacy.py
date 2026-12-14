@@ -155,7 +155,7 @@ def _t_ops_summary(args, ctx):
     desc="最近录了哪些单（最多 6 张，不是全量；问单据总数用 sql_query COUNT）",
     args_schema=_obj_schema(),
     examples=["最近录了哪些单", "最新几笔单据是什么", "看看刚刚录入的几张业务单"],
-    domains=["core", "workflow"],
+    domains=["core", "workflow", "report", "analytics", "purchase", "sales", "inventory", "finance"],
 )
 def _t_recent_bills(args, ctx):
     denied = _deny_if_scoped(ctx, "最近单据列表")

@@ -140,11 +140,18 @@ def _grounding_pool(observations, steps):
     return pool
 
 
-def numeric_grounded(ans, observations):
-    """答案里的每个数字都必须能在某步观察 JSON 里找到（防 LLM 编数）。"""
+def numeric_grounded(ans, observations, goal=None):
+    """答案里的每个数字都必须能在某步观察 JSON 里找到（防 LLM 编数）。
+
+    `goal`（用户原话）里的数字视为**用户已给定的事实**，复述它们（澄清追问、回绝说明）
+    不属于编造；只有观察与用户原话之外的数字才判为未接地。
+    """
     if not ans:
         return False
-    return _numbers_in(ans) <= _allow_numbers(observations)
+    allow = _allow_numbers(observations)
+    if goal:
+        allow |= _numbers_in(str(goal))
+    return _numbers_in(ans) <= allow
 
 
 def _fallback_answer(notes, steps):
@@ -670,8 +677,8 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             final_text = str(final).strip()
             # 先校验再收尾：未接地答案不是必然降级，而是给模型一次根据
             # 工具观察修正自己的机会。仍失败才走确定性模板兜底。
-            if observations and not numeric_grounded(final_text, observations):
-                missing = sorted(_numbers_in(final_text) - _allow_numbers(observations))[:10]
+            if observations and not numeric_grounded(final_text, observations, goal=goal):
+                missing = sorted(_numbers_in(final_text) - _allow_numbers(observations) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截",
                        "ungrounded_numbers": missing,
                        "correction": "只依据观察作答；删掉观察之外的数字与名称，若需总数/净额/差值请用单条 sql_query 的 SUM/COUNT 直接算出再引用，禁止心算",
@@ -846,7 +853,7 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
     接地校验的职责是「答案数字可追溯到 ERP 数据」，零观察时无可追溯对象，
     硬判反而误杀回绝语里复述的用户数字（v2 评测 d5 实测）。"""
     g_pool = _grounding_pool(observations, steps)
-    grounded = numeric_grounded(final, g_pool) if observations else True
+    grounded = numeric_grounded(final, g_pool, goal=goal) if observations else True
     answer = final
     if not grounded and (notes or steps):
         answer = _fallback_answer(notes, steps)
@@ -1026,8 +1033,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     llmmod._add_quirk(prof, "no_native_tools")
                     raise llmmod.NativeToolsUnsupportedError("端点返回 200 但静默忽略 tools，自动回落 JSON 循环")
             g_pool = _grounding_pool(observations, steps)
-            if observations and not numeric_grounded(content, g_pool):
-                missing = sorted(_numbers_in(content) - _allow_numbers(g_pool))[:10]
+            if observations and not numeric_grounded(content, g_pool, goal=goal):
+                missing = sorted(_numbers_in(content) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "grounding"}

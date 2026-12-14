@@ -290,6 +290,10 @@ def daily_trend(month=None):
 
 def top_parties(top=5):
     """往来单位累计净采购/净销售排行。"""
+    try:
+        top = max(1, min(int(top), 50))     # 评测/工具可能传字符串或浮点，必须归一
+    except (TypeError, ValueError):
+        top = 5
     sql = (
         "SELECT h.sub_type AS st, IFNULL(s.supplier,'') AS name, "
         f"SUM({_gross_expr('h')}) AS amt "

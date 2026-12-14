@@ -82,7 +82,7 @@ def _system_messages(args, ctx):
     desc="查询当前登录账号在 jshERP 中的角色、可操作仓库、客户范围与审核/反审核按钮权限",
     args_schema={"type": "object", "properties": {}},
     examples=["我有哪些操作权限", "我能审核单据吗", "我可以操作哪些仓库和客户"],
-    domains=["system", "analytics"],
+    domains=["system", "analytics", "workflow", "core"],
 )
 def _my_permissions(args, ctx):
     pctx = getattr(ctx, "perm_ctx", None) or permsmod.resolve_permissions(erp=ctx.erp)

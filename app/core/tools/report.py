@@ -121,6 +121,10 @@ def _report_inout_summary(args, ctx):
 )
 def _top_parties_scoped(ctx, top):
     """往来单位净额排行；受限成员走带 3 维度过滤的隔离 SQL 路径。"""
+    try:
+        top = max(1, min(int(top), 50))
+    except (TypeError, ValueError):
+        top = 10
     if not scoped(ctx):
         return ledgermod.top_parties(top=top)
     pctx = getattr(ctx, "perm_ctx", None)

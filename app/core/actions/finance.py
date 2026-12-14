@@ -48,6 +48,13 @@ def resolve_finance_create(payload, erp=None):
 
     acc_id = p.get("account_id")
     acc_name = str(p.get("account") or "").strip()
+    if not acc_id and acc_name.isdigit():
+        # 用户直接给账户 ID（「账户 ID 17」）：按 ID 精确解析，不当账户名匹配
+        for a in (erp.accounts() or []):
+            if str(a.get("id")) == acc_name:
+                acc_id = a.get("id")
+                acc_name = ""
+                break
     if not acc_id and acc_name:
         for a in (erp.accounts() or []):
             if str(a.get("name") or "").strip() == acc_name:
@@ -104,9 +111,16 @@ def resolve_finance_create(payload, erp=None):
             row_out["inOutItemId"] = int(r["inOutItemId"])
         if ftype in ("giro", "advance_in"):
             to_acc = r.get("accountId") or p.get("to_account_id")
-            if not to_acc and r.get("to_account"):
+            _to_name = str(r.get("to_account") or "").strip()
+            if not to_acc and _to_name.isdigit():
+                # 转入账户按 ID 给定时精确匹配（「账户 ID 18」）
                 for a in (erp.accounts() or []):
-                    if str(a.get("name") or "").strip() == str(r.get("to_account")).strip():
+                    if str(a.get("id")) == _to_name:
+                        to_acc = a.get("id")
+                        break
+            if not to_acc and _to_name:
+                for a in (erp.accounts() or []):
+                    if str(a.get("name") or "").strip() == _to_name:
                         to_acc = a.get("id")
                         break
             if not to_acc:

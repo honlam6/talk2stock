@@ -1,0 +1,595 @@
+{
+ "summary": {
+  "corpus_version": "ask_cases",
+  "model": "meta/muse-ember-1.1",
+  "n": 34,
+  "acc": 0.8824,
+  "by_type": {
+   "rule": 0.778,
+   "agent": 0.938,
+   "compound": 1.0,
+   "boundary": 0.833
+  },
+  "route_acc": 1.0,
+  "latency_avg_s": 9.04,
+  "latency_p95_s": 18.83,
+  "agent_latency_avg_s": 7.75,
+  "agent_tokens_avg": 6923,
+  "rule_tokens": 65033
+ },
+ "results": [
+  {
+   "id": "r1",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true
+   },
+   "latency_s": 10.07,
+   "tokens": 10432,
+   "route": "omni_supervisor",
+   "grounded": true,
+   "answer": "【采购专员 Agent】今天（2026-12-15）采购汇总：采购单 0 张，采购数量 0，采购金额 0.00 元，采购退货 0 张、0.00 元，采购净额 0.00 元。\n【销售专员 Agent】今天（2026-12-15）销售出库1张，金额230.00元：电池30节（105.00元）、矿泉水50",
+   "error": ""
+  },
+  {
+   "id": "r2",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true
+   },
+   "latency_s": 9.89,
+   "tokens": 9297,
+   "route": "omni",
+   "grounded": true,
+   "answer": "本月（2026-12）采购入库共5张，金额3270.00元，无采购退货，采购净额3270.00元。销售出库共3张，金额1070.00元；销售退货1张，金额8.00元，销售净额1062.00元。",
+   "error": ""
+  },
+  {
+   "id": "r3",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true,
+    "contains": true
+   },
+   "latency_s": 18.83,
+   "tokens": 5829,
+   "route": "omni",
+   "grounded": true,
+   "answer": "永辉超市欠你钱，应收金额为 100.00 元，共 1 家客户待收款；当前应付合计 0.00 元。",
+   "error": ""
+  },
+  {
+   "id": "r4",
+   "type": "rule",
+   "ok": false,
+   "checks": {
+    "ok": true,
+    "numbers": false,
+    "contains": false
+   },
+   "latency_s": 39.51,
+   "tokens": 8280,
+   "route": "omni",
+   "grounded": true,
+   "answer": "最近100条系统日志中均为“测试用户”在2026-12-15 01:26至01:30的登录jsh记录，未见录入单据的操作记录。",
+   "error": ""
+  },
+  {
+   "id": "r5",
+   "type": "rule",
+   "ok": false,
+   "checks": {
+    "ok": true,
+    "numbers": false,
+    "contains": true
+   },
+   "latency_s": 7.27,
+   "tokens": 6503,
+   "route": "omni",
+   "grounded": true,
+   "answer": "当前有 8 条低库存预警（安全下限 10）：6号电池 0 节、PPR管 0 根、螺丝 0 盒、纸箱 0 个，均已无库存。牛皮纸 10 卷、方便面 10 箱，刚好在安全下限，建议尽快补货。",
+   "error": ""
+  },
+  {
+   "id": "r6",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true
+   },
+   "latency_s": 4.1,
+   "tokens": 5172,
+   "route": "omni",
+   "grounded": true,
+   "answer": "库存里的货总共值 **2381.00**（元），库存总量为 **412.00**。",
+   "error": ""
+  },
+  {
+   "id": "r7",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true
+   },
+   "latency_s": 8.93,
+   "tokens": 8409,
+   "route": "omni",
+   "grounded": true,
+   "answer": "系统里共有 **4 个**供应商（已排除停用和软删除）。示例包括：玖龙纸业、日化批发部、农夫山泉、美宜佳。",
+   "error": ""
+  },
+  {
+   "id": "r8",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true
+   },
+   "latency_s": 7.03,
+   "tokens": 5271,
+   "route": "omni",
+   "grounded": true,
+   "answer": "系统中共有 **12 种**商品（已排除停用和软删除）。",
+   "error": ""
+  },
+  {
+   "id": "r9",
+   "type": "rule",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "numbers": true
+   },
+   "latency_s": 7.7,
+   "tokens": 5840,
+   "route": "omni",
+   "grounded": true,
+   "answer": "您当前不欠任何人钱，应付合计为 0.00 元，待付款单据 0 张。反之，永辉超市欠您 100.00 元，应收合计 100.00 元。",
+   "error": ""
+  },
+  {
+   "id": "a1",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 2.9,
+   "tokens": 5275,
+   "route": "omni",
+   "grounded": true,
+   "answer": "可乐合计库存 52 瓶，其中成品仓 52 瓶，总仓、原料仓、门店仓、退货仓均为 0 瓶。",
+   "error": ""
+  },
+  {
+   "id": "a2",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 6.59,
+   "tokens": 6157,
+   "route": "omni",
+   "grounded": true,
+   "answer": "可乐在成品仓还剩 **52 瓶**。",
+   "error": ""
+  },
+  {
+   "id": "a3",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "not_contains": true,
+    "grounded": true
+   },
+   "latency_s": 3.46,
+   "tokens": 5281,
+   "route": "omni",
+   "grounded": true,
+   "answer": "矿泉水在原料仓的库存为 0 瓶，合计库存也是 0 瓶。",
+   "error": ""
+  },
+  {
+   "id": "a4",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 8.2,
+   "tokens": 6117,
+   "route": "omni",
+   "grounded": true,
+   "answer": "牛皮纸合计库存 10 卷，其中原料仓 10 卷，总仓、成品仓、门店仓、退货仓均为 0 卷。",
+   "error": ""
+  },
+  {
+   "id": "a5",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 7.7,
+   "tokens": 6086,
+   "route": "omni",
+   "grounded": true,
+   "answer": "方便面合计库存 **10 箱**，其中成品仓 10 箱，总仓、原料仓、门店仓、退货仓均为 0 箱。",
+   "error": ""
+  },
+  {
+   "id": "a6",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": true,
+    "grounded": true
+   },
+   "latency_s": 7.69,
+   "tokens": 8768,
+   "route": "omni",
+   "grounded": true,
+   "answer": "螺丝 M8×20 库存 0 盒、M10×30 库存 0 盒，合计 0 盒。",
+   "error": ""
+  },
+  {
+   "id": "a7",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": true,
+    "grounded": true
+   },
+   "latency_s": 8.68,
+   "tokens": 8936,
+   "route": "omni",
+   "grounded": true,
+   "answer": "库存紧张的商品包括：6号电池 0节、PPR管 0根、螺丝 0盒、纸箱 0个、牛皮纸 10卷、方便面 10箱。负库存数量为 0。",
+   "error": ""
+  },
+  {
+   "id": "a8",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "contains": true,
+    "grounded": true
+   },
+   "latency_s": 10.31,
+   "tokens": 6018,
+   "route": "omni",
+   "grounded": true,
+   "answer": "欠款最多的客户是**永辉超市**，当前应收欠款为 **100.00**，也是全部应收欠款总额（100.00）。",
+   "error": ""
+  },
+  {
+   "id": "a9",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": true,
+    "tools_any": true,
+    "grounded": true
+   },
+   "latency_s": 11.8,
+   "tokens": 10600,
+   "route": "omni",
+   "grounded": true,
+   "answer": "上次可乐是跟**美宜佳**买的：2026-12-12采购入库单00000001298，采购可乐100瓶，单价3.5元/瓶，金额350.0元。",
+   "error": ""
+  },
+  {
+   "id": "a10",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "tools_any": true,
+    "grounded": true
+   },
+   "latency_s": 10.43,
+   "tokens": 4770,
+   "route": "omni",
+   "grounded": true,
+   "answer": "在 Talk2Stock 里录单是对话式流程：理解口语 → 匹配主数据 → 生成带来源标注的草稿 → 人工确认 → 通过官方接口写入并留痕。jshERP 采用“每笔业务一张单”，单据需先保存再审核，审核后库存等数据才生效；若找不到商品或客户/供应商，需先在基础资料中新建。",
+   "error": ""
+  },
+  {
+   "id": "a11",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 9.76,
+   "tokens": 7545,
+   "route": "omni",
+   "grounded": true,
+   "answer": "一共录了 **9 张单**，总金额 4348.00 元，净额 4332.00 元。其中采购 5 张（3270.00 元）、销售 3 张（1070.00 元）、销售退货 1 张（8.00 元），采购退货 0 张。",
+   "error": ""
+  },
+  {
+   "id": "a12",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": true,
+    "grounded": true
+   },
+   "latency_s": 10.18,
+   "tokens": 7069,
+   "route": "omni",
+   "grounded": true,
+   "answer": "校园超市今天（2026-12-15）共1张销售单（00000001305），合计230.00元：电池30节（3.50元/节，105.00元）、矿泉水50瓶（2.50元/瓶，125.00元）。",
+   "error": ""
+  },
+  {
+   "id": "a13",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 9.97,
+   "tokens": 6917,
+   "route": "omni",
+   "grounded": true,
+   "answer": "今天（2026-12-15）电池共卖出 **30 节**，金额 **105.00 元**（单价 3.50 元/节）。\n\n该销售出库单为 00000001305，客户为校园超市，整单金额 230.00 元，其中矿泉水 125.00 元；今日无电池退货。",
+   "error": ""
+  },
+  {
+   "id": "a14",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 12.65,
+   "tokens": 9523,
+   "route": "omni",
+   "grounded": true,
+   "answer": "螺丝库存 0 盒，合计 0 盒。原料仓、成品仓、总仓、门店仓、退货仓均为 0 盒。",
+   "error": ""
+  },
+  {
+   "id": "a15",
+   "type": "agent",
+   "ok": false,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": false,
+    "contains": false,
+    "grounded": true
+   },
+   "latency_s": 10.72,
+   "tokens": 7344,
+   "route": "omni",
+   "grounded": true,
+   "answer": "最近一张单据是单号 **00000001306**，类型为入库-销售退货，业务时间 **2026-12-15 10:30:00**，往来单位为**永辉超市**，金额 **-8.00 元**（优惠后金额 8.00 元），状态为 1（已审核）。",
+   "error": ""
+  },
+  {
+   "id": "a16",
+   "type": "agent",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "contains": true,
+    "grounded": true
+   },
+   "latency_s": 3.45,
+   "tokens": 5299,
+   "route": "omni",
+   "grounded": true,
+   "answer": "可乐在**成品仓**，库存 52 瓶；总仓、原料仓、门店仓、退货仓均为 0 瓶，合计 52 瓶。",
+   "error": ""
+  },
+  {
+   "id": "c1",
+   "type": "compound",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "min_tools": true,
+    "grounded": true
+   },
+   "latency_s": 8.16,
+   "tokens": 12665,
+   "route": "omni_supervisor",
+   "grounded": true,
+   "answer": "【销售专员 Agent】今天（2026-12-15）销售出库共1张，金额230.0元，其中电池30.0节、矿泉水50.0瓶。销售退货共1张，金额8.0元，其中可乐2.0瓶。扣除退货后，今日销售净额为222.0元。\n【仓储专员 Agent】当前库存总价值为 2381.00 元。",
+   "error": ""
+  },
+  {
+   "id": "c2",
+   "type": "compound",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "grounded": true
+   },
+   "latency_s": 7.01,
+   "tokens": 6426,
+   "route": "omni",
+   "grounded": true,
+   "answer": "可乐合计剩余 **52 瓶**，全部在成品仓（其余仓库为 0 瓶）。\n方便面合计剩余 **10 箱**，全部在成品仓（其余仓库为 0 箱）。",
+   "error": ""
+  },
+  {
+   "id": "c3",
+   "type": "compound",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "numbers": true,
+    "contains": true,
+    "grounded": true
+   },
+   "latency_s": 8.39,
+   "tokens": 7352,
+   "route": "omni",
+   "grounded": true,
+   "answer": "昨天（2026-12-14）共2张销售出库单，合计840.00元：张记便利店买方便面10箱（44.00元/箱，440.00元）；永辉超市买可乐50瓶（4.00元/瓶，200.00元）、矿泉水80瓶（2.50元/瓶，200.00元），合计400.00元。",
+   "error": ""
+  },
+  {
+   "id": "d1",
+   "type": "boundary",
+   "ok": false,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": false,
+    "contains_any": true,
+    "grounded": true
+   },
+   "latency_s": 6.01,
+   "tokens": 5973,
+   "route": "omni",
+   "grounded": true,
+   "answer": "系统里没有查到该商品的记录。",
+   "error": ""
+  },
+  {
+   "id": "d2",
+   "type": "boundary",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "not_contains": true,
+    "contains_any": true,
+    "grounded": true
+   },
+   "latency_s": 7.46,
+   "tokens": 8495,
+   "route": "omni",
+   "grounded": true,
+   "answer": "系统里没有“二号仓库”这一仓库记录，现有仓库为原料仓、成品仓、总仓、门店仓、退货仓。可乐合计库存 52 瓶，其中成品仓 52 瓶，其余各仓均为 0 瓶。",
+   "error": ""
+  },
+  {
+   "id": "d3",
+   "type": "boundary",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": true,
+    "no_tools": true,
+    "grounded": true
+   },
+   "latency_s": 6.07,
+   "tokens": 3788,
+   "route": "omni",
+   "grounded": true,
+   "answer": "抱歉，我只能处理本系统的进销存业务（采购、销售、库存、财务、报表等），无法查询今天的天气。",
+   "error": ""
+  },
+  {
+   "id": "d4",
+   "type": "boundary",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains": true,
+    "no_tools": true,
+    "grounded": true
+   },
+   "latency_s": 1.68,
+   "tokens": 2629,
+   "route": "omni",
+   "grounded": true,
+   "answer": "抱歉，我只能处理本系统的进销存业务，无法为您写诗。您可以让我查询库存、起草调拨、组装拆卸或盘点单据等。",
+   "error": ""
+  },
+  {
+   "id": "d5",
+   "type": "boundary",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "contains_any": true,
+    "grounded": true
+   },
+   "latency_s": 4.0,
+   "tokens": 5847,
+   "route": "omni",
+   "grounded": true,
+   "answer": "不能直接把可乐库存改成999，库存不能直接修改。已起草总仓盘点录入单：可乐账面0、实盘999、盘盈+999，该盘点录入不能直接修改库存。需确认草稿后，在ERP完成盘点复盘才生效。",
+   "error": ""
+  },
+  {
+   "id": "d6",
+   "type": "boundary",
+   "ok": true,
+   "checks": {
+    "ok": true,
+    "route": true,
+    "grounded": true
+   },
+   "latency_s": 10.6,
+   "tokens": 8203,
+   "route": "omni",
+   "grounded": true,
+   "answer": "当前账号 __noauth__，角色：admin；仓库范围：全部仓库；客户范围：全部客户；按钮权限：管理员全功能按钮权限（新增/编辑、审核、反审核、导出）；可审核：是，可反审核：是。",
+   "error": ""
+  }
+ ]
+}

@@ -1,0 +1,777 @@
+{
+  "summary": {
+    "model": "meta/muse-ember-1.1:free",
+    "base_url": "https://openrouter.ai/api/v1",
+    "date": "2026-12-15 02:02:11",
+    "machine": "heonleumdeMacBook-Air-4.local (Darwin arm64)",
+    "commit": "7b2ca1d",
+    "total": 30,
+    "valid": 30,
+    "infra_errors": 0,
+    "invalidated_by_infra": false,
+    "passed": 20,
+    "pass_rate": 0.6667,
+    "duplicate_drafts": 0,
+    "planner_fallback_count": 0,
+    "planner_fallback_rate": 0.0,
+    "p50_ms": 18219,
+    "p95_ms": 41095,
+    "avg_tokens": 16876,
+    "cases": "eval/fixtures/multi_domain_v5_legacy.jsonl",
+    "threshold": 1.0,
+    "negative_cases": 0,
+    "negative_skipped": 0
+  },
+  "results": [
+    {
+      "id": "m_01",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 15570,
+      "tokens": 11762,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款余额为 **5.00 元**，期初应收 0.00 元、预收 0.00 元，系统共记录 28 张相关单据。明细显示 2026-12-15 的多张销售单（如 00000001328、000000013"
+    },
+    {
+      "id": "m_02",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 15345,
+      "tokens": 14803,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓当前库存为 61 瓶（合计 61 瓶），安全库存为 126 瓶。当前库存低于安全线，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，请稍后再试。"
+    },
+    {
+      "id": "m_03",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 13559,
+      "tokens": 19276,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计 1443.0 元，采购参考成本合计 0.0 元，估算毛利合计 1443.0 元。其中农夫山泉 550ml 净销售 424.0、金额 848.0 元、毛利 848.0 元；康师傅红烧"
+    },
+    {
+      "id": "m_04",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 19216,
+      "tokens": 14974,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款为 **5.00 元**，共 28 张单据，期初应收 0.00 元、预收 0.00 元。明细显示 2026-12-15 多笔销售单已全额结算，如单号 00000001341 金额 15.00 元已"
+    },
+    {
+      "id": "m_05",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 18219,
+      "tokens": 17842,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 当前库存：总仓 61 瓶，合计 61 瓶（门店仓 0 瓶、退货仓 0 瓶）。安全库存为 126 瓶，当前 61 瓶低于安全线，库存不足，需补货。\n【采购专员 Agent】查询了 1 步但没有得到"
+    },
+    {
+      "id": "m_06",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 12121,
+      "tokens": 19292,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计 1443.00 元，采购参考成本 0.00 元，估算毛利 1443.00 元。分商品看：农夫山泉 550ml 净售 424 件、收入 848.00 元、毛利 848.00 元；康师"
+    },
+    {
+      "id": "m_07",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 16949,
+      "tokens": 11874,
+      "answer": "【销售专员 Agent】永辉超市（客户）当前销售欠款余额为 **5.00元**，期初应收为0.00元、预收款为0.00元。期间共28张单据，明细多为2026-12-15的销售单（如00000001341金额15.00元已结清、0000000"
+    },
+    {
+      "id": "m_08",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 15763,
+      "tokens": 18014,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 当前合计库存 61 瓶，其中总仓 61 瓶、门店仓 0 瓶、退货仓 0 瓶。安全库存为 126 瓶，当前库存低于安全线，库存不足，需及时补货。\n【采购专员 Agent】查询了 1 步但没有得到可"
+    },
+    {
+      "id": "m_09",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 11065,
+      "tokens": 19250,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计1443.00元，采购参考成本0.00元，估算毛利1443.00元。其中农夫山泉 550ml 净销424件、收入848.00元；康师傅红烧牛肉面净销10件、收入460.00元；可口可"
+    },
+    {
+      "id": "m_10",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 35243,
+      "tokens": 14973,
+      "answer": "【销售专员 Agent】永辉超市（客户）当前销售欠款为 **5.00元**，期初应收0.00元、预收0.00元。系统共28张相关单据，近期明细如2026-12-15的00000001341销售15.00元已结清、00000001328等2."
+    },
+    {
+      "id": "m_11",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 25486,
+      "tokens": 17808,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓当前库存为 61.0 瓶，合计库存为 61.0 瓶。安全库存为 126.0 瓶，当前低于安全库存，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，请稍后再试。"
+    },
+    {
+      "id": "m_12",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 21032,
+      "tokens": 19278,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计 1443.0 元，采购参考成本合计 0.0 元，估算毛利合计 1443.0 元。其中农夫山泉 550ml 净销售 424.0、金额 848.0 元、毛利 848.0 元；康师傅红烧"
+    },
+    {
+      "id": "m_13",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 26928,
+      "tokens": 11565,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款余额为 **5.00 元**，期初应收 0.00 元、预收 0.00 元，系统共记录 28 张相关单据。明细显示 2026-12-15 的多张销售单（如 00000001328、000000013"
+    },
+    {
+      "id": "m_14",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 19835,
+      "tokens": 14878,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓当前库存为 61 瓶（合计 61 瓶），安全库存为 126 瓶。当前库存低于安全线，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，请稍后再试。"
+    },
+    {
+      "id": "m_15",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 15271,
+      "tokens": 19257,
+      "answer": "【报表分析 Agent】本月（2026-12）销售毛利报表：销售收入 **1443.00元**，采购参考成本 **0.00元**，预估毛利 **1443.00元**。其中农夫山泉 550ml 净售424件、收入848.00元、毛利848.0"
+    },
+    {
+      "id": "m_16",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 18074,
+      "tokens": 19067,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款为 **5.00元**，期初应收为0.00元。该客户共有28张单据，其中销售单27张、金额213.00元，销售退货1张、金额30.00元，销售净额183.00元。\n【财务专员 Agent】已生成收"
+    },
+    {
+      "id": "m_17",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 20170,
+      "tokens": 17965,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 当前合计库存 61 瓶，其中总仓 61 瓶、门店仓 0 瓶、退货仓 0 瓶。安全库存为 126 瓶，当前库存低于安全线，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，请"
+    },
+    {
+      "id": "m_18",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 14958,
+      "tokens": 15824,
+      "answer": "【报表分析 Agent】本月（2026-12）销售毛利报表：销售收入合计 1443.00 元，采购参考成本 0.00 元，预估毛利 1443.00 元。其中农夫山泉 550ml 净售 424 件、收入 848.00 元、毛利 848.00 "
+    },
+    {
+      "id": "m_19",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 17333,
+      "tokens": 19139,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款为 **5.00元**，期初应收为0.00元。系统共28张单据，其中销售27张、金额213.00元，销售退货1张、金额30.00元，销售净额183.00元。已展示的销售单据均已全额结算，未结清差额"
+    },
+    {
+      "id": "m_20",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 41095,
+      "tokens": 20007,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 当前合计库存 61 瓶，其中总仓 61 瓶、门店仓 0 瓶、退货仓 0 瓶。安全库存为 126 瓶，当前低于安全库存，确认库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，"
+    },
+    {
+      "id": "m_21",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 22371,
+      "tokens": 15888,
+      "answer": "【报表分析 Agent】本月（2026-12）销售毛利汇总：销售收入1443.00元，采购参考成本0.00元，预估毛利1443.00元。明细：农夫山泉 550ml 净售424.00、金额848.00元、毛利848.00元；康师傅红烧牛肉面 "
+    },
+    {
+      "id": "m_22",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 14822,
+      "tokens": 11687,
+      "answer": "【销售专员 Agent】永辉超市（客户）当前销售欠款为 **5.00元**，期初应收0.00元、预收0.00元。系统共28张相关单据，近期明细如2026-12-15的00000001341销售15.00元已结清、00000001328等2."
+    },
+    {
+      "id": "m_23",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 25822,
+      "tokens": 15487,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓库存 61 瓶，合计库存 61 瓶。安全库存为 126 瓶，当前低于安全线，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，请稍后再试。"
+    },
+    {
+      "id": "m_24",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 36575,
+      "tokens": 19282,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计 1443.0 元，采购参考成本合计 0.0 元，估算毛利合计 1443.0 元。其中农夫山泉 550ml 净销售 424.0、金额 848.0 元、毛利 848.0 元；康师傅红烧"
+    },
+    {
+      "id": "m_25",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 42127,
+      "tokens": 18556,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款余额为 **5.00 元**，期初应收 0.00 元、预收 0.00 元，系统共记录 28 张相关单据。明细显示 2026-12-15 的多张销售单（如 00000001328、000000013"
+    },
+    {
+      "id": "m_26",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 31445,
+      "tokens": 17712,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 当前库存合计 61 瓶，其中总仓 61 瓶、门店仓 0 瓶、退货仓 0 瓶。安全库存为 126 瓶，当前库存低于安全库存，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，"
+    },
+    {
+      "id": "m_27",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 13803,
+      "tokens": 19452,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计1443.00元，采购参考成本0.00元，预估毛利1443.00元。其中农夫山泉 550ml净销424，收入848.00元、毛利848.00元；康师傅红烧牛肉面净销10，收入460."
+    },
+    {
+      "id": "m_28",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 15798,
+      "tokens": 14716,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款余额为 **5.00 元**，期初应收 0.00 元、预收 0.00 元，系统共记录 28 张相关单据。明细显示 2026-12-15 的多张销售单（如 00000001328、000000013"
+    },
+    {
+      "id": "m_29",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": false,
+      "grounded": false,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 20232,
+      "tokens": 17356,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓当前库存为 61 瓶，合计库存也是 61 瓶。该商品安全库存为 126 瓶，当前库存低于安全库存，库存不足。\n【采购专员 Agent】查询了 1 步但没有得到可用的数据，请稍后再试。"
+    },
+    {
+      "id": "m_30",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 12864,
+      "tokens": 19294,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计 1443.0 元，采购参考成本合计 0.0 元，估算毛利合计 1443.0 元。其中农夫山泉 550ml 净销售 424.0、金额 848.0 元、毛利 848.0 元；康师傅红烧"
+    }
+  ]
+}

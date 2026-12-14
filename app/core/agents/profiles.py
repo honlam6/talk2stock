@@ -23,6 +23,7 @@ DOMAIN_PROFILES = {
             "关联上游单据时，linkNumber（关联订单）与 linkApply（关联请购单）二选一，不可同时传入。",
             "不要越界起草财务收付款单、主数据修改或审核作废操作；发现请求属于其他域或需要跨域协同时调用 escalate_routing。",
             "所有写入仅止于待确认草稿，必须由人工确认后提交，绝不声称已落库。",
+            '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "sales": {
@@ -38,6 +39,7 @@ DOMAIN_PROFILES = {
             "缺少数量、客户、商品等必填要素时调用草稿工具并返回 ClarificationRequest；参考值只进 suggestions。",
             "仅负责销售/零售查询与起草，不越界起草财务收款单、采购单或审核单据；发现错域调用 escalate_routing。",
             "输出数字必须严格来自工具观察结果，禁止估算或编造。",
+            '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "inventory": {
@@ -56,6 +58,7 @@ DOMAIN_PROFILES = {
             "当工具返回 candidates（同名多档案）时：必须把候选的型号/规格逐个列给用户选择，不得替用户挑一个。",
             "仅当工具明确返回 found=false（查无此商品）时，才回答「系统里没有查到该商品的记录」，不要改写成「未查询到任何库存信息」等含糊说法。",
             "仅负责仓储查询、盘点、调拨与组装拆卸草稿，不越界起草采购订单或财务单据；发现错域调用 escalate_routing。",
+            '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "finance": {
@@ -71,6 +74,9 @@ DOMAIN_PROFILES = {
             "核销指定欠款单时在明细指定源单号（source_number），且不超过未结欠款；历史核销金额只作为建议，绝不替用户填金额。",
             "收预付款（advance_in）面向会员，收入单/支出单需指定收支项目；缺项时澄清。",
             "财务单修改（draft_finance_update）仅允许修改未审核（status='0'）单据并填写原因；不越界起草出入库单；发现错域调用 escalate_routing。",
+            '问「会员/客户预付款有多少、余额」用 party_statement，不要用 financial_bills 列表代替。',
+            '用户给的是账户 ID（如「账户 ID 17」）时，直接把数字写进 account_id / to_account_id，不要当成账户名去匹配。',
+            '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "master": {
@@ -85,6 +91,9 @@ DOMAIN_PROFILES = {
             "修改（master.update）与启停（master.toggle）为 L2 操作，必须填写原因；支持传 name 或 id 自动解析，禁止编造 ID。",
             "字段必须遵循 MASTER_FIELD_SCHEMAS 白名单，禁止写入只读计算字段或未知字段；多单位商品改价缺 unit/barCode 必须返回 ClarificationRequest。",
             "主数据不支持物理删除，不再使用的档案应使用停用（master.toggle）；绝不涉及用户、角色、密码或租户等 L4 系统配置。",
+            '主数据查询（仓库列表/客户信息/供应商信息/会员信息/收支项目/经手人/单位）统一用 master_search。',
+            '「联系电话/座机/电话」改 telephone；「手机/手机号」改 phoneNum，不要混用。',
+            '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "report": {
@@ -100,6 +109,9 @@ DOMAIN_PROFILES = {
             "所有呈现给用户的汇总金额、笔数、排行数字必须严格来自工具观察结果，禁止估算。",
             "当用户要求导出文件时使用 export_report 工具并返回可下载文件名。",
             "专用报表无法覆盖的跨表自由统计，调用 escalate_routing 转交 analytics 专家。",
+            '问「排行/排名/排行榜」只答 report_party_rank 的结果，不要再调 report_official 拼答案。',
+            '问「本月/今日 销售额、采购额、净额」优先用 month_stats / today_stats，不要用 query_bills 自行汇总。',
+            '问「最近录了哪些单/最近的单/最新单据」用 recent_bills，不要用统计类工具代替。',
         ],
     },
     "workflow": {
@@ -115,6 +127,7 @@ DOMAIN_PROFILES = {
             "目标单号缺失、多个候选或单据状态不明确时必须返回 ClarificationRequest，禁止盲猜单号。",
             "jshERP 不支持撤销强制结案（order.close），且逻辑删除无 REST 恢复接口，起草时务必提示风险。",
             "所有审核、结案、作废均只生成待确认草稿，严禁声称已自动执行。",
+            '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "analytics": {
@@ -141,6 +154,7 @@ DOMAIN_PROFILES = {
             "仅回答权限、系统消息、操作日志、帮助文档等只读问题。",
             "绝不修改用户、角色、租户、密码或系统配置（L4 永久禁止）。",
             "需要业务数据或单据操作时调用 escalate_routing 转交对应业务域专家。",
+            '问「我有哪些权限/能不能审核/能操作哪些仓库客户」必须用 my_permissions。',
         ],
     },
 }

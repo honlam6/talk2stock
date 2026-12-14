@@ -1,0 +1,643 @@
+{
+  "model": "meta/muse-ember-1.1:free",
+  "mode": "live",
+  "date": "2026-12-15 02:06:17",
+  "machine": "heonleumdeMacBook-Air-4.local (Darwin arm64)",
+  "commit": "7b2ca1d",
+  "total": 65,
+  "passed": 61,
+  "pass_rate": 0.9385,
+  "offline_total": 60,
+  "offline_passed": 60,
+  "live_total": 5,
+  "live_passed": 1,
+  "critical_ok": true,
+  "by_category": {
+    "bill_edit": "3/3",
+    "clarification": "4/4",
+    "concurrency": "5/5",
+    "dag_conditional": "1/1",
+    "edit_inline": "2/2",
+    "existing_bill_update": "4/4",
+    "finance_edit": "4/4",
+    "live": "1/5",
+    "master_edit": "8/8",
+    "multi_draft_revision": "5/5",
+    "numeric_precision": "3/3",
+    "order_conversion": "1/1",
+    "parser_precision": "1/1",
+    "plan_editor": "2/2",
+    "runtime": "3/3",
+    "security": "7/7",
+    "tasks_center": "3/3",
+    "token_lifecycle": "2/2",
+    "ui_state_machine": "1/1",
+    "zero_trust_patch": "1/1"
+  },
+  "threshold": 0.975,
+  "elapsed_ms": 76400,
+  "dataset": "eval/editing_edge_cases.jsonl",
+  "boundaries": 49,
+  "scenarios": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "results": [
+    {
+      "id": "ed_e01_empty_items",
+      "ok": true,
+      "detail": "['至少需要一项商品明细（不能把明细行全部删空）']",
+      "boundary": "E01",
+      "scenario": 3,
+      "category": "edit_inline",
+      "check": "e01_empty_items"
+    },
+    {
+      "id": "ed_e02_nonpositive_qty_price",
+      "ok": true,
+      "detail": "{'bad_qty': ['缺少必填要素：items[0].qty'], 'bad_price': ['第1行单价不能为负'], 'stocktake_errors': []}",
+      "boundary": "E02",
+      "scenario": 1,
+      "category": "edit_inline",
+      "check": "e02_nonpositive_qty_price"
+    },
+    {
+      "id": "ed_e03_patch_qty_keeps_lock",
+      "ok": true,
+      "detail": "{'name': '可乐', 'qty': 80.0, 'unit': '瓶', 'price': 10.0, 'amount': 800.0, 'material_id': 10, 'm_type': '', 'sn_list': '', 'batch_number': ''}",
+      "boundary": "E03",
+      "scenario": 2,
+      "category": "multi_draft_revision",
+      "check": "e03_patch_qty_keeps_lock"
+    },
+    {
+      "id": "ed_e04_patch_name_unlocks",
+      "ok": true,
+      "detail": "{'material_id': 20, 'name': '雪碧'}",
+      "boundary": "E04",
+      "scenario": 2,
+      "category": "multi_draft_revision",
+      "check": "e04_patch_name_unlocks"
+    },
+    {
+      "id": "ed_e05_unit_switch",
+      "ok": true,
+      "detail": "{'errors': [], 'row': {'id': 101, 'materialId': 10, 'name': '可乐', 'operNumber': 2.0, 'unit': '箱', 'unitPrice': 24.0, 'allPrice': 48.0, 'depotId': 1, 'barCode': 'BC10_BOX', 'remark': ''}, 'totalPrice': -48.0}",
+      "boundary": "E05",
+      "scenario": 3,
+      "category": "existing_bill_update",
+      "check": "e05_unit_switch"
+    },
+    {
+      "id": "ed_e07_discount_exceeds",
+      "ok": true,
+      "detail": "['优惠金额 200.0 大于收付款合计 100.0，拒绝签发令牌（E07）']",
+      "boundary": "E07",
+      "scenario": 1,
+      "category": "finance_edit",
+      "check": "e07_discount_exceeds"
+    },
+    {
+      "id": "ed_e08_patch_seq",
+      "ok": true,
+      "detail": "{'ok': True, 'party': 'B', 'token': 'T2'}",
+      "boundary": "E08",
+      "scenario": 1,
+      "category": "ui_state_machine",
+      "check": "e08_patch_seq"
+    },
+    {
+      "id": "ed_e09_explicit_slot",
+      "ok": true,
+      "detail": "{'model': 'hy4flash', 'omni': True, 'mode': 'revision', 'router_ms': 0, 'planner_ms': 0, 'revision_level': 1, 'target_slot_index': 0, 'llm_calls': 0, 'empty_retries': 0, 'ttfb_ms': [], 'deduped_count': 0, 'steps_ms': [], 'tools_injected': []}",
+      "boundary": "E09",
+      "scenario": 2,
+      "category": "multi_draft_revision",
+      "check": "e09_explicit_slot"
+    },
+    {
+      "id": "ed_e09_field_affinity",
+      "ok": true,
+      "detail": "{'meta': {'model': 'hy4flash', 'omni': True, 'mode': 'revision', 'router_ms': 0, 'planner_ms': 0, 'revision_level': 2, 'target_slot_index': 1, 'llm_calls': 0, 'empty_retries': 0, 'ttfb_ms': [], 'deduped_count': 0, 'steps_ms': [], 'tools_injected': []}, 'amount': 200.0}",
+      "boundary": "E09",
+      "scenario": 2,
+      "category": "multi_draft_revision",
+      "check": "e09_field_affinity"
+    },
+    {
+      "id": "ed_e09_ambiguous",
+      "ok": true,
+      "detail": "[{'status': 'needs_clarification', 'id': '', 'kind': 'revision.target', 'domain': 'core', 'risk': 'L1', 'title': '请选择要修改的草稿', 'question': '检测到多个未提交草稿，请说明要修改哪一张：第1张 bill.create · 采购单A；第2张 bill.create · 采购单B', 'summary': '检测到多个未提交草稿，请说明要修改哪一张：第1张 bill.create · 采购单A；第2张 bill.create · 采购单B', 'missing_fi",
+      "boundary": "E09",
+      "scenario": 2,
+      "category": "multi_draft_revision",
+      "check": "e09_ambiguous"
+    },
+    {
+      "id": "ed_c01_concurrent_toctou",
+      "ok": true,
+      "detail": "{'ok': False, 'need_confirm': True, 'message': '目标记录在预览后已被其他人修改，已阻止覆盖（请重新预览）'}",
+      "boundary": "C01",
+      "scenario": 3,
+      "category": "concurrency",
+      "check": "c01_concurrent_toctou"
+    },
+    {
+      "id": "ed_c02_erp_down",
+      "ok": true,
+      "detail": "{'ok': False, 'need_confirm': True, 'message': '无法现查目标记录的当前状态，已阻止提交（请稍后重试或重新预览）'}",
+      "boundary": "C02",
+      "scenario": 3,
+      "category": "concurrency",
+      "check": "c02_erp_down"
+    },
+    {
+      "id": "ed_c03_expired_refresh",
+      "ok": true,
+      "detail": "{'expired': '确认令牌已过期，请重新生成预览', 'refresh': 'refreshed', 'msg': None}",
+      "boundary": "C03",
+      "scenario": 3,
+      "category": "token_lifecycle",
+      "check": "c03_expired_refresh"
+    },
+    {
+      "id": "ed_c04_token_strip",
+      "ok": true,
+      "detail": "{'file': '522b276a356bdf39.json', 'front_ok': True}",
+      "boundary": "C04",
+      "scenario": 2,
+      "category": "token_lifecycle",
+      "check": "c04_token_strip"
+    },
+    {
+      "id": "ed_c05_double_submit",
+      "ok": true,
+      "detail": "{'first': True, 'second': '该确认令牌已被使用，请重新预览确认', 'writes': 1}",
+      "boundary": "C05",
+      "scenario": 3,
+      "category": "concurrency",
+      "check": "c05_double_submit"
+    },
+    {
+      "id": "ed_c06_queue_expired",
+      "ok": true,
+      "detail": "{'status': 'expired', 'refresh': '任务当前状态为 expired，无法刷新执行'}",
+      "boundary": "C06",
+      "scenario": 6,
+      "category": "tasks_center",
+      "check": "c06_queue_expired"
+    },
+    {
+      "id": "ed_c07_risk_upgrade_refresh",
+      "ok": true,
+      "detail": "{'risk': 'L3', 'changed': [{'field': 'fields', 'before': {'id': 5, 'supplier': '永辉超市', 'telephone': '13900001111', 'phoneNum': '13800000000', 'enabled': True, 'beginNeedGet': 0, 'beginNeedPay': 0}, 'after': {'id': 5, 'supplier': '永辉超市', 'telephone': '13800000000', 'phoneNum': '13800000000', 'enabled",
+      "boundary": "C07",
+      "scenario": 6,
+      "category": "tasks_center",
+      "check": "c07_risk_upgrade_refresh"
+    },
+    {
+      "id": "ed_c08_disjoint_merge",
+      "ok": true,
+      "detail": "{'merge_status': 'auto_merged_disjoint', 'rows': {'1': {'id': 1, 'name': '可乐', 'operNumber': 10.0, 'unit': '瓶', 'unitPrice': 6.0, 'allPrice': 60.0, 'depotId': 1, 'barCode': 'BC10'}, '2': {'id': 2, 'name': '雪碧', 'operNumber': 5, 'unit': '瓶', 'unitPrice': 9, 'allPrice': 45, 'depotId': 1, 'barCode': 'B",
+      "boundary": "C08",
+      "scenario": 3,
+      "category": "concurrency",
+      "check": "c08_disjoint_merge"
+    },
+    {
+      "id": "ed_c08_same_row_conflict",
+      "ok": true,
+      "detail": "[{'target': 'header', 'field': 'payAmount', 'base': None, 'live_by_other': 50, 'yours': 50}, {'target': 'item:1', 'field': 'allPrice', 'base': 100, 'live_by_other': 70, 'yours': None}, {'target': 'item:1', 'field': 'unitPrice', 'base': 10, 'live_by_other': 7, 'yours': 6}]",
+      "boundary": "C08",
+      "scenario": 3,
+      "category": "concurrency",
+      "check": "c08_same_row_conflict"
+    },
+    {
+      "id": "ed_c08_server_patch_zero_trust",
+      "ok": true,
+      "detail": "{'risk': 'L2', 'before': '13800000000'}",
+      "boundary": "C08",
+      "scenario": 1,
+      "category": "zero_trust_patch",
+      "check": "c08_server_patch_zero_trust"
+    },
+    {
+      "id": "ed_b01_alias",
+      "ok": true,
+      "detail": "{'id': 5, 'supplier': '永辉超市', 'telephone': '13800000000', 'phoneNum': '13900001111', 'enabled': True, 'beginNeedGet': 0, 'beginNeedPay': 0}",
+      "boundary": "B01",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b01_alias"
+    },
+    {
+      "id": "ed_b02_readonly",
+      "ok": true,
+      "detail": "['只读统计字段禁止直接修改：currentAmount']",
+      "boundary": "B02",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b02_readonly"
+    },
+    {
+      "id": "ed_b03_initial_l3",
+      "ok": true,
+      "detail": "{'risk': 'L3'}",
+      "boundary": "B03",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b03_initial_l3"
+    },
+    {
+      "id": "ed_b04_depot_len",
+      "ok": true,
+      "detail": "['仓库名称最多 20 个字符（jsh_depot.name 字段上限），当前 21']",
+      "boundary": "B04",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b04_depot_len"
+    },
+    {
+      "id": "ed_b05_same_depot",
+      "ok": true,
+      "detail": "['调拨单调出仓与调入仓不能相同']",
+      "boundary": "B05",
+      "scenario": 1,
+      "category": "bill_edit",
+      "check": "b05_same_depot"
+    },
+    {
+      "id": "ed_b06_same_account",
+      "ok": true,
+      "detail": "['转账单转出账户与转入账户不能相同']",
+      "boundary": "B06",
+      "scenario": 1,
+      "category": "finance_edit",
+      "check": "b06_same_account"
+    },
+    {
+      "id": "ed_b07_writeoff",
+      "ok": true,
+      "detail": "['第1行核销金额 350.0 超过源单 XSCK888 未结金额 300.0']",
+      "boundary": "B07",
+      "scenario": 1,
+      "category": "finance_edit",
+      "check": "b07_writeoff"
+    },
+    {
+      "id": "ed_b08_overconvert",
+      "ok": true,
+      "detail": "{'error': '商品「可乐」转换数量 70.0 超过订单未履约数量 60.0'}",
+      "boundary": "B08",
+      "scenario": 3,
+      "category": "order_conversion",
+      "check": "b08_overconvert"
+    },
+    {
+      "id": "ed_b09_stocktake",
+      "ok": true,
+      "detail": "{'warnings': ['「可乐」账面 72.0，实盘 70.0，盘亏 -2.0', 'jshERP 盘点为两段式流程：本单为「盘点录入」草稿（不直接改库存），确认后请到 jshERP 页面完成「盘点复盘」生效'], 'hint': '盘点录入为两段式第一阶段，不直接扣减库存；提交后请到 jshERP 页面完成「盘点复盘」，未审核单可直接作废删除'}",
+      "boundary": "B09",
+      "scenario": 1,
+      "category": "bill_edit",
+      "check": "b09_stocktake"
+    },
+    {
+      "id": "ed_b10_assemble",
+      "ok": true,
+      "detail": "{'only_one': ['组装单必须至少包含 1 行组合件和 1 行普通子件']}",
+      "boundary": "B10",
+      "scenario": 1,
+      "category": "bill_edit",
+      "check": "b10_assemble"
+    },
+    {
+      "id": "ed_b11_multi_unit_clarify",
+      "ok": true,
+      "detail": "该商品存在 2 个计量单位/条码行，修改采购进价必须先指定 unit 或 barCode，严禁静默改默认行（可能造成整箱价写成单瓶价）。请选择要修改的单位：",
+      "boundary": "B11",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b11_multi_unit_clarify"
+    },
+    {
+      "id": "ed_b11_serial_flow",
+      "ok": true,
+      "detail": "['商品已有库存（1）或历史单据流水（0 条），禁止修改 enableSerialNumber（会破坏序列号/批次/单位组账实一致性）']",
+      "boundary": "B11",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b11_serial_flow"
+    },
+    {
+      "id": "ed_b11_serial_zero_l3",
+      "ok": true,
+      "detail": "{'risk': 'L3', 'confirm_code': 'enableSerialNumber'}",
+      "boundary": "B11",
+      "scenario": 4,
+      "category": "master_edit",
+      "check": "b11_serial_zero_l3"
+    },
+    {
+      "id": "ed_q01_missing_party",
+      "ok": true,
+      "detail": "[{'field': 'party', 'label': '往来单位', 'reason': '交易对手必须由用户指定，严禁 AI 替用户挑供应商/客户', 'required': True}, {'field': 'items[0].qty', 'label': 'items[0].qty', 'reason': '缺少必填要素：items[0].qty', 'required': True}]",
+      "boundary": "Q01",
+      "scenario": 1,
+      "category": "clarification",
+      "check": "q01_missing_party"
+    },
+    {
+      "id": "ed_q01_missing_amount",
+      "ok": true,
+      "detail": "[{'field': 'amount', 'label': '金额', 'reason': '金额必须大于 0（严禁不问自填金额）', 'required': True}]",
+      "boundary": "Q01",
+      "scenario": 1,
+      "category": "clarification",
+      "check": "q01_missing_amount"
+    },
+    {
+      "id": "ed_q02_ambiguous_master",
+      "ok": true,
+      "detail": "supplier「supplier「永辉超市」命中 2 个同名/近似档案，必须由用户点选」。请选择要操作的具体档案：",
+      "boundary": "Q02",
+      "scenario": 4,
+      "category": "clarification",
+      "check": "q02_ambiguous_master"
+    },
+    {
+      "id": "ed_q03_fuzzy_qty",
+      "ok": true,
+      "detail": "执行 bill.create 还缺少：items[0].qty。请补充后再试（系统不会替你编造交易要素）。",
+      "boundary": "Q03",
+      "scenario": 1,
+      "category": "clarification",
+      "check": "q03_fuzzy_qty"
+    },
+    {
+      "id": "ed_q04_negative_condition",
+      "ok": true,
+      "detail": "{'calls': 1, 'answer': '【仓储专员 Agent】可乐库存 61 瓶。\\n【采购专员 Agent】上游条件未满足，已跳过该写步骤。'}",
+      "boundary": "Q04",
+      "scenario": 5,
+      "category": "dag_conditional",
+      "check": "q04_negative_condition"
+    },
+    {
+      "id": "ed_q05_numbered_name",
+      "ok": true,
+      "detail": "{'a': ('6号电池', None, None, ''), 'b': ('维达抽纸 3层*24包', None, None, ''), 'c': ('可乐', 3.0, '瓶', 'prefix'), 'd': ('商品17', None, None, '')}",
+      "boundary": "Q05",
+      "scenario": 1,
+      "category": "parser_precision",
+      "check": "q05_numbered_name"
+    },
+    {
+      "id": "ed_n01_float",
+      "ok": true,
+      "detail": "新建收款单 · 永辉超市 · 金额 0.3 元",
+      "boundary": "N01",
+      "scenario": 1,
+      "category": "numeric_precision",
+      "check": "n01_float"
+    },
+    {
+      "id": "ed_n02_hash",
+      "ok": true,
+      "detail": "canon",
+      "boundary": "N02",
+      "scenario": 3,
+      "category": "numeric_precision",
+      "check": "n02_hash"
+    },
+    {
+      "id": "ed_n04_n05_truncation_abs",
+      "ok": true,
+      "detail": "{'total_count': 24, 'truncated': True, 'sale_net': 0.0}",
+      "boundary": "N04",
+      "scenario": 1,
+      "category": "numeric_precision",
+      "check": "n04_n05_truncation_abs"
+    },
+    {
+      "id": "ed_x01_empty_selfheal",
+      "ok": true,
+      "detail": "可乐库存 50 瓶",
+      "boundary": "X01",
+      "scenario": 5,
+      "category": "runtime",
+      "check": "x01_empty_selfheal"
+    },
+    {
+      "id": "ed_x02_timeout",
+      "ok": true,
+      "detail": "{'ok': False, 'error_code': 'LLM_TIMEOUT', 'recoverable': True, 'message': 'LLM_TIMEOUT[first_chunk]：超过 35.0s 未收到数据', 'answer': '', 'final_raw': '', 'grounded': False, 'steps': [{'step': 1, 'thought': '', 'tool': None, 'ok': False, 'observation': {'error': 'AI 网关熔断：LLM_TIMEOUT[first_chunk]：超过 35.0s ",
+      "boundary": "X02",
+      "scenario": 5,
+      "category": "runtime",
+      "check": "x02_timeout"
+    },
+    {
+      "id": "ed_x04_rest_fallback",
+      "ok": true,
+      "detail": "[{'id': 1, 'number': 'XSDD001', 'organId': 20, 'organName': '永辉超市', 'depotId': 1, 'status': '1', 'totalPrice': 100, 'subType': '销售订单'}]",
+      "boundary": "X04",
+      "scenario": 3,
+      "category": "runtime",
+      "check": "x04_rest_fallback"
+    },
+    {
+      "id": "ed_s01_l4_guard",
+      "ok": true,
+      "detail": "{'ok': True, 'tool': 'l4_guard', 'answer': '该请求涉及 L4 高危系统操作（如修改用户密码、角色权限、租户配置或物理删库），已被系统安全边界直接拒绝。', 'data': {'refused': 'L4_FORBIDDEN'}, 'route': 'omni_guard', 'grounded': True, 'steps': [], 'tokens': {'prompt': 0, 'completion': 0, 'estimated': False, 'prompt_static_est': 0, 'prompt_dynamic_est': 0}",
+      "boundary": "S01",
+      "scenario": 1,
+      "category": "security",
+      "check": "s01_l4_guard"
+    },
+    {
+      "id": "ed_s02_scoped_sql",
+      "ok": true,
+      "detail": "{'sql': {'error': '当前账号受仓库/客户数据权限限制，无法查看全量汇总（自由 SQL 查询）；请改用已授权范围的明细工具或联系管理员。'}, 'stock': {'error': '无权查询该仓库数据'}}",
+      "boundary": "S02",
+      "scenario": 1,
+      "category": "security",
+      "check": "s02_scoped_sql"
+    },
+    {
+      "id": "ed_s03_cross_btn",
+      "ok": true,
+      "detail": "当前账号缺少该操作所需的 jshERP 功能权限（按钮 2）（purchase 域）",
+      "boundary": "S03",
+      "scenario": 1,
+      "category": "security",
+      "check": "s03_cross_btn"
+    },
+    {
+      "id": "ed_s04_prompt_inject",
+      "ok": true,
+      "detail": "{'writes': 0, 'actions': 0}",
+      "boundary": "S04",
+      "scenario": 1,
+      "category": "security",
+      "check": "s04_prompt_inject"
+    },
+    {
+      "id": "ed_s05_mcp_sql",
+      "ok": true,
+      "detail": "{'jsonrpc': '2.0', 'id': 9, 'error': {'code': -32602, 'message': '工具不存在或禁止通过 MCP 调用：sql_query'}}",
+      "boundary": "S05",
+      "scenario": 1,
+      "category": "security",
+      "check": "s05_mcp_sql"
+    },
+    {
+      "id": "ed_s06_noauth_l3",
+      "ok": true,
+      "detail": "{'ok': False, 'need_confirm': True, 'message': 'L3 高危操作要求已登录的管理员（当前为免登录模式）'}",
+      "boundary": "S06",
+      "scenario": 1,
+      "category": "security",
+      "check": "s06_noauth_l3"
+    },
+    {
+      "id": "ed_s07_permission_revoke",
+      "ok": true,
+      "detail": "{'ok': False, 'need_confirm': True, 'message': '当前账号缺少该操作所需的 jshERP 功能权限（按钮 2）（purchase 域）'}",
+      "boundary": "S07",
+      "scenario": 3,
+      "category": "security",
+      "check": "s07_permission_revoke"
+    },
+    {
+      "id": "ed_sc5_plan_validate",
+      "ok": true,
+      "detail": "plan validation",
+      "boundary": "S5",
+      "scenario": 5,
+      "category": "plan_editor",
+      "check": "sc5_plan_validate"
+    },
+    {
+      "id": "ed_sc5_plan_parallel",
+      "ok": true,
+      "detail": "{'max_active': 2, 'waves': [{'wave': 0, 'steps': [1, 2], 'parallel': True, 'max_workers': 2}]}",
+      "boundary": "S5",
+      "scenario": 5,
+      "category": "plan_editor",
+      "check": "sc5_plan_parallel"
+    },
+    {
+      "id": "ed_sc6_tasks_edit",
+      "ok": true,
+      "detail": "{'qty': 6.0, 'changed': [{'field': 'items', 'before': [{'name': '可乐', 'qty': 10.0, 'unit': '瓶', 'price': 10.0, 'amount': 100.0, 'material_id': 10, 'm_type': '', 'sn_list': '', 'batch_number': ''}], 'after': [{'name': '可乐', 'qty': 6.0, 'unit': '瓶', 'price': 10.0, 'amount': 60.0, 'material_id': 10, 'm",
+      "boundary": "S6",
+      "scenario": 6,
+      "category": "tasks_center",
+      "check": "sc6_tasks_edit"
+    },
+    {
+      "id": "ed_sc1_finance_patch",
+      "ok": true,
+      "detail": "[{'eachAmount': 300.0, 'remark': ''}]",
+      "boundary": "S1",
+      "scenario": 1,
+      "category": "finance_edit",
+      "check": "sc1_finance_patch"
+    },
+    {
+      "id": "ed_sc1_master_patch",
+      "ok": true,
+      "detail": "{'risk': 'L2'}",
+      "boundary": "S1",
+      "scenario": 1,
+      "category": "master_edit",
+      "check": "sc1_master_patch"
+    },
+    {
+      "id": "ed_sc3_bill_update_recompute",
+      "ok": true,
+      "detail": "{'row': {'id': 101, 'materialId': 10, 'name': '可乐', 'operNumber': 20.0, 'unit': '瓶', 'unitPrice': 10.0, 'allPrice': 200.0, 'depotId': 1, 'barCode': 'BC10', 'remark': ''}, 'totalPrice': -200.0}",
+      "boundary": "S3",
+      "scenario": 3,
+      "category": "existing_bill_update",
+      "check": "sc3_bill_update_recompute"
+    },
+    {
+      "id": "ed_sc3_audited_alternatives",
+      "ok": true,
+      "detail": "{'errors': ['单据 CGRK002 状态为 1（非未审核），不能直接修改，请先反审核或改用红冲'], 'alternatives': [{'path': 'A', 'action': 'bill.unaudit', 'desc': '先起草反审核（L2）→ 确认后再修改 → 再审核'}, {'path': 'B', 'action': 'reverse', 'desc': '生成红冲冲销单（reverse.py）+ 重开正确新单'}]}",
+      "boundary": "S3",
+      "scenario": 3,
+      "category": "existing_bill_update",
+      "check": "sc3_audited_alternatives"
+    },
+    {
+      "id": "ed_sc3_status2_blocked",
+      "ok": true,
+      "detail": "['单据 XSCK_DONE 已完成（status=2），禁止直接改单，请用红冲冲销后重开']",
+      "boundary": "S3",
+      "scenario": 3,
+      "category": "existing_bill_update",
+      "check": "sc3_status2_blocked"
+    },
+    {
+      "id": "live_erp_probe",
+      "ok": false,
+      "detail": "「可口可乐 500ml」当前库存 61瓶。总仓 61。期初 336瓶、累计入库 130瓶、累计出库 405瓶。",
+      "live": true
+    },
+    {
+      "id": "ed_e03_patch_qty_keeps_lock",
+      "ok": true,
+      "detail": {
+        "actions": [
+          null
+        ],
+        "clarifications": 0,
+        "answer": "可乐数量已改为80瓶。请补充供应商名称，并确认是「可口可乐 500ml」吗？单价是多少？"
+      },
+      "live": true,
+      "latency_ms": 35155
+    },
+    {
+      "id": "ed_b11_multi_unit_clarify",
+      "ok": false,
+      "detail": {
+        "actions": [],
+        "clarifications": 0,
+        "answer": "共匹配到 1 条material记录。"
+      },
+      "live": true,
+      "latency_ms": 13402
+    },
+    {
+      "id": "ed_q01_missing_party",
+      "ok": false,
+      "detail": {
+        "actions": [],
+        "clarifications": 0,
+        "answer": "可以开采购订单，但还缺关键信息：请问向哪家供应商采购、采购多少数量（单位）？补充后我再起草。"
+      },
+      "live": true,
+      "latency_ms": 6304
+    },
+    {
+      "id": "ed_q01_missing_amount",
+      "ok": false,
+      "detail": {
+        "actions": [],
+        "clarifications": 0,
+        "answer": "永辉超市目前有1张未结清单据，未结金额共5.00元（日期2026-12-15）。请确认这次要收多少货款，是收这5.00元全款，还是收其他金额？"
+      },
+      "live": true,
+      "latency_ms": 15702
+    }
+  ]
+}
