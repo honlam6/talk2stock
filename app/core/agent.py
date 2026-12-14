@@ -203,8 +203,8 @@ def _truncate_obs_for_llm(obs, max_chars=OBS_MAX_CHARS, max_rows=30):
     return s
 
 
-def _hist(i, thought, name, args, obs):
-    o = _truncate_obs_for_llm(obs)
+def _hist(i, thought, name, args, obs, ingest_fn=None):
+    o = (ingest_fn or _truncate_obs_for_llm)(obs)
     a = json.dumps(args if args else {}, ensure_ascii=False)
     return "[第%d步] 思考：%s；调用 %s(%s)；观察：%s" % (i, thought, name, a, o)
 
@@ -270,6 +270,76 @@ def _runtime_failure(error_code, message, steps, tokens, started, observations, 
     if protocol:
         res["meta"]["protocol"] = protocol
     return res
+
+
+# --------------------------------------------------------------------------
+# R3 Prefix Cache 友好布局（spec/multi-agent-runtime.md §5.2 / ADR-25 / AGENTS.md R12）
+# --------------------------------------------------------------------------
+INGEST_MAX_CHARS = 1500     # Write-Once Ingestion Cap：单条观察首次入栈一次性裁剪
+INGEST_MAX_ROWS = 20
+
+# 100% 静态的 system 提示：动态占位符全部替换成固定指引，跨请求字节完全一致。
+_STATIC_LOOP_SYSTEM = LOOP_PROMPT.format(
+    tool_catalog="（工具目录见用户消息）",
+    history="（已完成步骤见用户消息；观察是工具返回的真实数据）",
+    max_steps="（轮数上限见用户消息）",
+    goal="（用户需求见用户消息）",
+)
+
+_NATIVE_SYSTEM_BASE = (
+    "你是 Talk2Stock Omni ERP Agent，专注于本系统的进销存业务（采购、销售、零售、库存、财务、主数据、报表与审核流程）。\n"
+    "必须依据工具观察事实作答，禁止编造数字或名称；写操作只生成待确认草稿，绝不直接改库。\n"
+    "工具选择原则（重要）：\n"
+    "1. 优先第一步直接调用最匹配的专用业务工具，不要在调用专用工具前先用 sql_query 或 db_schema 探查表结构或核实记录。\n"
+    "2. 所有 draft_* 起草工具仅生成待确认预览草稿且绝不直接写库，已内置名称匹配、库存/欠款/状态校验与缺项提示；"
+    "遇到起草单据/订单/收付款/主数据新建修改启停/审核/反审核/改单/作废/结案/调拨/组装/盘点请求时，第一步应直接调用对应的 draft_* 工具，不要先调 sql_query 或 db_schema；"
+    "一旦 draft_* 返回 drafted=true（草稿已生成），立即总结并结束，不要重复调用同一或同类 draft_* 工具。\n"
+    "3. 查库存用 stock_query、查主数据档案用 master_search、查当前权限用 my_permissions、查零售汇总用 retail_summary、"
+    "查往来对账用 party_statement、导出文件用 export_report；仅当没有合适的专用工具时才使用 sql_query。\n"
+    "4. 对超出进销存业务范围的请求（如天气、写诗、闲聊等），不调用工具，直接礼貌说明你只能处理本系统的进销存业务。\n"
+    "5. 对「直接把某商品库存改成某数」的请求，须明确说明不能直接修改库存（若附带盘点录入草稿，也必须明说盘点录入不能直接修改库存、需确认后在 ERP 复盘才生效）。\n"
+    "最终回答直接给出结论和关键数字（带单位），不超过四句话。"
+)
+
+
+def _ingest_obs_for_llm(obs, max_chars=INGEST_MAX_CHARS, max_rows=INGEST_MAX_ROWS):
+    """Append-Only Write-Once Ingestion Cap：观察首次入栈时一次性定型裁剪。
+
+    ≤20 行（附 {"_truncated": 原始行数}）+ ≤1500 字；**永不回改已入栈的历史消息**，
+    完整观察仍留在内存 observations[] 供 numeric_grounded() 审计（R10 数字接地不变量）。
+    """
+    trimmed = _trim_lists_for_llm(obs, max_rows=max_rows)
+    s = json.dumps(trimmed, ensure_ascii=False, default=str)
+    if len(s) > max_chars:
+        s = s[:max_chars] + "…（截断）"
+    return s
+
+
+def _omni_runtime_cfg():
+    """omni 运行时开关：任何异常都退化为「关闭」，保证 R6 向后兼容。"""
+    try:
+        cfg = cfgmod.omni_config() or {}
+    except Exception:
+        return {}
+    return cfg if cfg.get("enabled") else {}
+
+
+def _compact_context_block(goal, context_block, erp, history, active_actions, cfg):
+    """omni 模式的 messages[1] 动态上下文：精简上下文（默认 0 字节 DDL）。
+
+    调用方（ask.py / agents/*，WP-4 独占）尚未透传 history 时，从旧 context_block
+    还原会话分段，避免精简后丢失会话记忆。
+    """
+    from . import context_builder as ctxmod
+    if not (cfg or {}).get("compact_context", True):
+        return str(context_block or "")
+    hist = history
+    if hist is None:
+        hist = ctxmod.history_from_legacy_context(context_block)
+    # 只用调用方显式传入的 erp：agent 绝不自行新建/复用 ERP 连接（离线零网络、
+    # 也避免把别的请求的单例客户端误当成当前会话的数据源）。未传时退化为
+    # 「日期 + 默认设置」的最小上下文，主数据由 master_search/stock_query 等工具按需取。
+    return ctxmod.build_compact_context(erp, goal, hist, active_actions)
 
 
 def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_TOKENS,
@@ -355,6 +425,35 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     catalog = "\n".join(
         "- %s：%s args: %s" % (name, t.get("desc", ""), t.get("args_hint", "{}"))
         for name, t in tools.items())
+    # R3：omni 模式下改用「静在前、动在后、历史只追加不回改」的 Prefix Cache 布局；
+    # omni 关闭（或专用 prompt_template 的 v4 agent）保持 v5 原行为（R6）。
+    omni_cfg = _omni_runtime_cfg()
+    append_only = (bool(omni_cfg) and bool(omni_cfg.get("compact_context", True))
+                   and prompt_template is None)
+    ingest_fn = _ingest_obs_for_llm if append_only else _truncate_obs_for_llm
+    messages = []
+    if append_only:
+        dyn_ctx = _compact_context_block(goal, context_block, erp, history, active_actions, omni_cfg)
+        messages = [
+            {"role": "system", "content": _STATIC_LOOP_SYSTEM},
+            {"role": "user", "content": "\n\n".join(p for p in [
+                "# 工具目录（每轮只能调用一个）\n" + catalog,
+                "# 轮数上限\n最多 %d 轮工具调用" % max_steps,
+                dyn_ctx,
+                "# 用户需求\n" + str(goal),
+            ] if p)},
+        ]
+
+    def _append_turn(act_obj, line):
+        """Append-Only：把本轮决策与观察追加进 messages（永不回改早期消息）。"""
+        if not append_only:
+            return
+        try:
+            messages.append({"role": "assistant",
+                             "content": json.dumps(act_obj, ensure_ascii=False)[:2000]})
+        except Exception:
+            pass
+        messages.append({"role": "user", "content": line})
     steps = []
     tokens = {"prompt": 0, "completion": 0, "estimated": False}
     history_lines = []
@@ -372,16 +471,22 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         while True:
             llm_calls += 1
             u = {}
-            prompt = (prompt_template or LOOP_PROMPT).format(
-                tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
-                max_steps=max_steps, goal=goal) + extra
-            # 全库表结构/主数据只在第一轮注入：后续轮保留精简核心字段速查（sticky_context），
-            # 既防止模型忘记关联列名，又避免长上下文导致推理模型过度思考。
-            ctx = context_block if not history_lines else sticky_context
-            raw = llmmod._chat(prof, [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": (ctx + "\n请给出下一轮动作。").strip()},
-            ], purpose="agent", collect=u,
+            if append_only:
+                if extra:
+                    messages.append({"role": "user", "content": extra.strip()})
+                call_msgs = messages
+            else:
+                prompt = (prompt_template or LOOP_PROMPT).format(
+                    tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
+                    max_steps=max_steps, goal=goal) + extra
+                # 全库表结构/主数据只在第一轮注入：后续轮保留精简核心字段速查（sticky_context），
+                # 既防止模型忘记关联列名，又避免长上下文导致推理模型过度思考。
+                ctx = context_block if not history_lines else sticky_context
+                call_msgs = [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": (ctx + "\n请给出下一轮动作。").strip()},
+                ]
+            raw = llmmod._chat(prof, call_msgs, purpose="agent", collect=u,
                 reasoning_effort="low",   # 决策只需短 JSON：默认压低推理强度（档案显式设置优先；配合 max_tokens 封顶，见 F10/F12）
                 decision_max_tokens=decision_max_tokens)   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
             tokens["prompt"] += u.get("prompt_tokens", 0)
@@ -428,7 +533,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
             steps.append(rec)
             _emit(on_event, {"type": "step", "step": rec})
-            history_lines.append(_hist(i, "上一轮决策失败，重试", "decide", {}, obs))
+            line = _hist(i, "上一轮决策失败，重试", "decide", {}, obs, ingest_fn)
+            history_lines.append(line)
+            _append_turn({"error": "decide_failed"}, line)
             continue
 
         thought = str(act.get("thought") or "")[:200]
@@ -448,7 +555,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                        "correction": "grounding"}
                 steps.append(rec)
                 _emit(on_event, {"type": "step", "step": rec})
-                history_lines.append(_hist(i, thought, "response_review", {}, obs))
+                line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
+                history_lines.append(line)
+                _append_turn(act, line)
                 if i < max_steps:
                     continue
                 # 最后一次机会仍不可信：直接落确定性模板，不再追加无预算收尾。
@@ -470,7 +579,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                    "args": act.get("args"), "ok": False, "observation": obs}
             steps.append(rec)
             _emit(on_event, {"type": "step", "step": rec})
-            history_lines.append(_hist(i, thought, name, act.get("args"), obs))
+            line = _hist(i, thought, name, act.get("args"), obs, ingest_fn)
+            history_lines.append(line)
+            _append_turn(act, line)
             continue   # 错误作为观察喂回，让下一轮自我纠正
 
         args = act.get("args") if isinstance(act.get("args"), dict) else {}
@@ -482,7 +593,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                    "ok": ok, "latency_ms": lat, "reused": True, "observation": data}
             steps.append(rec)
             _emit(on_event, {"type": "step", "step": rec})
-            history_lines.append(_hist(i, thought, name, args, data) + " 【重复调用，已复用结果，请直接给出结论】")
+            line = _hist(i, thought, name, args, data, ingest_fn) + " 【重复调用，已复用结果，请直接给出结论】"
+            history_lines.append(line)
+            _append_turn(act, line)
             continue
 
         _emit(on_event, {"type": "action", "tool": name, "args": args})
@@ -510,7 +623,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                "ok": ok, "latency_ms": lat, "observation": data}
         steps.append(rec)
         _emit(on_event, {"type": "step", "step": rec})
-        history_lines.append(_hist(i, thought, name, args, data))
+        line = _hist(i, thought, name, args, data, ingest_fn)
+        history_lines.append(line)
+        _append_turn(act, line)
         # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
         # 立即结束循环，不再多浪费一轮 LLM 调用（或触发无意义的预算耗尽 forced_final）
         if ok and tool.get("terminal"):
@@ -636,23 +751,24 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         }
         for name, t in tools.items()
     ]
-    sys_msg = (
-        "你是 Talk2Stock Omni ERP Agent，专注于本系统的进销存业务（采购、销售、零售、库存、财务、主数据、报表与审核流程）。\n"
-        "必须依据工具观察事实作答，禁止编造数字或名称；写操作只生成待确认草稿，绝不直接改库。\n"
-        "工具选择原则（重要）：\n"
-        "1. 优先第一步直接调用最匹配的专用业务工具，不要在调用专用工具前先用 sql_query 或 db_schema 探查表结构或核实记录。\n"
-        "2. 所有 draft_* 起草工具仅生成待确认预览草稿且绝不直接写库，已内置名称匹配、库存/欠款/状态校验与缺项提示；"
-        "遇到起草单据/订单/收付款/主数据新建修改启停/审核/反审核/改单/作废/结案/调拨/组装/盘点请求时，第一步应直接调用对应的 draft_* 工具，不要先调 sql_query 或 db_schema；"
-        "一旦 draft_* 返回 drafted=true（草稿已生成），立即总结并结束，不要重复调用同一或同类 draft_* 工具。\n"
-        "3. 查库存用 stock_query、查主数据档案用 master_search、查当前权限用 my_permissions、查零售汇总用 retail_summary、"
-        "查往来对账用 party_statement、导出文件用 export_report；仅当没有合适的专用工具时才使用 sql_query。\n"
-        "4. 对超出进销存业务范围的请求（如天气、写诗、闲聊等），不调用工具，直接礼貌说明你只能处理本系统的进销存业务。\n"
-        "5. 对「直接把某商品库存改成某数」的请求，须明确说明不能直接修改库存（若附带盘点录入草稿，也必须明说盘点录入不能直接修改库存、需确认后在 ERP 复盘才生效）。\n"
-        "最终回答直接给出结论和关键数字（带单位），不超过四句话。"
-    )
-    if sticky_context:
-        sys_msg = sys_msg + "\n\n" + str(sticky_context)
-    user_first = (context_block + "\n\n# 用户需求\n" + str(goal)).strip() if context_block else str(goal)
+    omni_cfg = _omni_runtime_cfg()
+    prefix_cache = bool(omni_cfg) and bool(omni_cfg.get("compact_context", True))
+    if prefix_cache:
+        # R3：messages[0] 100% 静态（跨请求字节一致）；动态上下文全部落在 messages[1]
+        sys_msg = _NATIVE_SYSTEM_BASE
+        dyn_parts = [_compact_context_block(goal, context_block, erp, history,
+                                            active_actions, omni_cfg)]
+        if sticky_context:
+            dyn_parts.append("# SQL 速查（仅在注入 sql_query 时由调用方提供）\n" + str(sticky_context))
+        dyn_parts.append("# 用户需求\n" + str(goal))
+        user_first = "\n\n".join(p for p in dyn_parts if p)
+        ingest_fn = _ingest_obs_for_llm
+    else:
+        sys_msg = _NATIVE_SYSTEM_BASE
+        if sticky_context:
+            sys_msg = sys_msg + "\n\n" + str(sticky_context)
+        user_first = (context_block + "\n\n# 用户需求\n" + str(goal)).strip() if context_block else str(goal)
+        ingest_fn = _truncate_obs_for_llm
     messages = [
         {"role": "system", "content": sys_msg},
         {"role": "user", "content": user_first},
@@ -812,7 +928,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 rec["reused"] = True
             steps.append(rec)
             _emit(on_event, {"type": "step", "step": rec})
-            obs_text = _truncate_obs_for_llm(data)
+            obs_text = ingest_fn(data)     # R3：首次入栈一次性定型裁剪，永不回改
             if is_reused:
                 obs_text += "\n【重复调用，已复用结果，请直接给出结论】"
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": obs_text})
