@@ -1,6 +1,6 @@
 # jshERP 全量 REST 接口与数据口径规范（源码核实版）
 
-> 核实基线：`jshERP-latest/jshERP-boot` 与 `jshERP-latest/jshERP-web` 源码（2026-12-13）。
+> 核实基线：`jshERP-latest/jshERP-boot` 与 `jshERP-latest/jshERP-web` 源码（2026-12-13；WP-7 于 2026-12-15 增补 Java DTO、菜单 URL 与 `stock_warning` 实测段）。
 > 本文档是 Omni ERP Agent 所有工具、ActionDraft、Gate v2 与权限映射的权威后端契约。
 
 ---
@@ -99,6 +99,34 @@
 - `POST /log/add`：写入操作日志（已由 `server._erp_operator_log` 使用，不传 `tenantId`）。
 - `POST /msg/add`：发送站内消息 `{"msgTitle": ..., "msgContent": ..., "type": "系统消息", "userId": ...}`。
 
+
+### 4.1 8 大主数据 Java DTO 字段契约（源码逐字段核对）
+
+> 核对文件：`jshERP-latest/jshERP-boot/src/main/java/com/jsh/erp/datasource/entities/` 下的
+> `Supplier.java`、`Depot.java`、`Material.java`、`MaterialExtend.java`、`Account.java`、
+> `Person.java`、`InOutItem.java`、`Unit.java`、`MaterialCategory.java`。
+> 应用层唯一白名单实现见 `app/core/actions/schema.py` 的 `MASTER_FIELD_SCHEMAS`。
+
+| 实体键 | Java DTO | 应用可写字段（camelCase） | 只读 / 禁止 | 关键约束 |
+|---|---|---|---|---|
+| `supplier` 往来单位 | `Supplier.java` | `supplier, type, contacts, phoneNum, telephone, email, fax, address, taxNum, bankName, accountNumber, taxRate, description, sort, enabled, beginNeedGet, beginNeedPay` | `allNeedGet, allNeedPay, advanceIn` 只读；`currentAmount` 也按只读统计字段拒绝（`Supplier.java` 本身无该列） | `type` 仅 `供应商/客户/会员`；名称字段是 `supplier`；期初两项自动升 L3 |
+| `depot` 仓库 | `Depot.java` | `name, address, warehousing, truckage, type, sort, remark, principal, isDefault, enabled` | 无业务只读列 | `name` 最长 **20** 字符（`jsh_depot.name varchar(20)`）；`id/tenantId/deleteFlag` 禁写 |
+| `material` 商品 | `Material.java` + `MaterialExtend.java` | `name, categoryId, mfrs, model, standard, brand, mnemonic, color, unit, unitId, expiryNum, weight, position, attribute, remark, otherField1, otherField2, otherField3, enabled, enableSerialNumber, enableBatchNumber`；价格/条码写 `meList.purchaseDecimal`、`meList.commodityDecimal`、`meList.wholesaleDecimal`、`meList.lowDecimal`、`meList.barCode` | `id/tenantId/deleteFlag/imgName` 不开放；`meList` 为结构化透传；`stock` 为结构化期初库存透传（主数据新建主路径） | 多行 `meList` 改价必须带 `unit` 或 `barCode` 精确定位，否则返回 `ClarificationRequest`；`meList` 与价格字段不可同时传 |
+| `account` 结算账户 | `Account.java` | `name, serialNo, remark, sort, isDefault, enabled, initialAmount` | `currentAmount` 只读（由流水计算） | `initialAmount` 修改自动升 L3；单账户/多账户结算口径见第 3 节 |
+| `person` 经手人 | `Person.java` | `name, type, sort, enabled` | `id/tenantId/deleteFlag` 禁写 | `type` 仅 `业务员/财务员` |
+| `in_out_item` 收支项目 | `InOutItem.java` | `name, type, remark, sort, enabled` | `id/tenantId/deleteFlag` 禁写 | `type` 仅 `收入/支出` |
+| `unit` 计量单位 | `Unit.java` | `name, basicUnit, otherUnit, otherUnitTwo, otherUnitThree, ratio, ratioTwo, ratioThree, enabled` | `id/tenantId/deleteFlag` 禁写 | 比例字段按 `BigDecimal` 处理；多单位换算以 `jsh_unit.ratio*` 为准 |
+| `category` 商品分类 | `MaterialCategory.java` | `name, categoryLevel, parentId, serialNo, sort, remark` | `createTime/updateTime/id/tenantId/deleteFlag` 禁写 | 实体键为 `category`，数据库表为 `jsh_material_category` |
+
+**统一护栏（`normalize_master_fields()`）**：
+
+1. **未知字段硬拒**：Spring Boot 对错名 JSON 字段可能静默忽略并返回 200；应用层在生成草稿前直接返回错误，避免「假成功」。
+2. **别名规范化**：先做去空格/下划线/连字符的小写索引，再映射 Java camelCase，例如 `phone_num/phone/mobile → phoneNum`、`联系电话/tel → telephone`、`remark/note/备注 → description`（Supplier）或 `remark`（其余实体）、`purchase_price/进价 → meList.purchaseDecimal`。
+3. **只读统计字段硬拒**：`currentAmount`、`allNeedGet`、`allNeedPay`、`advanceIn` 均不得由模型直接改；`initialAmount`、`beginNeedGet`、`beginNeedPay` 允许写入但自动升 L3。
+4. **多单位改价**：商品 `meList` 超过一行时，`unit`/`barCode` 只作为定位符，不写回商品基本单位；定位不到唯一行时只返回澄清候选，绝不静默改默认行。
+5. **序列号/批次/单位组**：修改 `enableSerialNumber`、`enableBatchNumber`、`unitId` 前查 `erp.stock()` 与历史单据流水；有库存或流水硬拒，零库存零流水升 L3；查不到库存/流水时 fail-closed。
+6. **仓库名称**：`depot.name` 超过 20 字符直接拒绝；`id`、`tenantId`、`tenant_id`、`deleteFlag`、`delete_flag`、`creator`、`isystem`、`createTime`、`updateTime` 一律禁止写入。
+
 ### L3 删除/作废调研结论（A7）
 - 核对 `jshERP-latest` 源码：`DepotHeadService.batchDeleteDepotHeadByIds`（`DepotHeadMapperEx.xml:1104`）与 `AccountHeadService.batchDeleteAccountHeadByIds`（`AccountHeadMapperEx.xml:89`）均执行**逻辑删除**（`update ... set delete_flag='1'`，主表与明细子表同步置 `delete_flag='1'`），且仅允许删除未审核单据（`status='0'`）。
 - 核对全部 `controller/*.java`：**jshERP 未提供任何恢复已删除单据的 REST 接口**。遵循「所有写操作只走 jshERP REST、绝不用直写 SQL 绕过」不变量，不实现自动化撤销窗口；改为在 `ActionDraft.reverse_hint`、确认卡片（L3 红字）与审计日志中明确提示「作废后需要由管理员在 jshERP 数据层面恢复」。
@@ -123,6 +151,99 @@
 
 ---
 
+### 5.1 `jsh_function.url` 菜单映射（默认 65 条 + 运行时动态覆盖）
+
+**源码事实**：
+- `jsh_function` 表定义见 `jshERP-latest/jshERP-boot/docs/jsh_erp.sql`，`url` 有 `UNIQUE INDEX`；
+- `FunctionController.java` 的 `GET /function/list` 返回功能列表；应用 `perms.fetch_function_url_map()` 以 `pageSize=500` 拉取 `id/url`，失败时回落到 `DEFAULT_FUNCTION_URLS`（同样 65 条）；
+- 菜单域只由 `url` 前缀决定，**不硬编码 funId 数字**；动态列表缓存 300s，权限上下文本身缓存 15s，变更时 `invalidate_permissions()` 清空两者。
+
+**URL 前缀 → 业务域**（顺序敏感，先具体后宽泛）：
+
+| URL 前缀 | 业务域 |
+|---|---|
+| `/bill/purchase_` | `purchase` |
+| `/bill/sale_`、`/bill/retail_` | `sales` |
+| `/bill/allocation_`、`/bill/assemble`、`/bill/disassemble`、`/bill/other_`、`/bill/stock_` | `inventory` |
+| `/financial` | `finance` |
+| `/material`、`/system/vendor`、`/system/customer`、`/system/member`、`/system/depot`、`/system/account`、`/system/person`、`/system/in_out_item`、`/system/unit` | `master` |
+| `/report` | `report` |
+| `/system`（含 `/system/*`） | `system` |
+
+**默认 65 条（逐行来自 `jsh_erp.sql`）**：
+
+| id | 菜单名 | `url` | 映射域 |
+|---|---|---|---|
+| `1` | 系统管理 | `/system` | `system` |
+| `13` | 角色管理 | `/system/role` | `system` |
+| `14` | 用户管理 | `/system/user` | `system` |
+| `15` | 日志管理 | `/system/log` | `system` |
+| `16` | 菜单管理 | `/system/function` | `system` |
+| `18` | 租户管理 | `/system/tenant` | `system` |
+| `21` | 商品管理 | `/material` | `master` |
+| `22` | 商品类别 | `/material/material_category` | `master` |
+| `23` | 商品信息 | `/material/material` | `master` |
+| `24` | 基础资料 | `/systemA` | `system` |
+| `25` | 供应商信息 | `/system/vendor` | `master` |
+| `26` | 仓库信息 | `/system/depot` | `master` |
+| `31` | 经手人管理 | `/system/person` | `master` |
+| `32` | 采购管理 | `/bill` | `—` |
+| `33` | 采购入库 | `/bill/purchase_in` | `purchase` |
+| `38` | 销售管理 | `/billB` | `—` |
+| `40` | 调拨出库 | `/bill/allocation_out` | `inventory` |
+| `41` | 销售出库 | `/bill/sale_out` | `sales` |
+| `44` | 财务管理 | `/financial` | `finance` |
+| `59` | 进销存统计 | `/report/in_out_stock_report` | `report` |
+| `194` | 收支项目 | `/system/in_out_item` | `master` |
+| `195` | 结算账户 | `/system/account` | `master` |
+| `197` | 收入单 | `/financial/item_in` | `finance` |
+| `198` | 报表查询 | `/report` | `report` |
+| `199` | 采购退货 | `/bill/purchase_back` | `purchase` |
+| `200` | 销售退货 | `/bill/sale_back` | `sales` |
+| `201` | 其它入库 | `/bill/other_in` | `inventory` |
+| `202` | 其它出库 | `/bill/other_out` | `inventory` |
+| `203` | 支出单 | `/financial/item_out` | `finance` |
+| `204` | 收款单 | `/financial/money_in` | `finance` |
+| `205` | 付款单 | `/financial/money_out` | `finance` |
+| `206` | 转账单 | `/financial/giro` | `finance` |
+| `207` | 账户统计 | `/report/account_report` | `report` |
+| `208` | 采购统计 | `/report/buy_in_report` | `report` |
+| `209` | 销售统计 | `/report/sale_out_report` | `report` |
+| `210` | 零售出库 | `/bill/retail_out` | `sales` |
+| `211` | 零售退货 | `/bill/retail_back` | `sales` |
+| `212` | 收预付款 | `/financial/advance_in` | `finance` |
+| `217` | 客户信息 | `/system/customer` | `master` |
+| `218` | 会员信息 | `/system/member` | `master` |
+| `220` | 多单位 | `/system/unit` | `master` |
+| `225` | 零售管理 | `/billC` | `—` |
+| `226` | 入库明细 | `/report/in_detail` | `report` |
+| `227` | 出库明细 | `/report/out_detail` | `report` |
+| `228` | 入库汇总 | `/report/in_material_count` | `report` |
+| `229` | 出库汇总 | `/report/out_material_count` | `report` |
+| `232` | 组装单 | `/bill/assemble` | `inventory` |
+| `233` | 拆卸单 | `/bill/disassemble` | `inventory` |
+| `234` | 系统配置 | `/system/system_config` | `system` |
+| `235` | 客户对账 | `/report/customer_account` | `report` |
+| `236` | 商品属性 | `/material/material_property` | `master` |
+| `237` | 供应商对账 | `/report/vendor_account` | `report` |
+| `239` | 仓库管理 | `/billD` | `—` |
+| `241` | 采购订单 | `/bill/purchase_order` | `purchase` |
+| `242` | 销售订单 | `/bill/sale_order` | `sales` |
+| `243` | 部门管理 | `/system/organization` | `system` |
+| `244` | 库存预警 | `/report/stock_warning_report` | `report` |
+| `245` | 插件管理 | `/system/plugin` | `system` |
+| `246` | 商品库存 | `/report/material_stock` | `report` |
+| `247` | 多属性 | `/material/material_attribute` | `master` |
+| `248` | 调拨明细 | `/report/allocation_detail` | `report` |
+| `258` | 平台配置 | `/system/platform_config` | `system` |
+| `259` | 零售统计 | `/report/retail_out_report` | `report` |
+| `260` | 字典管理 | `/system/dict` | `system` |
+| `261` | 请购单 | `/bill/purchase_apply` | `purchase` |
+
+> 说明：`/bill`、`/billB`、`/billC`、`/billD` 是父级菜单，`domain_of_url()` 返回空串；它们不直接承载按钮权限，`PermissionContext.has_btn()` 在无域精确映射时回落全局 `btn_codes`，与 v5 兼容。`/systemA` 按 `/system` 前缀归 `system`，其下具体主数据子菜单仍按更具体前缀归 `master`。
+
+**按钮权限组合**：`jsh_user_business.Type="RoleFunctions"` 的 `btnStr` 形如 `[{"funId": 23, "btnStr": "1,3"}]`；应用保留 `btn_by_fun`，按 `funId → url → domain` 汇总 `domain_btn_codes`，并保留无 funId 的 `unmapped_btn_codes` 兼容旧 mock。按钮码 `1` 新增/编辑、`2` 审核、`7` 反审核、`3` 导出/打印。
+
 ## 6. 官方报表 URL（14 张）
 
 | 报表键 (`report_official`) | 中文名 | URL | 固定参数 |
@@ -140,4 +261,19 @@
 | `material_stock` | 商品库存 | `GET /material/getListWithStock` | `zeroStock=0` |
 | `retail_out` | 零售统计 | `GET /depotItem/retailOut` | — |
 | `sale_out` | 销售统计 | `GET /depotItem/saleOut` | — |
-| `stock_warning` | 库存预警 | `GET /depotItem/findStockWarningCount` | — |
+| `stock_warning` | 库存预警 | `GET /depotItem/findStockWarningCount` | `mpList=""`（K6 必传） |
+
+### 6.1 `stock_warning` 的 `mpList` 实测结论（K6）
+
+- **Java 根因**：`jshERP-latest/jshERP-boot/src/main/java/com/jsh/erp/controller/DepotItemController.java` 的
+  `findStockWarningCount()` 中，`@RequestParam(value = "mpList", required = false) String mpList`
+  在第 911 行直接执行 `String[] mpArr = mpList.split(",");`，没有判空；不传 `mpList` 会触发
+  `NullPointerException` 并被 catch 成 `code=500 / data="获取数据失败"`。
+- **应用修复**：`app/core/erp.py` 的 `official_report()` 在 `report_key == "stock_warning"` 分支显式写入
+  `params["mpList"] = ""`，随后统一 `urlencode` 调用 `/depotItem/findStockWarningCount`；
+  空串经 `split(",")` 为 `[""]`，不会 NPE，也不会改变默认扩展属性筛选。
+- **实测结论（主控实盘）**：主控在本机 jshERP 实例调用
+  `erp.official_report("stock_warning")`，加入 `mpList=""` 后返回 **`ok=True`** 且携带有效行数据；
+  该结论来自主控实盘验证，本工作树不重复伪造行数或延迟数字。
+- **回归口径**：离线单测覆盖参数构造；实盘回归由主控按发布检查清单执行，任何失败必须如实记录，
+  不得通过省略 `mpList` 或放宽断言制造假绿。

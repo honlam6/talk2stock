@@ -18,6 +18,11 @@
 用法：
     python3 eval/stress_scale.py                     # 800 商品 / 1200 单据 / 120 供应商
     python3 eval/stress_scale.py --mats 900 --bills 3000
+    python3 eval/stress_scale.py --omni-api          # 8 并发 Mock API 压测（WP-7）
+
+`--omni-api` 覆盖：GET /api/v2/tools、POST /api/v2/action/resolve、
+GET /api/v2/tasks、POST /api/v2/action/patch、POST /api/v2/action/refresh。
+结果写入 `eval/results/omni-api-stress.md`；脚本只生成真实执行数据，默认并发度 8。
 """
 import argparse
 import concurrent.futures
@@ -202,8 +207,13 @@ def probe(llm, n_bills=0):
 
 
 def run_omni_api_stress(concurrency=8, total_per_ep=80):
-    """WP-F 并发压测：对 /api/v2/tools、/api/v2/action/resolve、/api/v2/tasks 进行只读/Mock写入压测。
-    使用本地临时端口 + Mock ERP，不污染真实 ERP 数据库，零第三方依赖。"""
+    """WP-7：对 v2 API 做 8 并发压测（Mock ERP，绝不污染真实库）。
+
+    覆盖 5 个路由：tools、action/resolve、tasks、action/patch、action/refresh。
+    patch/refresh 使用同一份只读 Mock 草稿与 Mock ERP；所有写入能力只停留在
+    签名/草稿阶段，绝不调用 commit 或真实 ERP 写接口。脚本输出真实测量结果，
+    模板文件本身不预填任何性能数字（实盘结果由主控执行后覆盖）。
+    """
     import http.server
     from unittest import mock
     import server as srvmod
@@ -245,15 +255,44 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
             return 61.0
 
     mock_erp = _MockERP()
-    mock_omni = dict(cfgmod.DEFAULTS["omni"], enabled=True, write_levels=["L1", "L2"], allow_l3_admin=False)
+    mock_omni = dict(
+        cfgmod.DEFAULTS["omni"], enabled=True, write_levels=["L1", "L2"],
+        allow_l3_admin=False, dedupe_check=False,
+    )
     mock_pctx = permsmod.PermissionContext(uid=1, login="admin", role="admin")
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), srvmod.Handler)
+    class _StressHTTPServer(http.server.ThreadingHTTPServer):
+        # 默认 listen backlog=5；8 并发时会被内核拒绝/重置，压测必须显式放大。
+        request_queue_size = 64
+        daemon_threads = True
+        allow_reuse_address = True
+
+    srv = _StressHTTPServer(("127.0.0.1", 0), srvmod.Handler)
     port = srv.server_address[1]
     base = f"http://127.0.0.1:{port}"
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
 
+    # 共用只读 Mock 草稿；patch/refresh 的 body 由 json.dumps 每次生成独立副本。
+    action_draft = {
+        "id": "wp7-api-stress-draft",
+        "kind": "bill.create",
+        "domain": "purchase",
+        "risk": "L1",
+        "title": "压测采购订单草稿",
+        "target": {},
+        "payload": {
+            "biz": "purchase_order",
+            "party": "美宜佳商贸",
+            "depot": "总仓",
+            "items": [{"name": "可口可乐 500ml", "qty": 20, "unit": "瓶", "price": 2.0}],
+        },
+        "before": None,
+        "diff": [],
+        "reason": "",
+        "summary": "压测采购订单草稿",
+        "confirm_code": "",
+    }
     resolve_body = json.dumps({
         "kind": "bill.create",
         "payload": {
@@ -262,7 +301,16 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
             "depot": "总仓",
             "items": [{"name": "可口可乐 500ml", "qty": 20, "unit": "瓶", "price": 2.0}],
         },
-    }).encode("utf-8")
+    }, ensure_ascii=False).encode("utf-8")
+    patch_body = json.dumps({
+        "action": action_draft,
+        "edits": {"items": [{"qty": 25}]},
+        "source": "wp7_stress",
+    }, ensure_ascii=False).encode("utf-8")
+    refresh_body = json.dumps({
+        "action": action_draft,
+        "source": "wp7_stress",
+    }, ensure_ascii=False).encode("utf-8")
 
     def _hit(method, path, body=None):
         t0 = time.perf_counter()
@@ -270,21 +318,33 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
             base + path,
             data=body,
             method=method,
-            headers={"Content-Type": "application/json"} if body else {},
+            headers={"Content-Type": "application/json", "Connection": "close"} if body
+            else {"Connection": "close"},
         )
+        err = ""
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 raw = resp.read()
-                data = json.loads(raw.decode("utf-8"))
-                ok = (resp.status == 200) and bool(data.get("ok"))
-        except Exception:
+                try:
+                    data = json.loads(raw.decode("utf-8"))
+                except Exception as exc:
+                    ok = False
+                    err = f"非 JSON 响应：{exc}；body={raw[:200]!r}"
+                else:
+                    ok = (resp.status == 200) and bool(data.get("ok"))
+                    if not ok:
+                        err = f"HTTP {resp.status} ok=false body={raw[:300]!r}"
+        except Exception as exc:
             ok = False
-        return ok, (time.perf_counter() - t0) * 1000.0
+            err = f"{type(exc).__name__}: {exc}"
+        return ok, (time.perf_counter() - t0) * 1000.0, err
 
     endpoints = [
         ("GET /api/v2/tools", "GET", "/api/v2/tools", None),
         ("POST /api/v2/action/resolve", "POST", "/api/v2/action/resolve", resolve_body),
         ("GET /api/v2/tasks", "GET", "/api/v2/tasks", None),
+        ("POST /api/v2/action/patch", "POST", "/api/v2/action/patch", patch_body),
+        ("POST /api/v2/action/refresh", "POST", "/api/v2/action/refresh", refresh_body),
     ]
     summary = []
     try:
@@ -298,8 +358,9 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
                     futs = [pool.submit(_hit, method, path, body) for _ in range(total_per_ep)]
                     res_list = [f.result() for f in futs]
                 wall = max(time.perf_counter() - t_start, 1e-6)
-                oks = sum(1 for ok, _ in res_list if ok)
-                lats = sorted(ms for _, ms in res_list)
+                oks = sum(1 for ok, _, _ in res_list if ok)
+                lats = sorted(ms for _, ms, _ in res_list)
+                errors = [err for ok, _, err in res_list if not ok and err]
                 p50 = lats[len(lats) // 2]
                 p95 = lats[min(len(lats) - 1, int(len(lats) * 0.95))]
                 p99 = lats[min(len(lats) - 1, int(len(lats) * 0.99))]
@@ -308,6 +369,7 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
                     "endpoint": label, "total": total_per_ep, "ok": oks,
                     "concurrency": concurrency, "qps": round(qps, 1),
                     "p50_ms": round(p50, 2), "p95_ms": round(p95, 2), "p99_ms": round(p99, 2),
+                    "errors": errors[:5],
                 })
     finally:
         srv.shutdown()
@@ -316,10 +378,11 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
     os.makedirs(os.path.join(ROOT, "eval", "results"), exist_ok=True)
     out_md = os.path.join(ROOT, "eval", "results", "omni-api-stress.md")
     lines = [
-        "# Omni v2 API 并发压测报告（WP-F）",
+        "# Omni v6 API 并发压测报告（WP-7）",
         "",
         f"- 日期：{time.strftime('%Y-%m-%d %H:%M:%S')} · 并发度：{concurrency} · 每接口请求数：{total_per_ep}",
-        "- 模式：本地临时端口 `ThreadingHTTPServer` + Mock ERP（零真实库写入）",
+        "- 模式：本地临时端口 `ThreadingHTTPServer` + Mock ERP（零真实库写入；不调用 commit）",
+        "- 模型：`hy4flash`（本压测不调用 LLM；端到端延迟由主控另行执行）",
         "",
         "| 接口 | 成功/总数 | QPS | P50 (ms) | P95 (ms) | P99 (ms) |",
         "|---|---|---|---|---|---|",
@@ -328,6 +391,13 @@ def run_omni_api_stress(concurrency=8, total_per_ep=80):
         lines.append(
             f"| `{s['endpoint']}` | {s['ok']}/{s['total']} | {s['qps']} | {s['p50_ms']} | {s['p95_ms']} | {s['p99_ms']} |"
         )
+    failures = [s for s in summary if s["errors"]]
+    if failures:
+        lines.extend(["", "## 失败样本", ""])
+        for s in failures:
+            lines.append(f"- `{s['endpoint']}`：成功 {s['ok']}/{s['total']}")
+            for err in s["errors"]:
+                lines.append("  - `%s`" % str(err).replace("\n", " ")[:500])
     with open(out_md, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print(f"[Omni API Stress] wrote {out_md}")
