@@ -409,5 +409,118 @@ class TestActionsV2(unittest.TestCase):
         self.assertTrue(ok_recs and "数据层面恢复" in ok_recs[-1].get("reverse_hint", ""))
 
 
+class TestContractsK0(unittest.TestCase):
+    """K0 契约冻结：core.contracts 零循环依赖 + 字段合法性校验。"""
+
+    def test_contracts_module_is_stdlib_only_and_importable(self):
+        import inspect as _inspect
+
+        from core import contracts as cmod
+        src = _inspect.getsource(cmod)
+        for line in src.splitlines():
+            stripped = line.strip()
+            if stripped.startswith(("import ", "from ")):
+                self.assertNotIn("core", stripped, f"contracts.py 不得依赖 core 包：{stripped}")
+        self.assertEqual(len(cmod.ACTION_KINDS), 14)
+        self.assertEqual(cmod.RISK_LEVELS, ("L1", "L2", "L3"))
+        self.assertEqual(cmod.CLARIFICATION_STATUS, "needs_clarification")
+
+    def test_action_draft_v2_field_legality(self):
+        from core import contracts as cmod
+
+        ok = cmod.ActionDraftV2(kind="bill.create", domain="purchase", risk="L1", title="起草采购订单")
+        self.assertEqual(ok.validate(), [])
+        # L2 缺 reason / before 必须报错
+        bad_l2 = cmod.ActionDraftV2(kind="bill.update", domain="workflow", risk="L2")
+        errs = bad_l2.validate()
+        self.assertTrue(any("reason" in e for e in errs))
+        self.assertTrue(any("before" in e for e in errs))
+        # L3 缺 confirm_code 必须报错
+        bad_l3 = cmod.ActionDraftV2(kind="bill.void", domain="workflow", risk="L3",
+                                    reason="误录", before={"id": 1})
+        self.assertTrue(any("confirm_code" in e for e in bad_l3.validate()))
+        # L4 与未知 kind 永久禁止
+        self.assertTrue(any("非法风险等级" in e for e in
+                            cmod.ActionDraftV2(kind="bill.create", risk="L4").validate()))
+        self.assertTrue(any("未知操作类型" in e for e in
+                            cmod.ActionDraftV2(kind="sys.user", risk="L1").validate()))
+        # to_dict 是 v5 键的超集（向后兼容 R6）
+        d = ok.to_dict()
+        for key in ("id", "kind", "domain", "risk", "title", "target", "payload", "before",
+                    "diff", "reason", "summary", "warnings", "errors", "confirm_code",
+                    "reverse_hint", "semantic_key", "editable_fields", "field_provenance",
+                    "suggestions", "dedupe_hits"):
+            self.assertIn(key, d)
+        self.assertEqual(cmod.ActionDraftV2.from_dict(d).to_dict(), d)
+
+    def test_clarification_request_never_carries_token_or_snapshot(self):
+        from core import contracts as cmod
+
+        clar = cmod.ClarificationRequest(
+            kind="bill.create", domain="purchase", question="还缺供应商与数量",
+            missing_fields=[{"field": "party", "label": "供应商", "reason": "必须指定供应商", "required": True}],
+            candidates=[{"field": "party", "options": [{"id": 256, "label": "美宜佳商贸"}]}],
+            partial_payload={"biz": "purchase_order"},
+        )
+        self.assertEqual(clar.validate(), [])
+        d = clar.to_dict()
+        self.assertEqual(d["status"], "needs_clarification")
+        self.assertEqual(d["confirm_token"], "")
+        self.assertEqual(d["confirm_code"], "")
+        self.assertIsNone(d["before"])
+        self.assertTrue(cmod.is_clarification(d))
+        self.assertFalse(cmod.is_clarification({"kind": "bill.create"}))
+        self.assertTrue(d["errors"])
+
+    def test_slot_route_artifact_and_tool_meta_validation(self):
+        from core import contracts as cmod
+
+        slot = cmod.ActionSlot(slot_index=0, kind="bill.create", domain="purchase",
+                               status="draft", action_draft={"kind": "bill.create"})
+        self.assertEqual(slot.validate(), [])
+        self.assertTrue(any("clarification" in e for e in
+                            cmod.ActionSlot(status="clarifying").validate()))
+
+        rd = cmod.RouteDecision(mode="single", domain="purchase", domains=["purchase"])
+        self.assertEqual(rd.validate(), [])
+        self.assertTrue(any("domain" in e for e in cmod.RouteDecision(mode="single").validate()))
+        self.assertTrue(any("plan" in e for e in cmod.RouteDecision(mode="dag").validate()))
+        self.assertTrue(any("target_slot_index" in e for e in
+                            cmod.RouteDecision(mode="revision", domain="purchase",
+                                               active_action_revision=True).validate()))
+
+        art = cmod.StepArtifact(step=1, domain="inventory", mode="read", ok=True)
+        self.assertEqual(art.validate(), [])
+        self.assertTrue(any("step" in e for e in cmod.StepArtifact(step=0).validate()))
+        self.assertTrue(any("只读域" in e for e in
+                            cmod.StepArtifact(step=1, domain="report", mode="write").validate()))
+
+        tm = cmod.ToolMeta(name="stock_query", domain="inventory", risk="L0", read_only=True)
+        self.assertEqual(tm.validate(), [])
+        self.assertTrue(any("read_only" in e for e in
+                            cmod.ToolMeta(name="x", risk="L0", read_only=False).validate()))
+        self.assertTrue(any("L4" in e for e in cmod.ToolMeta(name="x", risk="L4").validate()))
+        self.assertTrue(any("mutates" in e for e in
+                            cmod.ToolMeta(name="x", risk="L1", read_only=False, mutates=False).validate()))
+
+    def test_signature_conventions_frozen(self):
+        from core import contracts as cmod
+
+        def patch_action(action_draft, edits, erp=None, omni_cfg=None):
+            return {}
+
+        def escalate_routing(reason, suggested_domains=None, ctx=None):
+            return {}
+
+        self.assertTrue(cmod.assert_signature(patch_action, "patch_action"))
+        self.assertTrue(cmod.assert_signature(escalate_routing, "escalate_routing"))
+
+        def drifted(action_draft, edits, erp=None):
+            return {}
+
+        with self.assertRaises(TypeError):
+            cmod.assert_signature(drifted, "patch_action")
+
+
 if __name__ == "__main__":
     unittest.main()

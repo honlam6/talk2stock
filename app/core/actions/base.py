@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""ActionDraft 统一数据结构、Diff 计算与快照哈希（ADR-20）。"""
+"""ActionDraft 统一数据结构、Diff 计算与快照哈希（ADR-20 / v2）。
+
+K0 契约冻结后，14 类 kind、风险等级与澄清协议常量统一从 `core.contracts` 导入
+（本模块继续按原名再导出，保证 v5 消费者零改动）。
+"""
 import uuid
 
 from .. import gate as gatemod
-
-ACTION_KINDS = (
-    "bill.create",
-    "bill.update",
-    "bill.audit",
-    "bill.unaudit",
-    "bill.void",
-    "order.close",
-    "finance.create",
-    "finance.update",
-    "finance.audit",
-    "finance.unaudit",
-    "finance.void",
-    "master.create",
-    "master.update",
-    "master.toggle",
+from ..contracts import (  # noqa: F401  （按原名再导出，向后兼容）
+    ACTION_KINDS,
+    CLARIFICATION_STATUS,
+    FORBIDDEN_RISK,
+    RISK_LEVELS,
+    ZERO_TRUST_DROPPED_KEYS,
+    ActionDraftV2,
+    ClarificationRequest,
+    is_clarification,
 )
 
 REVERSE_HINTS = {
@@ -37,8 +34,6 @@ REVERSE_HINTS = {
     "bill.void": "jshERP 为逻辑删除（delete_flag='1'）且无 REST 恢复接口：作废后需要由管理员在 jshERP 数据层面恢复",
     "finance.void": "jshERP 为逻辑删除（delete_flag='1'）且无 REST 恢复接口：作废后需要由管理员在 jshERP 数据层面恢复",
 }
-
-RISK_LEVELS = ("L1", "L2", "L3")
 
 BATCH_KINDS = {
     "bill.audit", "bill.unaudit",
