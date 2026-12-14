@@ -1018,5 +1018,55 @@ class TestRowLevelOpsK4(unittest.TestCase):
         self.assertEqual(act["payload"]["info"]["changeAmount"], -500.0)
 
 
+class TestOfficialReportK6(unittest.TestCase):
+    """K6：official_report("stock_warning") 必须显式传 mpList=""（根治 Java NPE）。"""
+
+    class _Erp(object):
+        def __init__(self, code=200, data=None):
+            self.urls = []
+            self._code = code
+            self._data = data if data is not None else {"total": 1, "rows": [{"name": "可乐"}]}
+
+        def ensure_login(self):
+            return True
+
+        def find_depot(self, name):
+            return None, "none"
+
+        def find_party(self, name, ptype):
+            return None, "none"
+
+        def _req(self, path, method="GET", data=None):
+            self.urls.append(path)
+            return {"code": self._code, "data": self._data}
+
+    def _report(self, key="stock_warning", **kw):
+        erp = self._Erp(**kw)
+        res = erpmod.JshERP.official_report(erp, key)
+        return res, erp.urls
+
+    def test_stock_warning_sends_mp_list(self):
+        res, urls = self._report()
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(len(urls), 1)
+        self.assertIn("/depotItem/findStockWarningCount", urls[0])
+        self.assertIn("mpList=", urls[0])
+        query = urls[0].split("?", 1)[1]
+        params = dict(kv.split("=", 1) for kv in query.split("&"))
+        self.assertIn("mpList", params)
+        self.assertEqual(params["mpList"], "")
+
+    def test_stock_warning_ok_when_backend_returns_rows(self):
+        res, _ = self._report(data={"total": 2, "rows": [{"name": "可乐"}, {"name": "雪碧"}]})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["report_key"], "stock_warning")
+        self.assertEqual(res["total"], 2)
+
+    def test_other_reports_unchanged(self):
+        res, urls = self._report(key="buy_in")
+        self.assertTrue(res["ok"])
+        self.assertNotIn("mpList", urls[0])
+
+
 if __name__ == "__main__":
     unittest.main()
