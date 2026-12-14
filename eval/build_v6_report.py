@@ -22,7 +22,10 @@ import time
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RES_DIR = os.path.join(REPO_ROOT, "eval", "results")
 BASE_DIR = os.path.join(RES_DIR, "baseline-omni")
-MODEL_LABEL = "hy4flash"
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from model_label import model_label as _model_label
+MODEL_LABEL = _model_label()
 
 THRESHOLDS = {
     "old_record": (71, 71),

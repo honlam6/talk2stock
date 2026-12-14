@@ -26,7 +26,7 @@ MODE="${1:-}"
 # 默认走标准 OpenAI 兼容的 OpenRouter（用户指令：不再用本机自建网关跑评测）。
 # Key 依次取：T2S_LLM_KEY → app/.env 的 T2S_KEY_OPENROUTER_FREE；模型可用 T2S_LLM_MODEL 覆盖。
 LLM_BASE="${T2S_LLM_BASE:-https://openrouter.ai/api/v1}"
-LLM_MODEL="${T2S_LLM_MODEL:-deepseek/deepseek-v4.1-flash-1214}"
+LLM_MODEL="${T2S_LLM_MODEL:-meta/muse-ember-1.1:free}"
 LLM_KEY="${T2S_LLM_KEY:-}"
 if [[ -z "$LLM_KEY" && -f app/.env ]]; then
   LLM_KEY="$(grep '^T2S_KEY_OPENROUTER_FREE=' app/.env | cut -d= -f2- || true)"
@@ -34,6 +34,8 @@ fi
 SLEEP="${T2S_EVAL_SLEEP:-1}"
 STAMP="$(date +%Y%m%d)"
 SERIAL=(--workers 1 --sleep "$SLEEP")
+# 非延迟门槛的只读套件允许并发提速（用户要求）；写库/安全/编辑类仍串行保安全。
+FAST=(--workers "${T2S_EVAL_WORKERS:-4}" --sleep 0.2)
 LIVE_LLM=(--live-llm --llm-base "$LLM_BASE" --llm-model "$LLM_MODEL" --llm-key "$LLM_KEY")
 FAILED=()
 
@@ -95,7 +97,7 @@ run_step "ask_omni_off" env T2S_OMNI_ENABLED=0 python3 eval/run_ask.py --tag v6-
 run_step "ask_omni_on" env T2S_OMNI_ENABLED=1 python3 eval/run_ask.py --tag v6-omni-on "${SERIAL[@]}"
 
 echo "=== [LIVE 2/10] full-chain 71 条 ==="
-run_step "run_fullchain" python3 eval/run.py --full-chain --tag v6-omni-on "${SERIAL[@]}"
+run_step "run_fullchain" python3 eval/run.py --full-chain --tag v6-omni-on "${FAST[@]}"
 
 echo "=== [LIVE 3/10] seed_realistic + gold numbers ==="
 run_step "seed_realistic" python3 eval/seed_realistic.py --yes
@@ -103,7 +105,7 @@ run_step "gen_ask_gold" python3 eval/gen_ask_gold.py
 
 echo "=== [LIVE 4/10] live ERP read-only + live LLM probe ==="
 run_step "omni_live_erp" python3 eval/run_omni_eval.py --live-erp --tag v6
-run_step "omni_live_llm" python3 eval/run_omni_eval.py --live-llm --limit 16 --tag v6 "${SERIAL[@]}" \
+run_step "omni_live_llm" python3 eval/run_omni_eval.py --live-llm --limit 16 --tag v6 "${FAST[@]}" \
   --llm-base "$LLM_BASE" --llm-model "$LLM_MODEL" --llm-key "$LLM_KEY"
 
 echo "=== [LIVE 5/10] natural-language write cases_v5_write (90) ==="
@@ -111,13 +113,13 @@ run_step "write_cases" python3 eval/run_action_eval.py "${LIVE_LLM[@]}" --live-e
   --tag v6-omni-on --threshold 0.978 "${SERIAL[@]}"
 
 echo "=== [LIVE 6/10] ask_cases_v3 (94) ==="
-run_step "ask_v3" python3 eval/run_ask_v3.py "${LIVE_LLM[@]}" --tag v6 --threshold 0.97 --first-threshold 0.95 "${SERIAL[@]}"
+run_step "ask_v3" python3 eval/run_ask_v3.py "${LIVE_LLM[@]}" --tag v6 --threshold 0.97 --first-threshold 0.95 "${FAST[@]}"
 
 echo "=== [LIVE 7/10] E2 dual track: legacy same-ruler + v6 new set ==="
 run_step "multi_legacy" python3 eval/run_multi_eval.py "${LIVE_LLM[@]}" \
-  --cases eval/fixtures/multi_domain_v5_legacy.jsonl --tag v6-legacy --threshold 1.0 "${SERIAL[@]}"
+  --cases eval/fixtures/multi_domain_v5_legacy.jsonl --tag v6-legacy --threshold 1.0 "${FAST[@]}"
 run_step "multi_v6" python3 eval/run_multi_eval.py "${LIVE_LLM[@]}" \
-  --cases eval/multi_domain_cases_v6.jsonl --tag v6-new --threshold 0.933 "${SERIAL[@]}"
+  --cases eval/multi_domain_cases_v6.jsonl --tag v6-new --threshold 0.933 "${FAST[@]}"
 
 echo "=== [LIVE 8/10] editing edge cases (60) ==="
 run_step "editing" python3 eval/run_editing_eval.py "${LIVE_LLM[@]}" --live-erp --tag v6 "${SERIAL[@]}"
@@ -132,7 +134,7 @@ V5_WT="$ROOT_DIR/.agent_trash/v5-baseline-worktree-$(date +%s)"
 if git cat-file -e "$V5_REF^{commit}" 2>/dev/null; then
   if git worktree add --detach "$V5_WT" "$V5_REF"; then
     cp eval/multi_domain_cases_v6.jsonl "$V5_WT/eval/multi_domain_cases.jsonl"
-    ( cd "$V5_WT" && python3 eval/run_multi_eval.py "${LIVE_LLM[@]}" "${SERIAL[@]}" ) || true
+    ( cd "$V5_WT" && python3 eval/run_multi_eval.py "${LIVE_LLM[@]}" "${FAST[@]}" ) || true
     V5_JSON="$(ls -t "$V5_WT"/eval/results/omni-multi-*.json 2>/dev/null | head -1 || true)"
     if [[ -n "$V5_JSON" ]]; then
       cp "$V5_JSON" "eval/results/omni-multi-${STAMP}-v5-baseline-new.json"

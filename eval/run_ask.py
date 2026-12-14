@@ -12,9 +12,12 @@ core.ask.ask()（与线上 /api/ask 完全同路径），按期望判定，输�
     - contains / not_contains / contains_any：答案子串
     - route / no_tools / min_tools / tools_any：行为判定
     - grounded=True 硬要求（agent 路由），写库完整性：全部用例跑完校验可乐库存仍 52
-模型口径：hy4（用户指定对外命名）。
+模型口径：由 eval/model_label.py 统一解析（对外展示去掉 :free 等路由后缀）。
 """
 import argparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from model_label import model_label as _model_label
 import json
 import os
 import re
@@ -32,6 +35,7 @@ from core.erp import get_client      # noqa: E402
 CASES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ask_cases.jsonl")
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 CORPUS_VERSION = "ask-v2-20261124"   # v2：统一 Agent 口径，路由类型不再计分；0 值允许自然语言表达
+MODEL_LABEL = _model_label()
 
 
 def _is_comment(obj):
@@ -175,7 +179,7 @@ def main():
             by_type[t] = round(sum(1 for r in rows if r["ok"]) / len(rows), 3)
 
     summary = {
-        "corpus_version": corpus_version, "model": "hy4", "n": n,
+        "corpus_version": corpus_version, "model": MODEL_LABEL, "n": n,
         "acc": round(len(passed) / n, 4) if n else 0,
         "by_type": by_type,
         "route_acc": round(sum(1 for r in results if r.get("checks", {}).get("route", True)) / n, 3) if n else 0,
@@ -193,7 +197,7 @@ def main():
               ensure_ascii=False, indent=1)
     with open(os.path.join(RESULTS_DIR, f"ask_{stamp}{tag}.md"), "w", encoding="utf-8") as f:
         f.write(f"# 问一问评测 {stamp}{tag}\n\n"
-                f"- 语料：{CORPUS_VERSION}（{n} 条）· 模型：hy4 · 耗时 {round(time.time()-t0)}s\n"
+                f"- 语料：{CORPUS_VERSION}（{n} 条）· 模型：{MODEL_LABEL} · 耗时 {round(time.time()-t0)}s\n"
                 f"- **总通过率：{summary['acc']*100:.1f}%**  分类：" +
                 " ".join(f"{k}={v*100:.0f}%" for k, v in by_type.items()) + "\n"
                 f"- 延迟：均值 {summary['latency_avg_s']}s · p95 {summary['latency_p95_s']}s · agent 均值 {summary['agent_latency_avg_s']}s\n"
