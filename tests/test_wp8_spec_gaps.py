@@ -111,3 +111,81 @@ class FinanceCreateAmountPatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StockQueryVariantsTest(unittest.TestCase):
+    """同名多规格：必须全部列出，禁止静默挑一个（v6 ON 回归 a6 的根因）。"""
+
+    class _Erp(object):
+        def __init__(self):
+            self.mats = [
+                {"id": 917, "name": "螺丝", "model": "M8×20", "standard": "", "unit": "盒"},
+                {"id": 918, "name": "螺丝", "model": "M10×30", "standard": "", "unit": "盒"},
+                {"id": 920, "name": "可乐", "model": "", "standard": "", "unit": "瓶"},
+            ]
+
+        def materials(self):
+            return list(self.mats)
+
+        def find_material(self, name):
+            q = str(name or "").strip().lower()
+            for m in self.mats:
+                if str(m["name"]).lower() == q:
+                    return m, "exact"
+            for m in self.mats:
+                if q and q in (str(m["name"]) + " " + str(m.get("model") or "")).lower():
+                    return m, "fuzzy"
+            return None, ""
+
+        def material_by_id(self, mid):
+            for m in self.mats:
+                if int(m["id"]) == int(mid):
+                    return m
+            return None
+
+        def material_candidates(self, name, n=3):
+            return []
+
+        def depots(self):
+            return [{"id": 1, "name": "总仓"}]
+
+        def find_depot(self, name):
+            return {"id": 1, "name": "总仓"}, "exact"
+
+        def stock(self, mid, did=None):
+            return {917: 0.0, 918: 5.0, 920: 3.0}.get(int(mid), 0.0)
+
+        def _ranked_candidates(self, rows, key, q, n=3):
+            return []
+
+    def setUp(self):
+        from core import ask as askmod
+        self.askmod = askmod
+        self.erp = self._Erp()
+
+    def test_same_name_variants_listed(self):
+        data, note = self.askmod._stock_query({"material": "螺丝"}, self.erp)
+        self.assertTrue(data.get("ambiguous"))
+        self.assertEqual(len(data.get("variants") or []), 2)
+        self.assertIn("M8", note)
+        self.assertIn("M10", note)
+
+    def test_spec_hint_picks_single(self):
+        data, note = self.askmod._stock_query({"material": "螺丝（M8×20）"}, self.erp)
+        self.assertFalse(data.get("ambiguous"))
+        self.assertEqual(data.get("material"), "螺丝")
+
+    def test_material_id_query(self):
+        data, note = self.askmod._stock_query({"material_id": 918}, self.erp)
+        self.assertEqual(data.get("total"), 5.0)
+        self.assertNotIn("ambiguous", data)
+
+    def test_unique_name_unchanged(self):
+        data, note = self.askmod._stock_query({"material": "可乐"}, self.erp)
+        self.assertEqual(data.get("total"), 3.0)
+        self.assertNotIn("ambiguous", data)
+
+    def test_not_found_returns_candidates_path(self):
+        data, note = self.askmod._stock_query({"material": "雪碧"}, self.erp)
+        self.assertFalse(data.get("found", True))
+        self.assertIn("没有查到", note)

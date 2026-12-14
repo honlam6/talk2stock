@@ -52,11 +52,13 @@ def _scope_stock_query(data, note, ctx):
     name="stock_query", domain="inventory", core=True,
     desc="查某种商品的库存（哪个仓、还剩多少）",
     args_schema=_obj_schema({
-        "material": {"type": "string", "description": "商品名"},
+        "material": {"type": "string", "description": "商品名（可带型号，如 螺丝（M8×20））"},
+        "material_id": {"type": "integer", "description": "商品 ID（同名多规格时用它精确指定）"},
         "depot": {"type": "string", "description": "仓库名，没说就空字符串"},
     }),
-    args_hint='{"material":"商品名","depot":"仓库名，没说就空字符串"}',
-    examples=["可乐还有多少库存", "成品仓里还有多少矿泉水", "查一下总仓的红牛库存数量"],
+    args_hint='{"material":"商品名","material_id":0,"depot":"仓库名，没说就空字符串"}',
+    examples=["可乐还有多少库存", "成品仓里还有多少矿泉水", "查一下总仓的红牛库存数量",
+              "螺丝 M8×20 还有多少（同名多规格时带型号或用 material_id）"],
     domains=["inventory", "purchase", "sales"],
 )
 def _t_stock_query(args, ctx):

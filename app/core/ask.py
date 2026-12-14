@@ -95,15 +95,106 @@ def _cand_label(c):
     return str(c)
 
 
+def _same_name_variants(erp, mrow):
+    """同名多规格（如同名不同型号）全部列出——禁止静默挑一个，否则库存会被张冠李戴。"""
+    try:
+        base = str((mrow or {}).get("name") or "").strip().lower()
+        if not base:
+            return []
+        return [m for m in (erp.materials() or [])
+                if str(m.get("name") or "").strip().lower() == base]
+    except Exception:
+        return []
+
+
+def _query_specified(erp, name, variants):
+    """问句里是否已经指明型号/规格（指明则只查那一个）。"""
+    q = str(name or "").strip().lower()
+    if not q:
+        return None
+    hits = []
+    for v in variants:
+        for f in ("model", "standard"):
+            val = str(v.get(f) or "").strip().lower()
+            if val and val in q:
+                hits.append(v)
+                break
+    return hits[0] if len(hits) == 1 else None
+
+
 def _stock_query(args, erp):
     name = str(args.get("material") or "").strip()
+    mid = args.get("material_id")
+    if mid not in (None, "") or (name.isdigit() and name):
+        # 显式按 ID 查（多规格消歧用）
+        try:
+            rid = int(mid if mid not in (None, "") else name)
+        except (TypeError, ValueError):
+            rid = None
+        mrow = erp.material_by_id(rid) if rid else None
+        kind = "id"
+        if not mrow:
+            return {"material": name, "found": False, "candidates": []}, \
+                f"系统里没有 ID={mid or name} 的商品档案"
+        name = str(mrow.get("name") or name)
+        return _stock_query_single({"material": name, "depot": args.get("depot")}, erp, mrow, kind)
     mrow, kind = erp.find_material(name)
     if not mrow:
+        # 问句带型号但 find_material 没命中（例如「螺丝（M8×20）」）：按「同名 + 型号」再解析一次
+        try:
+            base_hits = [m for m in (erp.materials() or [])
+                         if str(m.get("name") or "").strip().lower()
+                         and str(m.get("name") or "").strip().lower() in name.lower()]
+            picked = _query_specified(erp, name, base_hits)
+            if picked is not None:
+                return _stock_query_single(args, erp, picked, "spec")
+        except Exception:
+            pass
         cands = erp.material_candidates(name)
         labels = [_cand_label(c) for c in cands]
         return {"material": name, "found": False, "candidates": cands}, \
             f"系统里没有查到「{name}」的唯一档案" + (
                 f"，最接近的档案：{'、'.join(labels)}，请说明要哪个规格" if labels else "")
+    variants = _same_name_variants(erp, mrow)
+    if len(variants) > 1:
+        picked = _query_specified(erp, name, variants)
+        if picked is not None:
+            return _stock_query_single(args, erp, picked, "spec")
+        return _stock_query_variants(args, erp, variants)
+    return _stock_query_single(args, erp, mrow, kind)
+
+
+def _stock_query_variants(args, erp, variants):
+    """同名多规格：逐规格给出库存，绝不静默合并或只挑一个。"""
+    depot_filter = str(args.get("depot") or "").strip()
+    deps = erp.depots()
+    if depot_filter:
+        drow, _ = erp.find_depot(depot_filter)
+        deps = [drow] if drow else []
+    out, grand = [], 0.0
+    for v in variants:
+        rows, total = [], 0.0
+        for d in deps:
+            st = erp.stock(v["id"], d["id"])
+            if st is None:
+                continue
+            rows.append({"depot": d.get("name"), "stock": float(st)})
+            total += float(st)
+        grand += total
+        out.append({"id": v.get("id"), "name": v.get("name"),
+                    "model": v.get("model") or "", "standard": v.get("standard") or "",
+                    "unit": v.get("unit") or "", "by_depot": rows, "total": round(total, 2)})
+    labels = "、".join(
+        f"{(r['model'] or r['standard'] or '默认规格')}（ID {r['id']}）{r['total']:g}{r['unit']}"
+        for r in out)
+    data = {"material": out[0]["name"] if out else "", "ambiguous": True,
+            "variants": out, "total": round(grand, 2), "found": True}
+    note = (f"「{data['material']}」有 {len(out)} 个规格，请注意区分：{labels}；"
+            f"合计 {round(grand, 2):g}。要查单个规格请带型号，或用 material_id 指定。")
+    return data, note
+
+
+def _stock_query_single(args, erp, mrow, kind):
     depot_filter = str(args.get("depot") or "").strip()
     if depot_filter:
         # 仓库过滤走 find_depot（exact/模糊/双向包含），与商品匹配同口径。
