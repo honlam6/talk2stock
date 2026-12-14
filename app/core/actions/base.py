@@ -135,16 +135,69 @@ def compute_diff(before, after, fields=None):
     return out
 
 
+def _num(v, default=0.0):
+    try:
+        return default if v in (None, "") else float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def semantic_key(action):
+    """K5 语义指纹（spec/tool-and-action-contract.md §5.1）。
+
+    保留业务本质差异维度：`bill.create` 含 `oper_time[:10]` 与 `round(price, 2)`，
+    `finance.create` 含 `bill_time[:10]`；仅忽略易被模型微调的 remark 与 id。
+    """
+    a = action if isinstance(action, dict) else {}
+    kind = str(a.get("kind") or "")
+    p = a.get("payload") or {}
+    t = a.get("target") or {}
+    if kind == "bill.create":
+        sig = sorted(
+            (str(it.get("material_id") or it.get("name") or ""),
+             round(_num(it.get("qty")), 3),
+             str(it.get("unit") or ""),
+             round(_num(it.get("price")), 2))
+            for it in (p.get("items") or []) if isinstance(it, dict)
+        )
+        return ("bill.create:{biz}:{organ}:{depot}:{day}:{sig}").format(
+            biz=p.get("biz") or "",
+            organ=t.get("organ_id") or p.get("party") or "",
+            depot=t.get("depot_id") or p.get("depot") or "",
+            day=str(p.get("oper_time") or "")[:10],
+            sig=sig,
+        )
+    if kind == "finance.create":
+        rows = [r for r in (p.get("rows") or []) if isinstance(r, dict)]
+        total = round(sum(abs(_num(r.get("eachAmount"))) for r in rows), 2)
+        return ("finance.create:{ftype}:{organ}:{day}:{total}:{bills}").format(
+            ftype=p.get("ftype") or "",
+            organ=t.get("organ_id") or p.get("organ_id") or p.get("party") or "",
+            day=str(p.get("bill_time") or "")[:10],
+            total=total,
+            bills=sorted(str(r.get("billNumber") or "") for r in rows),
+        )
+    if kind == "master.create":
+        fields = p.get("fields") or {}
+        name = fields.get("supplier") or fields.get("name") or ""
+        return f"master.create:{p.get('entity') or ''}:{name}"
+    target_type = t.get("target_type") or t.get("entity") or ""
+    ident = t.get("id") or t.get("number") or t.get("ids") or t.get("numbers") or ""
+    return f"{kind}:{target_type}:{ident}"
+
+
 def make_action_draft(kind, domain, risk, title, payload, target=None,
                       before=None, diff=None, reason="", summary="",
-                      warnings=None, errors=None, confirm_code="", reverse_hint=""):
+                      warnings=None, errors=None, confirm_code="", reverse_hint="",
+                      editable_fields=None, field_provenance=None, suggestions=None,
+                      dedupe_hits=None):
     if kind not in ACTION_KINDS:
         raise ValueError(f"未知 ActionDraft kind：{kind}")
     r = str(risk or "L1").upper()
     if r == "L4" or r not in RISK_LEVELS:
         raise ValueError(f"非法或禁止的风险等级：{r}")
     hint = str(reverse_hint or REVERSE_HINTS.get(kind) or "")
-    return {
+    draft = {
         "id": uuid.uuid4().hex[:12],
         "kind": kind,
         "domain": str(domain or "core"),
@@ -160,7 +213,14 @@ def make_action_draft(kind, domain, risk, title, payload, target=None,
         "errors": list(errors or []),
         "confirm_code": str(confirm_code or ""),
         "reverse_hint": hint,
+        # —— ActionDraft v2 增量字段（ADR-20；v5 消费者零改动）——
+        "editable_fields": list(editable_fields or []),
+        "field_provenance": dict(field_provenance or {}),
+        "suggestions": list(suggestions or []),
+        "dedupe_hits": list(dedupe_hits or []),
     }
+    draft["semantic_key"] = semantic_key(draft)
+    return draft
 
 
 def validate_action_draft(action):

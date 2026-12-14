@@ -66,7 +66,15 @@ def resolve_action(kind, payload, erp=None, omni_cfg=None):
         return act
     cfg = omni_cfg if omni_cfg is not None else cfgmod.omni_config()
     threshold = int((cfg or {}).get("l3_batch_threshold") or 5)
-    return apply_batch_escalation(act, threshold)
+    act = apply_batch_escalation(act, threshold)
+    # K5 业务防重：仅在 omni 启用时挂载（omni.enabled=False 保持 v5 原行为，R6）
+    if (cfg or {}).get("enabled") and (cfg or {}).get("dedupe_check", True):
+        try:
+            from .. import dedupe as dedupemod
+            dedupemod.attach(act)
+        except Exception:
+            pass
+    return act
 
 
 def prepare_action(action_draft, meta=None, perm_ctx=None, omni_cfg=None):
