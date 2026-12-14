@@ -342,6 +342,107 @@ def _compact_context_block(goal, context_block, erp, history, active_actions, cf
     return ctxmod.build_compact_context(erp, goal, hist, active_actions)
 
 
+# --------------------------------------------------------------------------
+# R4 步骤日志 / 单步幂等 / 逃生信号（spec/multi-agent-runtime.md §3.3、ADR-24、ADR-29）
+# --------------------------------------------------------------------------
+ESCALATE_TOOL_NAME = "escalate_routing"
+
+
+def escalate_routing(reason, suggested_domains=None, ctx=None):
+    """Mode A 单域逃生重路由信号（签名冻结于 core.contracts.ESCALATE_ROUTING_SIGNATURE）。
+
+    命中即终止当前子 Agent 并把信号透传给编排层重路由（ADR-24，≤1 次）。
+    """
+    return {
+        "signal": ESCALATE_TOOL_NAME,
+        "reason": str(reason or "").strip(),
+        "suggested_domains": [str(d).strip() for d in (suggested_domains or []) if str(d).strip()],
+        "ctx": dict(ctx) if isinstance(ctx, dict) else {},
+    }
+
+
+def _is_clarification_obj(obj):
+    """判定对象是否为 ClarificationRequest（复用 WP-1 冻结契约，异常时按状态字段兜底）。"""
+    try:
+        from .contracts import is_clarification
+        return bool(is_clarification(obj))
+    except Exception:
+        return isinstance(obj, dict) and str(obj.get("status") or "") == "needs_clarification"
+
+
+def _clarification_of(data, extra):
+    """从工具返回里取出澄清对象：data 本身 / extra.clarification / extra.action_draft。"""
+    if _is_clarification_obj(data):
+        return data
+    if isinstance(extra, dict):
+        for key in ("clarification", "action_draft"):
+            if _is_clarification_obj(extra.get(key)):
+                return extra.get(key)
+    return None
+
+
+def _semantic_key_of(data, extra):
+    """取写草稿的 semantic_key（WP-1 K5 语义指纹），用于同子步重复草稿拦截。
+
+    只认「明确是草稿」的载荷：extra.action_draft / data.action_draft / 自身同时带
+    kind+semantic_key 的 ActionDraft；普通只读观察即使碰巧带同名字段也绝不误判。
+    """
+    cands = []
+    for src in (extra, data):
+        if not isinstance(src, dict):
+            continue
+        if isinstance(src.get("action_draft"), dict):
+            cands.append(src["action_draft"])
+    if isinstance(data, dict) and data.get("kind") and data.get("semantic_key"):
+        cands.append(data)
+    for draft in cands:
+        sk = str((draft or {}).get("semantic_key") or "").strip()
+        if sk:
+            return sk
+    return ""
+
+
+def _add_step(steps, rec, note=None, obs_index=None):
+    """写入 steps[] 并强制补齐 note / obs_index（彻底消除 v5 的索引漂移与 note 丢失）。"""
+    if note is not None:
+        rec["note"] = str(note or "")
+    rec.setdefault("note", "")
+    if obs_index is not None or "obs_index" not in rec:
+        rec["obs_index"] = obs_index
+    steps.append(rec)
+    return rec
+
+
+def _prompt_estimates(static_text, messages):
+    """静态（system）与动态（其余消息）prompt token 粗估。"""
+    static_est = llmmod._estimate_tokens(static_text or "")
+    try:
+        total = llmmod._estimate_tokens(json.dumps(messages or [], ensure_ascii=False, default=str))
+    except Exception:
+        total = static_est
+    return static_est, max(0, total - static_est)
+
+
+def _enrich_result(res, ttfb_list=None, messages=None, static_text="",
+                   deduped_count=0, clarifications=None, escalated=False):
+    """统一补齐 meta 可观测性指标（§6.3：ttfb_ms / prompt_static_est / prompt_dynamic_est）。"""
+    meta = res.setdefault("meta", {})
+    meta["ttfb_ms"] = list(ttfb_list or [])
+    meta["deduped_count"] = int(deduped_count or 0)
+    static_est, dyn_est = _prompt_estimates(static_text, messages)
+    meta["prompt_static_est"] = static_est
+    meta["prompt_dynamic_est"] = dyn_est
+    tk = res.get("tokens")
+    if isinstance(tk, dict):
+        tk["prompt_static_est"] = static_est
+        tk["prompt_dynamic_est"] = dyn_est
+    if clarifications:
+        res["clarifications"] = list(clarifications)
+    if escalated:
+        meta["escalated"] = True
+    return res
+
+
 def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_TOKENS,
               context_block="", on_event=None, prompt_template=None,
               decision_max_tokens=None, sticky_context="",
@@ -417,11 +518,21 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     """
 
     def _finish_run(*a, **kw):
-        """统一收尾：把本轮运行时指标（空响应自愈次数等）写进 meta。"""
+        """统一收尾：把本轮运行时指标（空响应自愈 / ttfb / prompt 估算 / 去重）写进 meta。"""
         res = _finish(*a, **kw)
         meta = res.setdefault("meta", {})
         meta["empty_retries"] = empty_retries
-        return res
+        return _enrich_result(res, ttfb_list, last_call_msgs, static_text=_static_text(),
+                              deduped_count=deduped_count, clarifications=clarifications)
+
+    def _static_text():
+        if append_only:
+            return _STATIC_LOOP_SYSTEM
+        try:
+            return (prompt_template or LOOP_PROMPT).format(
+                tool_catalog="", history="", max_steps=max_steps, goal="")
+        except Exception:
+            return ""
     catalog = "\n".join(
         "- %s：%s args: %s" % (name, t.get("desc", ""), t.get("args_hint", "{}"))
         for name, t in tools.items())
@@ -465,6 +576,11 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     empty_retries = 0
     last_call_sig = None
     last_call_cache = None
+    last_call_msgs = []            # R4：最近一次决策实际发送的消息（prompt 估算用）
+    ttfb_list = []                 # R4：各次 LLM 调用首字节时间
+    draft_cache = {}               # R4③：同子步 semantic_key → 首次草稿
+    deduped_count = 0
+    clarifications = []            # R4②：ClarificationRequest 透传
 
     def decide(extra=""):
         nonlocal llm_calls, empty_retries, decision_max_tokens
@@ -486,9 +602,12 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": (ctx + "\n请给出下一轮动作。").strip()},
                 ]
+            last_call_msgs = call_msgs
             raw = llmmod._chat(prof, call_msgs, purpose="agent", collect=u,
                 reasoning_effort="low",   # 决策只需短 JSON：默认压低推理强度（档案显式设置优先；配合 max_tokens 封顶，见 F10/F12）
                 decision_max_tokens=decision_max_tokens)   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
+            if u.get("ttfb_ms") is not None:
+                ttfb_list.append(int(u["ttfb_ms"]))
             tokens["prompt"] += u.get("prompt_tokens", 0)
             tokens["completion"] += u.get("completion_tokens", 0)
             tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
@@ -512,7 +631,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         except llmmod.LLMFastFailError as e:
             obs = {"error": "AI 网关熔断：%s" % str(e)[:160]}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
-            steps.append(rec)
+            _add_step(steps, rec)
             _emit(on_event, {"type": "step", "step": rec})
             return _runtime_failure(
                 getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
@@ -521,7 +640,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         except _EmptyResponseError as e:
             obs = {"error": "AI 返回空响应：%s" % str(e)[:120]}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
-            steps.append(rec)
+            _add_step(steps, rec)
             _emit(on_event, {"type": "step", "step": rec})
             return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
                                   llm_calls=llm_calls, empty_retries=empty_retries,
@@ -531,7 +650,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             # 把错误当观察喂回让下一轮自我纠正，步数耗尽仍可用工具模板句兜底。
             obs = {"error": "AI 决策失败：%s" % str(e)[:120]}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
-            steps.append(rec)
+            _add_step(steps, rec)
             _emit(on_event, {"type": "step", "step": rec})
             line = _hist(i, "上一轮决策失败，重试", "decide", {}, obs, ingest_fn)
             history_lines.append(line)
@@ -553,7 +672,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 rec = {"step": i, "thought": thought, "tool": None,
                        "final": final_text, "ok": False, "observation": obs,
                        "correction": "grounding"}
-                steps.append(rec)
+                _add_step(steps, rec)
                 _emit(on_event, {"type": "step", "step": rec})
                 line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
                 history_lines.append(line)
@@ -562,36 +681,51 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     continue
                 # 最后一次机会仍不可信：直接落确定性模板，不再追加无预算收尾。
                 answer = _fallback_answer(notes, steps)
-                steps.append({"step": len(steps) + 1, "tool": None,
+                _add_step(steps, {"step": len(steps) + 1, "tool": None,
                               "fallback": True, "final": answer})
                 return _finish_run(goal, answer, steps, tokens, started,
                                observations, notes, prof, forced=True, llm_calls=llm_calls)
-            steps.append({"step": i, "thought": thought, "tool": None,
+            _add_step(steps, {"step": i, "thought": thought, "tool": None,
                           "final": final_text, "ok": True})
             return _finish_run(goal, final_text, steps, tokens, started,
                            observations, notes, prof, llm_calls=llm_calls)
 
         name = str(act.get("tool") or "").strip()
+        args = act.get("args") if isinstance(act.get("args"), dict) else {}
+        if name == ESCALATE_TOOL_NAME:
+            # R4②：单域逃生重路由——立即终止并返回当前步骤事实（ADR-24）
+            sig = escalate_routing(args.get("reason"), args.get("suggested_domains"),
+                                   {"step": i, "goal": str(goal)[:200]})
+            rec = {"step": i, "thought": thought, "tool": name, "args": args,
+                   "ok": True, "observation": {"escalate_routing": sig}}
+            _add_step(steps, rec, note="触发单域逃生重路由：%s" % sig["reason"], obs_index=None)
+            _emit(on_event, {"type": "step", "step": rec})
+            _emit(on_event, {"type": "escalate_routing", "payload": sig})
+            res_esc = _finish_run(goal, _fallback_answer(notes, steps), steps, tokens, started,
+                                  observations, notes, prof, llm_calls=llm_calls)
+            res_esc["escalate_routing"] = sig
+            res_esc["meta"]["escalated"] = True
+            return res_esc
+
         tool = tools.get(name)
         if not tool:
             obs = {"error": "没有这个工具：%s。可用：%s" % (name, "、".join(tools))}
             rec = {"step": i, "thought": thought, "tool": name,
                    "args": act.get("args"), "ok": False, "observation": obs}
-            steps.append(rec)
+            _add_step(steps, rec)
             _emit(on_event, {"type": "step", "step": rec})
             line = _hist(i, thought, name, act.get("args"), obs, ingest_fn)
             history_lines.append(line)
             _append_turn(act, line)
             continue   # 错误作为观察喂回，让下一轮自我纠正
 
-        args = act.get("args") if isinstance(act.get("args"), dict) else {}
         call_sig = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
         if last_call_sig == call_sig and last_call_cache is not None:
             data, note, ok = last_call_cache
             lat = 0
             rec = {"step": i, "thought": thought, "tool": name, "args": args,
                    "ok": ok, "latency_ms": lat, "reused": True, "observation": data}
-            steps.append(rec)
+            _add_step(steps, rec, note=note, obs_index=None)
             _emit(on_event, {"type": "step", "step": rec})
             line = _hist(i, thought, name, args, data, ingest_fn) + " 【重复调用，已复用结果，请直接给出结论】"
             history_lines.append(line)
@@ -600,30 +734,54 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
 
         _emit(on_event, {"type": "action", "tool": name, "args": args})
         t0 = time.time()
+        extra = None
         try:
             res = tool["run"](args)
-            extra = None
             if isinstance(res, tuple) and len(res) == 3:
                 data, note, extra = res
             else:
                 data, note = res
             ok = not (isinstance(data, dict) and data.get("error"))
-            if ok:
-                observations.append(data)
-                if note and not tool.get("internal"):
-                    notes.append(str(note))
-            if isinstance(extra, dict):
-                _emit_extra(on_event, name, extra)
         except Exception as e:
-            data, note, ok = {"error": str(e)[:200]}, None, False
+            data, note, ok, extra = {"error": str(e)[:200]}, None, False, None
         lat = int((time.time() - t0) * 1000)
+
+        # R4③：同子步重复草稿拦截——semantic_key 相同即复用首次草稿，不重复出草稿
+        sk = _semantic_key_of(data, extra) if ok else ""
+        deduped = False
+        obs_index = None
+        if sk and sk in draft_cache:
+            data, note, extra, ok, obs_index = draft_cache[sk]
+            deduped = True
+            deduped_count += 1
+        elif ok:
+            observations.append(data)
+            obs_index = len(observations) - 1
+            if note and not tool.get("internal"):
+                notes.append(str(note))
+            if sk:
+                draft_cache[sk] = (data, note, extra, ok, obs_index)
+        clar = _clarification_of(data, extra)
+        if clar is not None:
+            clarifications.append(clar)
+        if isinstance(extra, dict) and not deduped:
+            _emit_extra(on_event, name, extra)
+        if clar is not None:
+            _emit(on_event, {"type": "clarification", "tool": name, "payload": clar})
+
         last_call_sig = call_sig
         last_call_cache = (data, note, ok)
         rec = {"step": i, "thought": thought, "tool": name, "args": args,
                "ok": ok, "latency_ms": lat, "observation": data}
-        steps.append(rec)
+        if deduped:
+            rec["deduped"] = True
+        if clar is not None:
+            rec["clarification"] = clar
+        _add_step(steps, rec, note=note, obs_index=obs_index)
         _emit(on_event, {"type": "step", "step": rec})
         line = _hist(i, thought, name, args, data, ingest_fn)
+        if deduped:
+            line += " 【重复草稿，已复用首次草稿，请直接给出结论】"
         history_lines.append(line)
         _append_turn(act, line)
         # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
@@ -640,7 +798,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         act = decide(tail)
         final = act.get("final")
         if final:
-            steps.append({"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
+            _add_step(steps, {"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
                           "tool": None, "forced_final": True, "final": str(final)})
             return _finish_run(goal, str(final), steps, tokens, started,
                            observations, notes, prof, llm_calls=llm_calls)
@@ -658,7 +816,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
 
     # ---- 收尾也失败：模板句拼接兜底，绝不空手而归（同句去重保序）----
     answer = _fallback_answer(notes, steps)
-    steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
+    _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
     return _finish_run(goal, answer, steps, tokens, started, observations, notes, prof,
                    forced=True, llm_calls=llm_calls)
 
@@ -781,6 +939,19 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     last_call_sig = None
     last_call_cache = None
     round_idx = 0
+    ttfb_list = []                 # R4：各次 LLM 调用首字节时间
+    draft_cache = {}               # R4③：同子步 semantic_key → 首次草稿
+    deduped_count = 0
+    clarifications = []            # R4②：ClarificationRequest 透传
+
+    def _finish_run(*a, **kw):
+        """统一收尾：补齐 protocol / 空响应自愈 / ttfb / prompt 估算 / 去重计数。"""
+        res = _finish(*a, **kw)
+        res["meta"]["protocol"] = "native_tools"
+        res["meta"]["empty_retries"] = empty_retries
+        return _enrich_result(res, ttfb_list, messages,
+                              static_text=messages[0].get("content", "") if messages else "",
+                              deduped_count=deduped_count, clarifications=clarifications)
 
     while round_idx < max_steps:
         if tokens["prompt"] + tokens["completion"] >= max_tokens:
@@ -795,6 +966,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 prof, messages, openai_tools, purpose="agent", collect=u,
                 reasoning_effort="low", decision_max_tokens=decision_max_tokens,
             )
+            if u.get("ttfb_ms") is not None:
+                ttfb_list.append(int(u["ttfb_ms"]))
             tokens["prompt"] += u.get("prompt_tokens", 0)
             tokens["completion"] += u.get("completion_tokens", 0)
             tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
@@ -851,24 +1024,37 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "grounding"}
-                steps.append(rec)
+                _add_step(steps, rec)
                 _emit(on_event, {"type": "step", "step": rec})
                 if round_idx < max_steps:
                     messages.append({"role": "assistant", "content": content})
                     messages.append({"role": "user", "content": f"拦截：数字 {missing} 不在观察中，请仅引用工具返回数字重答。"})
                     continue
                 answer = _fallback_answer(notes, steps)
-                steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-                res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
-                res_fin["meta"]["protocol"] = "native_tools"
-                res_fin["meta"]["empty_retries"] = empty_retries
+                _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
+                res_fin = _finish_run(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
                 return res_fin
-            steps.append({"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
-            res_fin = _finish(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
+            _add_step(steps, {"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
+            res_fin = _finish_run(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
                               observations, notes, prof, llm_calls=llm_calls)
-            res_fin["meta"]["protocol"] = "native_tools"
-            res_fin["meta"]["empty_retries"] = empty_retries
             return res_fin
+
+        esc_tc = next((tc for tc in tcs if str(tc.get("name") or "") == ESCALATE_TOOL_NAME), None)
+        if esc_tc is not None:
+            # R4②：单域逃生重路由——立即终止并返回当前步骤事实（ADR-24）
+            eargs = esc_tc.get("arguments") if isinstance(esc_tc.get("arguments"), dict) else {}
+            sig = escalate_routing(eargs.get("reason"), eargs.get("suggested_domains"),
+                                   {"step": round_idx, "goal": str(goal)[:200]})
+            rec = {"step": len(steps) + 1, "thought": "", "tool": ESCALATE_TOOL_NAME,
+                   "args": eargs, "ok": True, "observation": {"escalate_routing": sig}}
+            _add_step(steps, rec, note="触发单域逃生重路由：%s" % sig["reason"], obs_index=None)
+            _emit(on_event, {"type": "step", "step": rec})
+            _emit(on_event, {"type": "escalate_routing", "payload": sig})
+            res_esc = _finish_run(goal, _fallback_answer(notes, steps), steps, tokens, started,
+                                  observations, notes, prof, llm_calls=llm_calls)
+            res_esc["escalate_routing"] = sig
+            res_esc["meta"]["escalated"] = True
+            return res_esc
 
         # 构造 assistant tool_calls 消息
         assistant_tcs = [
@@ -917,33 +1103,52 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             data, note, extra, ok, lat = item
             name = tc["name"]
             tool = tools.get(name) or {}
-            if ok and not is_reused:
+            # R4③：同子步重复草稿拦截——semantic_key 相同即复用首次草稿
+            sk = _semantic_key_of(data, extra) if ok else ""
+            deduped = False
+            obs_index = None
+            if sk and sk in draft_cache:
+                data, note, extra, ok, obs_index = draft_cache[sk]
+                deduped = True
+                deduped_count += 1
+            elif ok and not is_reused:
                 observations.append(data)
+                obs_index = len(observations) - 1
                 if note and not tool.get("internal"):
                     notes.append(str(note))
-            _emit_extra(on_event, name, extra)
+                if sk:
+                    draft_cache[sk] = (data, note, extra, ok, obs_index)
+            clar = _clarification_of(data, extra)
+            if clar is not None:
+                clarifications.append(clar)
+            if not deduped:
+                _emit_extra(on_event, name, extra)
+            if clar is not None:
+                _emit(on_event, {"type": "clarification", "tool": name, "payload": clar})
             rec = {"step": len(steps) + 1, "thought": "", "tool": name, "args": tc["arguments"],
                    "ok": ok, "latency_ms": lat, "observation": data}
             if is_reused:
                 rec["reused"] = True
-            steps.append(rec)
+            if deduped:
+                rec["deduped"] = True
+            if clar is not None:
+                rec["clarification"] = clar
+            _add_step(steps, rec, note=note, obs_index=obs_index)
             _emit(on_event, {"type": "step", "step": rec})
             obs_text = ingest_fn(data)     # R3：首次入栈一次性定型裁剪，永不回改
             if is_reused:
                 obs_text += "\n【重复调用，已复用结果，请直接给出结论】"
+            if deduped:
+                obs_text += "\n【重复草稿，已复用首次草稿，请直接给出结论】"
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": obs_text})
             if ok and tool.get("terminal"):
                 terminal_hit = str(note or "")
 
         if terminal_hit is not None:
-            res_fin = _finish(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)
-            res_fin["meta"]["protocol"] = "native_tools"
-            res_fin["meta"]["empty_retries"] = empty_retries
+            res_fin = _finish_run(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)
             return res_fin
 
     answer = _fallback_answer(notes, steps)
-    steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-    res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
-    res_fin["meta"]["protocol"] = "native_tools"
-    res_fin["meta"]["empty_retries"] = empty_retries
+    _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
+    res_fin = _finish_run(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
     return res_fin
