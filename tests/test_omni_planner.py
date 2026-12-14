@@ -453,6 +453,11 @@ class TestWp4M2Profiles(unittest.TestCase):
             writes = {s.name for s in specs if not s.read_only}
             self.assertTrue(writes <= set(prof.get("write_tools") or set()),
                             f"{dom} 暴露了越界写工具：{writes - set(prof.get('write_tools') or set())}")
+            expected = {s.name for s in toolsmod.REGISTRY.for_domain(
+                dom, perm_ctx=self.adm, omni_cfg=self.cfg,
+                include_writes=True, include_escape=False) if not s.read_only}
+            self.assertEqual(set(prof.get("write_tools") or set()), expected,
+                             f"{dom} write_tools 必须与 WP-2 for_domain 写工具 100% 一致")
 
     def test_profiles_remove_fabrication_rules_and_follow_adr16(self):
         blob = "\n".join(

@@ -78,6 +78,7 @@ class RunBlackboard(object):
         return art
 
     add_artifact = put
+    record_artifact = put
     commit = put
 
     def add_escalation_artifact(self, artifact, escalated_from="", reason=""):
@@ -146,6 +147,8 @@ class RunBlackboard(object):
     def get(self, step):
         with self._lock:
             return self._artifacts.get(int(step))
+
+    get_artifact = get
 
     def artifacts(self):
         with self._lock:
@@ -220,8 +223,18 @@ class RunBlackboard(object):
             if depends_on is None:
                 selected = []
             else:
-                selected = [self._artifacts[int(s)] for s in depends_on
-                            if int(s) in self._artifacts]
+                if isinstance(depends_on, (int, str)):
+                    deps = [depends_on]
+                else:
+                    deps = list(depends_on or [])
+                selected = []
+                for s in deps:
+                    try:
+                        n = int(s)
+                    except (TypeError, ValueError):
+                        continue
+                    if n in self._artifacts:
+                        selected.append(self._artifacts[n])
             if include_escalations:
                 selected = selected + list(self._escalations)
             return selected
@@ -250,13 +263,14 @@ class RunBlackboard(object):
         arts = self._select(depends_on, include_escalations=include_escalations)
         if not arts:
             return ""
-        limit = max(128, int(max_chars or 2400))
+        limit = max(16, int(max_chars or 2400))
         records = [{
             "step": int(a.step),
             "domain": str(a.domain or ""),
             "resolved_entities": {},
             "notes": [],
             "facts": [],
+            "answer": "",
         } for a in arts]
 
         def render():
@@ -269,6 +283,7 @@ class RunBlackboard(object):
             "resolved_entities": dict(a.resolved_entities or {}),
             "notes": list(a.notes or []),
             "facts": list(a.structured_facts or []),
+            "answer": str(a.answer or ""),
         } for a in arts]
         full_text = _json_compact({"steps": full})
         if len(full_text) <= limit:
@@ -306,6 +321,12 @@ class RunBlackboard(object):
                         continue
                     rec["facts"].pop()
 
+        # 2d) answer（最低优先级）
+        for rec, art in zip(records, arts):
+            if art.answer:
+                rec["answer"] = str(art.answer)
+                if not fits():
+                    rec["answer"] = ""
         return render() if fits() else _json_compact({"steps": []})
 
 

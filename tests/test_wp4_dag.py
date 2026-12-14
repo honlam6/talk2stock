@@ -367,6 +367,104 @@ class TestWp4DagOrchestrator(unittest.TestCase):
         self.assertIn("prompt_static_est", res["tokens"])
         self.assertIn("prompt_dynamic_est", res["tokens"])
 
+    def test_dag_clarification_is_returned_and_materialized_as_slot(self):
+        plan = self._override([
+            {"step": 1, "domain": "finance", "mode": "write",
+             "goal": "为永辉超市起草收款单", "depends_on": []},
+        ])
+        clar = {
+            "status": "needs_clarification", "id": "", "kind": "finance.create",
+            "domain": "finance", "risk": "L1", "title": "请补充金额",
+            "question": "请提供收款金额", "summary": "请提供收款金额",
+            "missing_fields": [{"field": "amount", "label": "金额"}],
+            "candidates": [], "suggestions": [], "partial_payload": {},
+            "confirm_token": "",
+        }
+
+        def fake(goal, tools, **kw):
+            ev = kw.get("on_event")
+            if ev:
+                ev({"type": "clarification", "tool": "draft_finance", "payload": clar})
+            return {"ok": True, "answer": "请提供收款金额。", "steps": [],
+                    "observations": [], "clarifications": [clar],
+                    "tokens": {"prompt": 5, "completion": 2},
+                    "meta": {"llm_calls": 1}, "grounded": True}
+
+        res = self._run("给永辉超市收一笔钱", plan, fake)
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["clarifications"]), 1)
+        self.assertEqual(res["clarifications"][0]["confirm_token"], "")
+        self.assertEqual(len(res["action_slots"]), 1)
+        self.assertEqual(res["action_slots"][0]["status"], "clarifying")
+        self.assertEqual(res["action_slots"][0]["clarification"]["question"], "请提供收款金额")
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWp4EscalationToDag(unittest.TestCase):
+    """M3/M4 集成：Mode A 逃生后重路由为 DAG，已验证事实仍进入下游黑板。"""
+
+    def setUp(self):
+        toolsmod.ensure_loaded()
+        self.prof = {"model": "hy4flash", "base_url": "http://localhost:9999/v1", "api_key": "k"}
+        self.cfg = {
+            "enabled": True, "write_levels": ["L1", "L2", "L3"], "allow_l3_admin": True,
+            "domains": ["core", "purchase", "sales", "retail", "inventory",
+                        "finance", "master", "report", "workflow", "analytics", "system"],
+            "planner": "llm", "plan_confirm": False, "native_tools": "off",
+            "max_tools_injected": 16, "max_wave_parallel": 6,
+        }
+        self.adm = permsmod.PermissionContext(login="admin", role="admin")
+
+    def test_escalation_to_dag_keeps_verified_facts_in_blackboard(self):
+        plan_json = json.dumps({"steps": [
+            {"step": 1, "domain": "finance", "mode": "read",
+             "goal": "查询永辉超市当前欠款", "depends_on": []},
+            {"step": 2, "domain": "workflow", "mode": "read",
+             "goal": "查看待审核单据列表", "depends_on": [1]},
+        ]}, ensure_ascii=False)
+        calls = []
+        seen_ctx = []
+
+        def fake_run_agent(goal, tools, **kw):
+            calls.append(goal)
+            if len(calls) == 1:
+                return {
+                    "ok": True, "answer": "当前域无法处理。",
+                    "steps": [{"step": 1, "tool": "escalate_routing", "ok": True,
+                               "note": "触发重路由"}],
+                    "observations": [{"bill_number": "00000001203", "amount": 1664}],
+                    "tokens": {"prompt": 10, "completion": 5},
+                    "meta": {"llm_calls": 1},
+                    "escalate_routing": {
+                        "signal": "escalate_routing", "reason": "需财务与流程域",
+                        "suggested_domains": ["finance", "workflow"],
+                    },
+                    "grounded": True,
+                }
+            seen_ctx.append(kw.get("context_block") or "")
+            return {
+                "ok": True, "answer": "查询完成。",
+                "steps": [{"step": 1, "tool": "debts", "ok": True,
+                           "note": "查询完成", "obs_index": 0}],
+                "observations": [{"party": "永辉超市", "unpaid": 1664}],
+                "tokens": {"prompt": 8, "completion": 4},
+                "meta": {"llm_calls": 1, "empty_retries": 0, "ttfb_ms": [1]},
+                "grounded": True,
+            }
+
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self.prof), \
+             mock.patch.object(cfgmod, "omni_config", lambda cfg=None: self.cfg), \
+             mock.patch.object(agentmod, "run_agent", side_effect=fake_run_agent), \
+             mock.patch("core.llm._chat", return_value=plan_json) as m_chat:
+            res = agentsmod.run_omni_ask("查一下库存", erp=_FakeErp(), perm_ctx=self.adm)
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(m_chat.call_count, 1, "逃生重路由只允许 1 次 LLM 调用")
+        self.assertEqual(res["meta"]["mode"], "dag")
+        self.assertEqual(res["meta"].get("escalated_from"), "inventory")
+        self.assertEqual(len(res["meta"].get("escalations") or []), 1)
+        self.assertTrue(any("00000001203" in c or "1664" in c for c in seen_ctx),
+                        "逃生前的已查证事实必须通过黑板进入下游上下文")

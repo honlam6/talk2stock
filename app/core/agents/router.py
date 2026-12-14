@@ -89,7 +89,7 @@ _IMPLICIT_COMPOUND_RE = re.compile(
     r"先.{0,40}?(?:再|然后|之后|并|同时|接着|随后)"
     r"|(?:并且|然后|同时|另外|以及|顺便|接着|随后|之后再|然后再|后向)"
     r"|再(?=\s*(?:查|看|生成|下|起草|创建|新建|修改|审核|反审核|结案|作废|导出|统计|补货|开))"
-    r"|并(?=\s*(?:查|看|生成|下|起草|创建|新建|修改|审核|反审核|结案|作废|导出|统计|补货|开))"
+    r"|并(?:帮我|给我|请|再)?\s*(?:查|看|生成|下|起草|创建|新建|修改|审核|反审核|结案|作废|导出|统计|补货|开)"
     r"|后(?:生成|下|审核|起草|创建|修改|作废|结案|调拨|入库|出库)"
 )
 
@@ -136,7 +136,7 @@ _FIELD_AFFINITY = (
     (re.compile(r"原因|理由|reason"), {"domains": {"workflow", "master"}}),
     (re.compile(r"档案|地址|电话|启用|停用|字段"), {"kind": "master"}),
     (re.compile(r"明细|商品行|行项目|商品"), {"kind": "bill.create"}),
-    (re.compile(r"日期|时间|oper_time|bill_time"), {"kind": "bill.create"}),
+    (re.compile(r"日期|时间|oper_time|bill_time"), {}),
     (re.compile(r"收款单|付款单|转账|预付款"), {"kind": "finance.create"}),
 )
 
@@ -457,7 +457,12 @@ def resolve_revision_target(text, active_actions):
     m = re.search(r"槽位\s*#?(\d+)", t)
     if m:
         n = int(m.group(1))
-        cands = [s for s in slots if s.get("slot_index") == n or s.get("_list_index") == n]
+        cands = [s for s in slots if s.get("slot_index") == n]
+        if not cands:
+            if 1 <= n <= len(slots):
+                cands = [slots[n - 1]]
+            elif n == 0 and slots:
+                cands = [slots[0]]
         if len(cands) == 1:
             out.update(level=1, target_slot_index=cands[0]["_list_index"], slot=cands[0])
             return out
@@ -598,6 +603,16 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
     cfg = omni_cfg or {}
     restricted = _is_row_restricted(perm_ctx)
 
+    # 0) 人工/前端覆盖计划直接跳过 Router/Planner
+    if plan_override is not None:
+        ok_ov, _errs = plannermod.validate_plan(plan_override)
+        if ok_ov:
+            plan = plannermod.normalize_plan(plan_override, source="override")
+            dec = _plan_to_decision(plan, source="override",
+                                    router_ms=int((time.time() - started) * 1000))
+            dec.llm_used = False
+            return dec
+
     # 1) 活跃草稿修订快路径（4 级定址）
     if active_actions and plan_override is None:
         rev = resolve_revision_target(text, active_actions)
@@ -677,10 +692,6 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
     return dec
 
 
-# 兼容别名
-route = route_request
-
-
 def reroute_after_escalation(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
                              escalated_from="", suggested_domains=None,
                              escalation_count=0, max_escalations=1,
@@ -697,3 +708,10 @@ def reroute_after_escalation(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
     dec.escalated_from = escalated_from
     dec.escalation_count = int(escalation_count) + 1
     return dec
+
+
+# 兼容别名
+route = route_request
+resolve_target = resolve_revision_target
+classify = classify_fast
+reroute = reroute_after_escalation
