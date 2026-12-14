@@ -209,10 +209,60 @@ def _hist(i, thought, name, args, obs):
     return "[第%d步] 思考：%s；调用 %s(%s)；观察：%s" % (i, thought, name, a, o)
 
 
+
+# --------------------------------------------------------------------------
+# R1 空输出自愈（spec/multi-agent-runtime.md §6.1 / ADR-29）
+# --------------------------------------------------------------------------
+EMPTY_ERROR_CODE = "LLM_EMPTY_RESPONSE"
+EMPTY_RETRY_MAX_TOKENS = 3000
+EMPTY_RETRY_HINT = "上轮返回为空，请立即输出 tool_calls 或明确中文答复"
+
+
+class _EmptyResponseError(RuntimeError):
+    """网关/模型返回空响应（content 为空且没有 tool_calls）。"""
+
+
+def _is_empty_llm_text(raw):
+    """空响应判定：None / 空串 / 纯空白；其余类型交给 _extract_json 原有报错路径。"""
+    if raw is None:
+        return True
+    return isinstance(raw, str) and not raw.strip()
+
+
+def _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                   llm_calls=0, empty_retries=0, protocol=""):
+    """空输出自愈耗尽后的显式失败：严禁以 ok=True 返回「查询了 N 步」（R1）。"""
+    res = {
+        "ok": False,
+        "error_code": EMPTY_ERROR_CODE,
+        "recoverable": True,
+        "message": "AI 模型连续返回空响应，请点击重试或切换模型档案",
+        "answer": "",
+        "final_raw": "",
+        "grounded": False,
+        "steps": steps,
+        "tokens": tokens,
+        "observations": observations,
+        "meta": {
+            "model": (prof or {}).get("model", ""),
+            "steps_used": len([s for s in steps if s.get("tool")]),
+            "llm_calls": int(llm_calls or 0),
+            "latency_ms": int((time.time() - started) * 1000),
+            "empty_retries": int(empty_retries or 0),
+            "forced": True,
+            "terminal": False,
+        },
+    }
+    if protocol:
+        res["meta"]["protocol"] = protocol
+    return res
+
+
 def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_TOKENS,
               context_block="", on_event=None, prompt_template=None,
               decision_max_tokens=None, sticky_context="",
-              native_tools="off", parallel_readonly=True):
+              native_tools="off", parallel_readonly=True,
+              erp=None, history=None, active_actions=None):
     """执行一个 agent 会话。返回 {ok, answer, steps, tokens, meta}。
 
     tools: {name: {"desc": str, "args_hint": str, "run": callable(args) -> (data, note[, extra])}}
@@ -228,6 +278,8 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
         等专用 agent 复用同一个循环引擎，只换提示词与工具箱。
     native_tools: "off" | "auto" | "on"。auto 模式下先尝试原生 OpenAI tools 协议，
         端点不支持时自动回落手写 JSON 动作循环（ADR-22）。
+    erp / history / active_actions: R3 精简上下文（context_builder）的可选入参；
+        未传时 agent 只用日期/默认设置等静态最小上下文，绝不自行新建 ERP 连接。
     """
     prof = cfgmod.agent_profile()
     if not prof:
@@ -243,13 +295,39 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
                 context_block=context_block, on_event=on_event,
                 decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
-                parallel_readonly=parallel_readonly,
+                parallel_readonly=parallel_readonly, native_mode=nt_mode,
+                erp=erp, history=history, active_actions=active_actions,
             )
         except llmmod.NativeToolsUnsupportedError:
             if nt_mode == "on":
                 raise
             # auto 模式静默回落手写 JSON 循环
 
+    return _run_agent_json(
+        goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+        context_block=context_block, on_event=on_event, prompt_template=prompt_template,
+        decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
+        parallel_readonly=parallel_readonly,
+        erp=erp, history=history, active_actions=active_actions,
+    )
+
+
+def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
+                    max_tokens=DEFAULT_MAX_TOKENS, context_block="", on_event=None,
+                    prompt_template=None, decision_max_tokens=None, sticky_context="",
+                    parallel_readonly=True, erp=None, history=None, active_actions=None):
+    """手写 JSON 动作循环（ADR-22 回落路径）：每轮一个严格 JSON 动作 + observation 回喂。
+
+    R1：决策返回空文本时先提额重试 1 次，仍空则返回 ok=False / LLM_EMPTY_RESPONSE，
+    绝不以 ok=True 吞掉空响应。
+    """
+
+    def _finish_run(*a, **kw):
+        """统一收尾：把本轮运行时指标（空响应自愈次数等）写进 meta。"""
+        res = _finish(*a, **kw)
+        meta = res.setdefault("meta", {})
+        meta["empty_retries"] = empty_retries
+        return res
     catalog = "\n".join(
         "- %s：%s args: %s" % (name, t.get("desc", ""), t.get("args_hint", "{}"))
         for name, t in tools.items())
@@ -261,29 +339,40 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
     started = time.time()
     budget_out = False
     llm_calls = 0
+    empty_retries = 0
     last_call_sig = None
     last_call_cache = None
 
     def decide(extra=""):
-        nonlocal llm_calls
-        llm_calls += 1
-        u = {}
-        prompt = (prompt_template or LOOP_PROMPT).format(
-            tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
-            max_steps=max_steps, goal=goal) + extra
-        # 全库表结构/主数据只在第一轮注入：后续轮保留精简核心字段速查（sticky_context），
-        # 既防止模型忘记关联列名，又避免长上下文导致推理模型过度思考。
-        ctx = context_block if not history_lines else sticky_context
-        raw = llmmod._chat(prof, [
-            {"role": "system", "content": prompt},
-            {"role": "user", "content": (ctx + "\n请给出下一轮动作。").strip()},
-        ], purpose="agent", collect=u,
-            reasoning_effort="low",   # 决策只需短 JSON：默认压低推理强度（档案显式设置优先；配合 max_tokens 封顶，见 F10/F12）
-            decision_max_tokens=decision_max_tokens)   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
-        tokens["prompt"] += u.get("prompt_tokens", 0)
-        tokens["completion"] += u.get("completion_tokens", 0)
-        tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
-        return llmmod._extract_json(raw)
+        nonlocal llm_calls, empty_retries, decision_max_tokens
+        while True:
+            llm_calls += 1
+            u = {}
+            prompt = (prompt_template or LOOP_PROMPT).format(
+                tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
+                max_steps=max_steps, goal=goal) + extra
+            # 全库表结构/主数据只在第一轮注入：后续轮保留精简核心字段速查（sticky_context），
+            # 既防止模型忘记关联列名，又避免长上下文导致推理模型过度思考。
+            ctx = context_block if not history_lines else sticky_context
+            raw = llmmod._chat(prof, [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": (ctx + "\n请给出下一轮动作。").strip()},
+            ], purpose="agent", collect=u,
+                reasoning_effort="low",   # 决策只需短 JSON：默认压低推理强度（档案显式设置优先；配合 max_tokens 封顶，见 F10/F12）
+                decision_max_tokens=decision_max_tokens)   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
+            tokens["prompt"] += u.get("prompt_tokens", 0)
+            tokens["completion"] += u.get("completion_tokens", 0)
+            tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
+            if not _is_empty_llm_text(raw):
+                return llmmod._extract_json(raw)
+            # R1 空输出自愈：先把决策输出封顶提到 3000 重试 1 次；仍空则显式失败，
+            # 绝不以 ok=True 返回「查询了 N 步但没有得到可用的数据」。
+            empty_retries += 1
+            if empty_retries > 1:
+                raise _EmptyResponseError("AI 模型连续返回空响应")
+            decision_max_tokens = max(
+                EMPTY_RETRY_MAX_TOKENS,
+                int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
 
     for i in range(1, max_steps + 1):
         if tokens["prompt"] + tokens["completion"] >= max_tokens:
@@ -291,6 +380,14 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             break
         try:
             act = decide()
+        except _EmptyResponseError as e:
+            obs = {"error": "AI 返回空响应：%s" % str(e)[:120]}
+            rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
+            steps.append(rec)
+            _emit(on_event, {"type": "step", "step": rec})
+            return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                                  llm_calls=llm_calls, empty_retries=empty_retries,
+                                  protocol="json_loop")
         except Exception as e:
             # 单轮决策失败（推理模型偶发把预算烧在思考上、正文为空）不直接放弃：
             # 把错误当观察喂回让下一轮自我纠正，步数耗尽仍可用工具模板句兜底。
@@ -325,11 +422,11 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 answer = _fallback_answer(notes, steps)
                 steps.append({"step": len(steps) + 1, "tool": None,
                               "fallback": True, "final": answer})
-                return _finish(goal, answer, steps, tokens, started,
+                return _finish_run(goal, answer, steps, tokens, started,
                                observations, notes, prof, forced=True, llm_calls=llm_calls)
             steps.append({"step": i, "thought": thought, "tool": None,
                           "final": final_text, "ok": True})
-            return _finish(goal, final_text, steps, tokens, started,
+            return _finish_run(goal, final_text, steps, tokens, started,
                            observations, notes, prof, llm_calls=llm_calls)
 
         name = str(act.get("tool") or "").strip()
@@ -384,7 +481,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
         # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
         # 立即结束循环，不再多浪费一轮 LLM 调用（或触发无意义的预算耗尽 forced_final）
         if ok and tool.get("terminal"):
-            return _finish(goal, str(note or ""), steps, tokens, started,
+            return _finish_run(goal, str(note or ""), steps, tokens, started,
                            observations, notes, prof, terminal=True, llm_calls=llm_calls)
 
     # ---- 预算耗尽（步数 / token）：只准作答的收尾机会，不再执行任何工具 ----
@@ -397,15 +494,19 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
         if final:
             steps.append({"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
                           "tool": None, "forced_final": True, "final": str(final)})
-            return _finish(goal, str(final), steps, tokens, started,
+            return _finish_run(goal, str(final), steps, tokens, started,
                            observations, notes, prof, llm_calls=llm_calls)
+    except _EmptyResponseError:
+        return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                              llm_calls=llm_calls, empty_retries=empty_retries,
+                              protocol="json_loop")
     except Exception:
         pass
 
     # ---- 收尾也失败：模板句拼接兜底，绝不空手而归（同句去重保序）----
     answer = _fallback_answer(notes, steps)
     steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-    return _finish(goal, answer, steps, tokens, started, observations, notes, prof,
+    return _finish_run(goal, answer, steps, tokens, started, observations, notes, prof,
                    forced=True, llm_calls=llm_calls)
 
 
@@ -479,8 +580,13 @@ def _exec_single_tool(name, args, tool, on_event):
 def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                       max_tokens=DEFAULT_MAX_TOKENS, context_block="",
                       on_event=None, decision_max_tokens=None,
-                      sticky_context="", parallel_readonly=True):
-    """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 数字接地校验。"""
+                      sticky_context="", parallel_readonly=True,
+                      native_mode="auto", erp=None, history=None, active_actions=None):
+    """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 数字接地校验。
+
+    R1：empty_turn（无 tool_calls 且 content 为空）先提额到 3000 重试 1 次；
+    仍空且 native_mode == "auto" 时切手写 JSON 循环；仍败返回 ok=False。
+    """
     openai_tools = [
         {
             "type": "function",
@@ -517,24 +623,61 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     tokens = {"prompt": 0, "completion": 0, "estimated": False}
     started = time.time()
     llm_calls = 0
+    empty_retries = 0
     last_call_sig = None
     last_call_cache = None
+    round_idx = 0
 
-    for round_idx in range(1, max_steps + 1):
+    while round_idx < max_steps:
         if tokens["prompt"] + tokens["completion"] >= max_tokens:
             break
-        u = {}
-        llm_calls += 1
-        resp = llmmod._chat_with_tools(
-            prof, messages, openai_tools, purpose="agent", collect=u,
-            reasoning_effort="low", decision_max_tokens=decision_max_tokens,
-        )
-        tokens["prompt"] += u.get("prompt_tokens", 0)
-        tokens["completion"] += u.get("completion_tokens", 0)
-        tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
+        round_idx += 1
+        # ---- 单轮决策（R1：空输出自愈重试不消耗有效业务步）----
+        resp, tcs, content = None, [], ""
+        while True:
+            u = {}
+            llm_calls += 1
+            resp = llmmod._chat_with_tools(
+                prof, messages, openai_tools, purpose="agent", collect=u,
+                reasoning_effort="low", decision_max_tokens=decision_max_tokens,
+            )
+            tokens["prompt"] += u.get("prompt_tokens", 0)
+            tokens["completion"] += u.get("completion_tokens", 0)
+            tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
+            tcs = resp.get("tool_calls") or []
+            content = str(resp.get("content") or "").strip()
+            if tcs or content:
+                break
+            if empty_retries >= 1:
+                break
+            empty_retries += 1
+            decision_max_tokens = max(
+                EMPTY_RETRY_MAX_TOKENS,
+                int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
+            messages.append({"role": "user", "content": EMPTY_RETRY_HINT})
 
-        tcs = resp.get("tool_calls") or []
-        content = str(resp.get("content") or "").strip()
+        if not tcs and not content:
+            # 第 2 次自愈：auto 模式切手写 JSON 协议再试一轮
+            if native_mode == "auto":
+                json_out = _run_agent_json(
+                    goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+                    context_block=context_block, on_event=on_event,
+                    decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
+                    parallel_readonly=parallel_readonly,
+                    erp=erp, history=history, active_actions=active_actions,
+                )
+                json_meta = json_out.setdefault("meta", {})
+                json_meta["protocol"] = "json_loop"
+                json_meta["empty_retries"] = int(json_meta.get("empty_retries") or 0) + empty_retries
+                json_meta["native_empty_retries"] = empty_retries
+                if json_out.get("ok"):
+                    return json_out
+                if json_out.get("error_code") == EMPTY_ERROR_CODE:
+                    return json_out
+            return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                                  llm_calls=llm_calls, empty_retries=empty_retries,
+                                  protocol="native_tools")
+
         if not tcs:
             # 某些自建/兼容网关收到 tools 时返回 HTTP 200 但静默忽略 tools（tool_calls=None），
             # 转而直接编造 <answer>/JSON 或臆测数字。首轮零观察命中此模式时自动标记 quirk 并回落 JSON 循环。
@@ -564,11 +707,13 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
                 res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
                 res_fin["meta"]["protocol"] = "native_tools"
+                res_fin["meta"]["empty_retries"] = empty_retries
                 return res_fin
             steps.append({"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
             res_fin = _finish(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
                               observations, notes, prof, llm_calls=llm_calls)
             res_fin["meta"]["protocol"] = "native_tools"
+            res_fin["meta"]["empty_retries"] = empty_retries
             return res_fin
 
         # 构造 assistant tool_calls 消息
@@ -639,10 +784,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         if terminal_hit is not None:
             res_fin = _finish(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)
             res_fin["meta"]["protocol"] = "native_tools"
+            res_fin["meta"]["empty_retries"] = empty_retries
             return res_fin
 
     answer = _fallback_answer(notes, steps)
     steps.append({"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
     res_fin = _finish(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
     res_fin["meta"]["protocol"] = "native_tools"
+    res_fin["meta"]["empty_retries"] = empty_retries
     return res_fin
