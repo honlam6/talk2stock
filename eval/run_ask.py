@@ -16,7 +16,8 @@ core.ask.ask()（与线上 /api/ask 完全同路径），按期望判定，输�
 """
 import argparse
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 from model_label import model_label as _model_label
 import json
 import os

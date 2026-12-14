@@ -18,7 +18,8 @@ core.billcheck.parse_and_check()（与线上 /api/parse 完全同路径，含校
 """
 import argparse
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 from model_label import model_label as _model_label
 import json
 import os
