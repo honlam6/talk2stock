@@ -66,6 +66,9 @@ def main():
     ap.add_argument("--llm-key", default="")
     ap.add_argument("--sleep", type=float, default=1.2)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--tag", default="", help="输出文件名后缀（如 v6）")
+    ap.add_argument("--threshold", type=float, default=0.95, help="问答通过率门槛（v6 E5 传 0.97）")
+    ap.add_argument("--first-threshold", type=float, default=0.90, help="首选工具门槛（v6 E5 传 0.95）")
     args = ap.parse_args()
 
     v3_path = os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl")
@@ -175,18 +178,20 @@ def main():
         "passed": ok_cnt, "pass_rate": round(acc, 4),
         "first_tool_ok": first_ok, "first_tool_acc": round(first_acc, 4),
         "p50_ms": p50, "p95_ms": p95, "avg_tokens": avg_tok,
+        "tag": args.tag,
     }
-    jpath = os.path.join(out_dir, f"omni-ask-v3-{day}.json")
-    mpath = os.path.join(out_dir, f"omni-ask-v3-{day}.md")
+    tag = ("-" + args.tag) if args.tag else ""
+    jpath = os.path.join(out_dir, f"omni-ask-v3-{day}{tag}.json")
+    mpath = os.path.join(out_dir, f"omni-ask-v3-{day}{tag}.md")
     with open(jpath, "w", encoding="utf-8") as f:
         json.dump({"summary": summary, "results": results}, f, ensure_ascii=False, indent=2)
 
     lines = [
-        f"# Omni v5 问答 v3 与工具选择实盘评测报告（{day}）",
+        f"# Omni v6 问答 v3 与工具选择实盘评测报告（{day}）",
         f"- 模型：`{summary['model']}` · 接口：`{summary['base_url']}`",
         f"- 日期：{summary['date']} · 机器：{summary['machine']} · 提交：`{summary['commit']}`",
-        f"- **问答 v3 通过率（E3）**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ 95.0%",
-        f"- **首选工具正确率（E5）**：{first_ok}/{len(valid)} ({first_acc*100:.1f}%) — 门槛 ≥ 90.0%",
+        f"- **问答 v3 通过率（E3）**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ {args.threshold*100:.1f}%",
+        f"- **首选工具正确率（E5）**：{first_ok}/{len(valid)} ({first_acc*100:.1f}%) — 门槛 ≥ {args.first_threshold*100:.1f}%",
         f"- **infra_error**：{infra_cnt}/{len(results)}",
         f"- 延迟：P50={p50}ms, P95={p95}ms · 平均 Token={avg_tok}",
         "",
@@ -202,7 +207,8 @@ def main():
         f.write("\n".join(lines) + "\n")
 
     print(f"[Ask v3 Eval] pass={ok_cnt}/{len(valid)} ({acc*100:.1f}%), first_tool={first_ok}/{len(valid)} ({first_acc*100:.1f}%), P50={p50}ms, P95={p95}ms, avg_tok={avg_tok} -> {mpath}")
-    return 0 if (not summary["invalidated_by_infra"] and acc >= 0.95 and first_acc >= 0.90) else 1
+    return 0 if (not summary["invalidated_by_infra"] and acc >= args.threshold
+                 and first_acc >= args.first_threshold) else 1
 
 
 if __name__ == "__main__":

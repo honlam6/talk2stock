@@ -103,6 +103,7 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument("--corpus", default=CASES_PATH, help="语料文件（默认冻结 v1.2；v2 传 eval/ask_cases_v2.jsonl）")
     ap.add_argument("--workers", type=int, default=1, help="并发数（默认 1 串行）")
+    ap.add_argument("--sleep", type=float, default=0.0, help="每条之间的节流秒数")
     args = ap.parse_args()
 
     corpus_path = args.corpus if os.path.isabs(args.corpus) else \
@@ -147,6 +148,8 @@ def main():
         bad = [k for k, v in (checks or {}).items() if not v]
         print(f"[{i:>2}/{len(cases)}] {c['id']} {mark} {r.get('route') or '-':6} {lat:5.1f}s"
               + (f"  错:{','.join(bad)}" if bad else "") + (f"  ERR:{err[:40]}" if err else ""), flush=True)
+        if args.sleep:
+            time.sleep(args.sleep)
         return i - 1, rec
 
     w = max(1, int(args.workers or 1))

@@ -271,6 +271,8 @@ def main():
     ap.add_argument("--llm-key", default="")
     ap.add_argument("--sleep", type=float, default=1.2)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--tag", default="", help="输出文件名后缀（如 v6-omni-on）")
+    ap.add_argument("--threshold", type=float, default=0.97, help="整单准确率门槛（v6 E5 传 0.978）")
     args = ap.parse_args()
 
     cases_path = os.path.join(REPO_ROOT, "eval", "cases_v5_write.jsonl")
@@ -430,17 +432,18 @@ def main():
         "by_category": {k: f"{v[0]}/{v[1]}" for k, v in by_cat.items()},
         "live_erp_roundtrips": erp_roundtrips,
     }
-    jpath = os.path.join(out_dir, f"omni-write-{day}.json")
-    mpath = os.path.join(out_dir, f"omni-write-{day}.md")
+    tag = ("-" + args.tag) if args.tag else ""
+    jpath = os.path.join(out_dir, f"omni-write-{day}{tag}.json")
+    mpath = os.path.join(out_dir, f"omni-write-{day}{tag}.md")
     with open(jpath, "w", encoding="utf-8") as f:
         json.dump({"summary": summary, "results": results}, f, ensure_ascii=False, indent=2)
 
     lines = [
-        f"# Omni v5 自然语言写入评测报告（{day}）",
+        f"# Omni v6 自然语言写入评测报告（{day}）",
         f"- 模型：`{summary['model']}`",
         f"- 接口地址：`{summary['base_url']}`",
         f"- 日期：{summary['date']} · 机器：{summary['machine']} · 提交：`{summary['commit']}`",
-        f"- **整单准确率**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ 97.0%",
+        f"- **整单准确率**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ {args.threshold*100:.1f}%",
         f"- **幻觉次数**：{hall_cnt} — 门槛 0",
         f"- **infra_error**：{infra_cnt}/{len(results)}" + ("（超过 10% 作废）" if summary["invalidated_by_infra"] else ""),
         f"- 延迟：P50={p50}ms, P95={p95}ms · 平均 Token={avg_tok}",
@@ -462,7 +465,8 @@ def main():
         f.write("\n".join(lines) + "\n")
 
     print(f"[Action Eval] {ok_cnt}/{len(valid)} ({acc*100:.1f}%), hall={hall_cnt}, infra={infra_cnt}, P50={p50}ms, P95={p95}ms, avg_tok={avg_tok} -> {mpath}")
-    return 0 if (not summary["invalidated_by_infra"] and acc >= 0.97 and hall_cnt == 0) else 1
+    return 0 if (not summary["invalidated_by_infra"] and acc >= args.threshold
+                 and hall_cnt == 0) else 1
 
 
 if __name__ == "__main__":
