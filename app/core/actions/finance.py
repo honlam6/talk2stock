@@ -4,6 +4,7 @@ import time
 
 from ..erp import FINANCIAL_TYPES, get_client
 from .base import bill_before_snapshot, compute_diff, make_action_draft
+from .resolver import resolve_bill_target
 
 FIN_LABEL = {
     "money_in": "收款单",
@@ -148,11 +149,12 @@ def resolve_finance_update(payload, erp=None):
             "finance.update", "finance", "L2", "修改财务单", p, reason=reason,
             errors=["缺少原财务单编号 number"],
         )
-    det = erp.financial_detail_by_number(bill_no) if hasattr(erp, "financial_detail_by_number") else None
+    res = resolve_bill_target("financial", bill_no, erp=erp)
+    det = res.get("detail") if res.get("status") == "ok" else None
     if not det or not det.get("head"):
         return make_action_draft(
             "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, reason=reason,
-            errors=[f"未找到财务单 {bill_no}"],
+            errors=[res.get("message") or f"未找到财务单 {bill_no}"],
         )
     head = det["head"]
     if str(head.get("status") or "") != "0":

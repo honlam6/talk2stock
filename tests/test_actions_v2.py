@@ -557,6 +557,21 @@ class _MasterFakeErp(object):
         self.updated.append((ent, body))
         return {"ok": True, "entity": ent, "id": body.get("id")}
 
+    # —— K2 resolver 需要的列表读取器 ——
+    def depots(self):
+        return [{"id": 1, "name": "原料仓"}, {"id": 3, "name": "退货仓"},
+                {"id": 4, "name": "退货仓库"}, {"id": 5, "name": "门店仓"}]
+
+    def suppliers(self, stype=None):
+        rows = list((self.masters.get("supplier") or {}).values())
+        return rows if not stype else [r for r in rows if r.get("type") == stype]
+
+    def materials(self):
+        return list((self.masters.get("material") or {}).values())
+
+    def accounts(self):
+        return list((self.masters.get("account") or {}).values())
+
     def stock(self, mid, did=None):
         return self.stock_value
 
@@ -662,6 +677,76 @@ class TestMasterSchemaK1(unittest.TestCase):
             "entity": "depot", "fields": {"name": "冷链仓", "未知字段": 1},
         }, erp=self.erp)
         self.assertTrue(any("不支持字段" in e for e in bad["errors"]), bad["errors"])
+
+
+class TestResolverK2(unittest.TestCase):
+    """K2：name / number → id 自动解析（唯一命中绑定、多命中澄清、0 命中候选错误）。"""
+
+    def setUp(self):
+        self.erp = _MasterFakeErp()
+
+    def test_master_toggle_by_name_without_id(self):
+        """传 entity=depot, name=退货仓 且不传 id，一步生成正确 master.toggle 草稿。"""
+        act = actmod.resolve_action("master.toggle", {
+            "entity": "depot", "name": "退货仓", "enabled": False, "reason": "停用退货仓",
+        }, erp=self.erp)
+        self.assertEqual(act["errors"], [], act["errors"])
+        self.assertEqual(act["kind"], "master.toggle")
+        self.assertEqual(act["target"]["id"], 3)
+        self.assertEqual(act["payload"]["id"], 3)
+        self.assertTrue(act["before"])
+        self.assertEqual(act["before"]["name"], "退货仓")
+        self.assertEqual(act["risk"], "L2")
+
+    def test_master_update_by_name_resolves_id(self):
+        act = actmod.resolve_action("master.update", {
+            "entity": "depot", "name": "退货仓", "changes": {"地址": "天河路88号"}, "reason": "搬迁",
+        }, erp=self.erp)
+        self.assertEqual(act["errors"], [], act["errors"])
+        self.assertEqual(act["target"]["id"], 3)
+        self.assertEqual(act["diff"][0]["after"], "天河路88号")
+
+    def test_duplicate_names_trigger_ambiguous_clarification(self):
+        """同名/近似多档案必须澄清，绝不静默挑第一个。"""
+        act = actmod.resolve_action("master.toggle", {
+            "entity": "depot", "name": "退货", "enabled": False, "reason": "停用",
+        }, erp=self.erp)
+        self.assertEqual(act.get("status"), "needs_clarification")
+        self.assertEqual(act.get("confirm_token"), "")
+        self.assertIsNone(act.get("before"))
+        opts = act["candidates"][0]["options"]
+        self.assertGreaterEqual(len(opts), 2)
+        self.assertTrue(all("id" in o and "label" in o for o in opts))
+
+    def test_zero_hit_returns_candidate_error_not_silent_match(self):
+        act = actmod.resolve_action("master.toggle", {
+            "entity": "depot", "name": "火星仓", "enabled": False, "reason": "停用",
+        }, erp=self.erp)
+        self.assertNotEqual(act.get("status"), "needs_clarification")
+        self.assertTrue(any("未找到" in e for e in act["errors"]), act["errors"])
+        self.assertTrue(any("最接近" in e for e in act["errors"]), act["errors"])
+
+    def test_resolver_id_path_and_bill_target(self):
+        from core.actions import resolver as rmod
+
+        ok = rmod.resolve_master_target("depot", target_id=3, erp=self.erp)
+        self.assertEqual(ok["status"], "ok")
+        self.assertEqual(ok["id"], 3)
+        missing = rmod.resolve_master_target("depot", target_id=999, erp=self.erp)
+        self.assertEqual(missing["status"], "not_found")
+
+        class _BillErp(object):
+            def bill_detail_by_number(self, num):
+                if num == "XSCK001":
+                    return {"head": {"id": 11, "number": "XSCK001", "status": "0"}, "items": []}
+                return None
+
+        hit = rmod.resolve_bill_target("bill", "XSCK001", erp=_BillErp())
+        self.assertEqual(hit["status"], "ok")
+        self.assertEqual(hit["head"]["id"], 11)
+        miss = rmod.resolve_bill_target("bill", "XSCK999", erp=_BillErp())
+        self.assertEqual(miss["status"], "not_found")
+        self.assertIn("未找到单据", miss["message"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import time
 from .. import draft as draftmod
 from ..erp import BILL_TYPES_EXTENDED, get_client
 from .base import bill_before_snapshot, compute_diff, make_action_draft
+from .resolver import resolve_bill_target
 
 BIZ_LABEL_EXTENDED = dict(draftmod.BIZ_LABEL, **{
     "purchase_apply": "请购单",
@@ -189,11 +190,12 @@ def resolve_bill_update(payload, erp=None):
             "bill.update", "workflow", "L2", "修改单据", p, reason=reason,
             errors=["缺少原单据编号 number"],
         )
-    detail = erp.bill_detail_by_number(number) if hasattr(erp, "bill_detail_by_number") else None
+    res = resolve_bill_target("bill", number, erp=erp)
+    detail = res.get("detail") if res.get("status") == "ok" else None
     if not detail or not detail.get("head"):
         return make_action_draft(
             "bill.update", "workflow", "L2", f"修改单据 {number}", p, reason=reason,
-            errors=[f"未找到单据 {number}"],
+            errors=[res.get("message") or f"未找到单据 {number}"],
         )
     head = detail["head"]
     if str(head.get("status") or "") != "0":

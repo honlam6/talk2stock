@@ -6,12 +6,32 @@ K1：所有用户字段必须先过 `schema.normalize_master_fields()`（Java ca
 """
 from ..erp import get_client
 from .base import compute_diff, make_action_draft, master_before_snapshot
+from .resolver import master_clarification, resolve_master_target
 from .schema import ENTITY_LABELS, MASTER_FIELD_SCHEMAS, normalize_master_fields
 
 
 def _l3_confirm_code(norm):
     fields = sorted(set(norm.get("l3_fields") or []))
     return "+".join(fields) if fields else ""
+
+
+def _locate(entity, p, erp, kind, reason):
+    """K2：支持只给 name 的主数据定位。返回 (rid, before_row, clarification, errors)。"""
+    rid = p.get("id")
+    name = str(p.get("name") or p.get("target_name") or "").strip()
+    if rid not in (None, ""):
+        return rid, None, None, []
+    if not name:
+        return None, None, None, [f"修改主数据必须指定档案 id 或名称（name）"]
+    res = resolve_master_target(entity, name=name, erp=erp,
+                               party_type=str(p.get("party_type") or p.get("type") or ""))
+    if res["status"] == "ok":
+        return res["id"], res.get("row"), None, []
+    if res["status"] == "ambiguous":
+        return None, None, master_clarification(entity, res, kind=kind), []
+    cands = "、".join(str(c.get("label") or c.get("id")) for c in (res.get("candidates") or []))
+    msg = res.get("message") or f"未找到 {entity}「{name}」"
+    return None, None, None, [msg + (f"；最接近的档案：{cands}" if cands else "")]
 
 
 def resolve_master_create(payload, erp=None):
@@ -56,10 +76,14 @@ def resolve_master_update(payload, erp=None):
     if entity not in ENTITY_LABELS:
         return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
                                  errors=[f"不支持的主数据实体：{entity}"])
-    if not rid:
+    rid, located, clarification, loc_errors = _locate(entity, p, erp, "master.update", reason)
+    if clarification:
+        return clarification
+    if loc_errors:
         return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
-                                 errors=["修改主数据必须指定档案 id"])
-    before = master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None
+                                 errors=loc_errors)
+    before = master_before_snapshot(located) if located else (
+        master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None)
     if not before:
         return make_action_draft("master.update", "master", "L2", f"修改{ENTITY_LABELS[entity]}", p,
                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"])
@@ -112,10 +136,14 @@ def resolve_master_toggle(payload, erp=None):
     if entity not in ENTITY_LABELS or entity == "category":
         return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
                                  errors=[f"实体 {entity} 不支持启用/停用"])
-    if not rid:
+    rid, located, clarification, loc_errors = _locate(entity, p, erp, "master.toggle", reason)
+    if clarification:
+        return clarification
+    if loc_errors:
         return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
-                                 errors=["必须指定档案 id"])
-    before = master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None
+                                 errors=loc_errors)
+    before = master_before_snapshot(located) if located else (
+        master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None)
     if not before:
         return make_action_draft("master.toggle", "master", "L2", f"启停{ENTITY_LABELS[entity]}", p,
                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"])
