@@ -1460,6 +1460,7 @@ def _v2_rebuild_payload(draft):
     src = dict((draft or {}).get("payload") or {})
     target = dict((draft or {}).get("target") or {})
     ops = (draft or {}).get("ops") if isinstance((draft or {}).get("ops"), dict) else {}
+    reason_top = (draft or {}).get("reason")
     if kind.endswith(".update") and (ops.get("header_ops") or ops.get("item_ops")):
         payload = {}
         for k in ("number", "numbers", "bill_no", "id", "ids", "entity", "name"):
@@ -1470,10 +1471,15 @@ def _v2_rebuild_payload(draft):
             payload["header_ops"] = ops["header_ops"]
         if ops.get("item_ops"):
             payload["item_ops"] = ops["item_ops"]
-        reason = src.get("reason") or (draft or {}).get("reason")
+        reason = src.get("reason") or reason_top
         if reason:
             payload["reason"] = reason
         return payload
+    if reason_top and not src.get("reason"):
+        # 流转类（audit/unaudit/void/order.close）reason 可能在草稿顶层，补回 payload，
+        # 否则 Clarification Gate 会误判缺 reason（WP-6 静态审计发现）。
+        src = dict(src)
+        src["reason"] = reason_top
     return src
 
 
@@ -1534,10 +1540,23 @@ def api_v2_action_refresh(_q, body):
 
     live = None
     if has_ops:
+        # 行级合并必须用「表头 + 明细」的完整现况；fetch_live_before 的薄快照缺 items，
+        # 会把「明细全部被删」误判（WP-6 静态审计发现）。
         try:
-            live = fetch_live_before(draft, erp)
+            from core.actions.resolver import resolve_bill_target
+            num = (draft.get("target") or {}).get("number") or (draft.get("payload") or {}).get("number")
+            tt = "financial" if kind.startswith("finance.") else "bill"
+            res = resolve_bill_target(tt, str(num or ""), erp=erp) if num else {}
+            detail = res.get("detail") if isinstance(res, dict) and res.get("status") == "ok" else None
+            if detail and detail.get("head"):
+                live = {"head": detail["head"], "items": [r for r in (detail.get("items") or []) if isinstance(r, dict)]}
         except Exception:
             live = None
+        if live is None:
+            try:
+                live = fetch_live_before(draft, erp)
+            except Exception:
+                live = None
         if live is None:
             return {"ok": False, "obsolete": True, "merge_status": "obsolete",
                     "message": "无法现查 ERP 当前状态，目标可能已被删除或已审核"}

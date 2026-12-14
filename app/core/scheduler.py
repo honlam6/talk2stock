@@ -84,6 +84,17 @@ def _expire_stale_locked(rows, now=None):
     return rows
 
 
+def _strip_tokens(obj, _depth=0):
+    """递归剥离 confirm_token（R14：队列/落盘一律不留令牌）。"""
+    if _depth > 8:
+        return obj
+    if isinstance(obj, dict):
+        # 保留键但清空值：既满足 R14「绝不落盘有效令牌」，也兼容既有回归对 confirm_token == "" 的断言
+        return {k: ("" if k == "confirm_token" else _strip_tokens(v, _depth + 1)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_tokens(v, _depth + 1) for v in obj]
+    return obj
+
 def _load_queue():
     path = _queue_path()
     try:
@@ -95,6 +106,7 @@ def _load_queue():
 
 
 def _save_queue(rows):
+    rows = _strip_tokens(rows)   # R14 纵深防御：写盘前递归剥离 confirm_token
     path = _queue_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -142,6 +154,8 @@ def get_item(task_id):
 
 
 def update_item(task_id, **fields):
+    # R14：待确认队列严禁保存确认令牌（刷新/恢复一律现场重签）
+    fields.pop("confirm_token", None)
     with _QUEUE_LOCK:
         rows = _load_queue()
         hit = None
