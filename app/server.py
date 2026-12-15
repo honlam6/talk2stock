@@ -1945,10 +1945,14 @@ class Handler(BaseHTTPRequestHandler):
             auth = self.headers.get("Authorization") or ""
             if auth.lower().startswith("bearer "):
                 given = auth[7:].strip()
+        # 仅跨设备舞台 SSE（GET /api/v2/stage/stream）允许 query 传凭证：
+        # EventSource 无法自定义请求头。其他接口一律只认请求头，避免令牌进 URL/日志。
         if not given:
             try:
-                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                given = (qs.get("token") or [""])[0].strip()
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path.rstrip("/") == "/api/v2/stage/stream":
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    given = (qs.get("token") or [""])[0].strip()
             except Exception:
                 given = ""
         p = authmod.verify_session(given)
@@ -2207,6 +2211,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "need_admin": True,
                             "message": "该接口仅管理员可用（共享配置）"}, 403)
                 return
+            # 舞台实时广播与全链路 Trace 含全站用户问题/回答，仅管理员可访问
+            if (path.startswith("/api/v2/traces") or path == "/api/v2/stage/stream") and role != "admin":
+                self._json({"ok": False, "need_admin": True,
+                            "message": "该接口仅管理员可用（演示舞台）"}, 403)
+                return
             # SSE 流式问答：agent 每步即推（事件：start/step/done/error）
             if method == "POST" and path == "/api/ask/stream":
                 try:
@@ -2385,7 +2394,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(204, b"", "text/plain")
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+        line = fmt % args
+        # 兜底脱敏：任何 URL 查询参数里的 token/pass 值绝不落到访问日志
+        line = re.sub(r"(?i)([?&](?:token|pass|password|key|api_key)=)[^&\s]*", r"\1***", line)
+        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), line))
 
 
 def main():

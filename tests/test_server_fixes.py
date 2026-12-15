@@ -217,6 +217,37 @@ class TestServerFixes(unittest.TestCase):
             self.assertEqual(h_daily.status_code, 403)
             self.assertTrue(h_daily.json_body().get("need_admin"))
 
+    def test_query_token_only_accepted_on_stage_stream(self):
+        """query 凭证仅限 EventSource 的舞台 SSE，其他接口不接受 URL 令牌。"""
+        tok = authmod.issue_session("admin1", "管理员", "admin")
+        h_other = _FakeHandler("/api/v2/tools?token=" + tok)
+        self.assertIsNone(h_other._session())
+        h_stage = _FakeHandler("/api/v2/stage/stream?token=" + tok)
+        sess = h_stage._session()
+        self.assertIsNotNone(sess)
+        self.assertEqual(sess[0], "admin")
+
+    def test_log_message_redacts_query_secrets(self):
+        h = srvmod.Handler.__new__(srvmod.Handler)
+        buf = io.StringIO()
+        with mock.patch("sys.stderr", buf):
+            h.log_message('"GET /api/v2/stage/stream?token=SECRET123&pass=pw HTTP/1.1" %s', 200)
+        out = buf.getvalue()
+        self.assertNotIn("SECRET123", out)
+        self.assertNotIn("pw", out)
+        self.assertIn("token=***", out)
+
+    def test_stage_stream_and_traces_admin_only(self):
+        tok = authmod.issue_session("test2", "测试二号", "member", uid=202)
+        hdrs = {"X-T2S-Pass": tok}
+        with mock.patch.object(cfgmod, "require_auth", return_value=True):
+            for path in ("/api/v2/traces", "/api/v2/traces/tr_1700000000555_beef1234",
+                         "/api/v2/stage/stream"):
+                h = _FakeHandler(path, method="GET", headers=hdrs)
+                h.do_GET()
+                self.assertEqual(h.status_code, 403, path)
+                self.assertTrue(h.json_body().get("need_admin"), path)
+
 
 if __name__ == "__main__":
     unittest.main()
