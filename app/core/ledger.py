@@ -1134,10 +1134,31 @@ def party_history_sql(party, limit=5):
     }
 
 
-def recent_bills(limit=12):
-    """O(1) SQL 直查最近单据流水（按 oper_time DESC, id DESC 稳定排序，隔离租户）。"""
-    lim = max(1, int(limit or 12))
+def _norm_bill_sub_type(raw):
+    s = str(raw or "").strip()
+    aliases = {
+        "销售出库": "销售", "销售出库单": "销售",
+        "采购入库": "采购", "采购入库单": "采购",
+        "零售出库": "零售", "零售出库单": "零售",
+        "销售退货入库": "销售退货", "采购退货出库": "采购退货",
+    }
+    return aliases.get(s, s)
+
+
+def recent_bills(limit=12, status="", sub_type=""):
+    """O(1) SQL 直查最近单据流水（支持按审核状态与单据子类型筛选，按 oper_time DESC, id DESC 排序）。"""
+    lim = max(1, min(int(limit or 12), 50))
     t = tenant_subquery()
+    extra_wheres = []
+    st_raw = str(status or "").strip()
+    if st_raw in ("0", "草稿", "未审核"):
+        extra_wheres.append("h.status='0'")
+    elif st_raw in ("1", "已审核"):
+        extra_wheres.append("h.status IN ('1','2','3')")
+    sub_norm = _norm_bill_sub_type(sub_type)
+    if sub_norm:
+        extra_wheres.append(f"h.sub_type='{_esc(sub_norm)}'")
+    extra_sql = (" AND " + " AND ".join(extra_wheres)) if extra_wheres else ""
     hdr_sql = (
         "SELECT h.id, h.number, h.type, h.sub_type, h.status, "
         "DATE_FORMAT(h.oper_time,'%Y-%m-%d %H:%i:%s') AS oper_time_str, "
@@ -1165,7 +1186,7 @@ def recent_bills(limit=12):
         "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
         "LEFT JOIN jsh_account a ON a.id = h.account_id "
         "LEFT JOIN jsh_user u ON u.id = h.creator "
-        f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.tenant_id={t} "
+        f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.tenant_id={t}{extra_sql} "
         f"ORDER BY h.oper_time DESC, h.id DESC LIMIT {lim}"
     )
     try:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """采购域工具（请购单、采购订单、订单履约查询；写草稿在 P3 补充）。"""
 from .. import dbread as dbmod
+from .. import erp as erpmod
 from .. import ledger as ledgermod
 from .. import perms as permsmod
 from . import draft_result, register_tool, scope_rows, scoped
@@ -253,20 +254,71 @@ def _draft_order_to_bill(args, ctx):
     if not ord_items:
         return {"error": f"订单 {order_no} 没有可转换的商品明细"}, None
 
+    # REST /depotItem/getDetailList 默认只返回当前单价或遗漏 unitPrice，缺价时直查 jsh_depot_item 回补单价
+    sql_price_by_item_id = {}
+    sql_price_by_mid = {}
+    if head.get("id") and any(float(it.get("unitPrice") or it.get("price") or 0) <= 0 for it in ord_items):
+        try:
+            prows = dbmod._run(
+                "SELECT id, material_id, unit_price, all_price, oper_number "
+                f"FROM jsh_depot_item WHERE header_id={int(head['id'])} AND IFNULL(delete_flag,'0')!='1'",
+                limit=max(len(ord_items), 50),
+            )["rows"]
+            for pr in prows:
+                up = float(pr.get("unit_price") or 0)
+                if up <= 0:
+                    on = float(pr.get("oper_number") or 0)
+                    ap = abs(float(pr.get("all_price") or 0))
+                    if on > 0 and ap > 0:
+                        up = round(ap / on, 4)
+                if up > 0:
+                    if pr.get("id") is not None:
+                        sql_price_by_item_id[int(pr["id"])] = up
+                    if pr.get("material_id") is not None:
+                        sql_price_by_mid[int(pr["material_id"])] = up
+        except Exception:
+            pass
+
     done_map = _order_fulfilled_qty_map(order_no, down_sub, erp)
-    pending_by_name = {}
+    pending_list = []
     default_items = []
     for it in ord_items:
         name = str(it.get("name") or it.get("materialName") or it.get("material") or "").strip()
+        model = str(it.get("model") or "").strip()
         mid = it.get("materialId") or it.get("material_id")
+        iid = it.get("id")
         ord_qty = float(it.get("operNumber") or it.get("qty") or 0)
         done_qty = float(done_map.get(int(mid), done_map.get(name, 0.0))) if mid is not None else float(done_map.get(name, 0.0))
         rem = round(max(ord_qty - done_qty, 0.0), 3)
         unit = str(it.get("unit") or it.get("materialUnit") or "个").strip()
         price = float(it.get("unitPrice") or it.get("price") or 0)
-        pending_by_name[name] = {"pending": rem, "unit": unit, "price": price, "depot": it.get("depotName") or ""}
+        if price <= 0 and iid is not None:
+            price = float(sql_price_by_item_id.get(int(iid), 0))
+        if price <= 0 and mid is not None:
+            price = float(sql_price_by_mid.get(int(mid), 0))
+        pending_list.append({
+            "name": name, "model": model,
+            "norm_name": erpmod._norm_text(name),
+            "norm_comp": erpmod._norm_text(f"{name}{model}"),
+            "pending": rem, "unit": unit, "price": price, "depot": it.get("depotName") or "",
+        })
         if rem > 0:
             default_items.append({"name": name, "qty": rem, "unit": unit, "price": price})
+
+    def _match_ord_item(rname):
+        for p in pending_list:
+            if p["name"] == rname:
+                return p
+        rn = erpmod._norm_text(rname)
+        for key in ("norm_name", "norm_comp"):
+            hits = [p for p in pending_list if p[key] == rn]
+            if len(hits) == 1:
+                return hits[0]
+        if rn:
+            sub_hits = [p for p in pending_list if rn in p["norm_comp"] or p["norm_comp"] in rn or rn in p["norm_name"]]
+            if len(sub_hits) == 1:
+                return sub_hits[0]
+        return None
 
     req_items = a.get("items")
     final_items = []
@@ -274,7 +326,7 @@ def _draft_order_to_bill(args, ctx):
         for req in req_items:
             rname = str(req.get("name") or "").strip()
             rqty = float(req.get("qty") or 0)
-            info = pending_by_name.get(rname)
+            info = _match_ord_item(rname)
             if not info:
                 return {"error": f"商品「{rname}」不在订单 {order_no} 明细中"}, None
             if rqty <= 0:
@@ -282,7 +334,7 @@ def _draft_order_to_bill(args, ctx):
             if rqty > info["pending"] + 1e-6:
                 return {"error": f"商品「{rname}」转换数量 {rqty} 超过订单未履约数量 {info['pending']}"}, None
             final_items.append({
-                "name": rname,
+                "name": info["name"],
                 "qty": rqty,
                 "unit": str(req.get("unit") or info["unit"]),
                 "price": float(req["price"]) if req.get("price") is not None else info["price"],

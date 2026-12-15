@@ -398,12 +398,19 @@ def _ops_summary(_args, erp):
     return data, tpl
 
 
-def _recent_bills(_args, erp):
-    bills = _rb(erp, limit=6)
+def _recent_bills(args, erp):
+    a = args or {}
+    try:
+        lim = max(1, min(int(a.get("limit") or 10), 30))
+    except (TypeError, ValueError):
+        lim = 10
+    status = str(a.get("status") or "").strip()
+    sub_type = str(a.get("sub_type") or "").strip()
+    bills = _rb(erp, limit=lim, status=status, sub_type=sub_type) if (status or sub_type) else _rb(erp, limit=lim)
     data = {"bills": bills, "count": len(bills)}
     if not bills:
-        return data, "系统里还没有单据。"
-    lines = "；".join(f"{b['time']} {b['type']} {b['party']} {b['total']:,.2f}元" for b in bills[:5])
+        return data, "系统里没有符合条件的单据。"
+    lines = "；".join(f"{b['time']} {b['type']} {b['party']} {b['total']:,.2f}元({b.get('status','')})" for b in bills[:5])
     return data, f"最近 {len(bills)} 张单：{lines}。"
 
 

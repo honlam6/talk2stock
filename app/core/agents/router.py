@@ -56,7 +56,7 @@ DOMAIN_KEYWORDS = {
     "sales":     ("销售单", "销售订单", "销售欠款", "销售出库", "销售退货", "卖给", "发货"),
     "retail":    ("零售", "收银"),
     "inventory": ("库存", "仓库", "调拨", "组装", "拆卸", "盘点", "批次", "序列号", "安全库存"),
-    "finance":   ("收款", "付款", "转账", "收入", "支出", "预付款", "核销", "欠款", "应收", "应付", "对账", "余额"),
+    "finance":   ("收款", "付款", "转账", "收入", "支出", "预付款", "核销", "欠款", "应收", "应付", "对账", "余额", "货款"),
     "master":    ("主数据", "建档", "新建客户", "新建供应商", "新建商品", "新建仓库", "修改客户", "修改商品", "修改供应商", "停用", "启用"),
     "report":    ("报表", "毛利", "利润", "排行", "进销存", "导出", "excel", "xlsx", "csv"),
     "workflow":  ("审核", "反审核", "结案", "作废", "删单", "待审核", "日志"),
@@ -66,7 +66,7 @@ DOMAIN_KEYWORDS = {
 _SALES_CUSTOMER_CTX_RE = re.compile(r"客户.{0,6}(?:欠款|订单|出库|退货|销售|发货)|(?:欠款|订单|出库|退货|销售|发货).{0,6}客户")
 _RETAIL_MEMBER_CTX_RE = re.compile(r"会员(?!预付款)")
 _MASTER_DIRECT_RE = re.compile(r"新建(?:客户|供应商|商品|仓库|账户)|修改(?:客户|供应商|商品|仓库)|停用|启用|主数据|建档")
-_WORKFLOW_DIRECT_RE = re.compile(r"审核|反审核|强制结案|结案|作废|删单|待审核")
+_WORKFLOW_DIRECT_RE = re.compile(r"(?<!已)审核|反审核|强制结案|结案|作废|删单|待审核")
 _REPORT_DIRECT_RE = re.compile(r"报表|排行榜|排行|毛利|利润|进销存|汇总报表")
 
 # Abstain-First 歧义词：必须带方向词才允许快速归类，否则交 LLM。
@@ -165,10 +165,16 @@ def detect_domains(text):
     """经单域误判/跨域覆盖双目标校准的业务域识别（保留 v5 回归口径）。"""
     t = str(text or "")
     tl = t.lower()
+    # 防止「已审核销售订单」跨词边界拼出「核销」误触发 finance 域
+    tl_kw = re.sub(r"审核(?=销售)", "审核 ", tl)
     hits = []
     for dom, kws in DOMAIN_KEYWORDS.items():
-        if any(k in tl for k in kws):
+        if any(k in tl_kw for k in kws):
             hits.append(dom)
+
+    # 仅因“已审核”状态修饰词误触发 workflow 时剥离，保留“未审核”查待审单与转单主域
+    if "workflow" in hits and not _WORKFLOW_DIRECT_RE.search(t) and "日志" not in tl:
+        hits = [h for h in hits if h != "workflow"]
 
     # 客户仅在销售语境下算 sales；会员在非预付款语境下算 retail
     if "sales" not in hits and _SALES_CUSTOMER_CTX_RE.search(t):

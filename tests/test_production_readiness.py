@@ -4,7 +4,7 @@ import os
 import sys
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 APP_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
 if APP_DIR not in sys.path:
@@ -22,6 +22,7 @@ from core import tools as toolsmod  # noqa: E402
 from core import agents as agentsmod  # noqa: E402
 from core.agents import planner as plannermod  # noqa: E402
 from core.agents import router as routermod  # noqa: E402
+from core.tools import purchase as purchase_tool  # noqa: E402
 from core.tools import master as master_tool  # noqa: E402
 from core.tools import report as report_tool  # noqa: E402
 
@@ -461,6 +462,62 @@ class TestProductionReadiness(unittest.TestCase):
         with patch.dict(os.environ, {"T2S_ANALYTICS_REASONING_EFFORT": "high"}, clear=False):
             oc2 = cfgmod.omni_config({"omni": {"enabled": True}})
         self.assertEqual(agentsmod._step_reasoning_effort("analytics", "analytics", oc2), "high")
+
+    def test_write_root_fixes_router_order_to_bill_and_recent_bills(self):
+        """验证已审核/未审核转单路由不被 workflow 劫持、货款归口 finance、转单 SQL 回补单价、recent_bills 状态/类型筛选。"""
+        # 1) 路由归口
+        self.assertEqual(routermod.detect_domains("按已审核采购订单 OMNITEST-CGDD01 转入库可口可乐 500ml 20 瓶"), ["purchase"])
+        self.assertEqual(routermod.detect_domains("把已审核销售订单 OMNITEST-XSDD01 未发货部分转为销售出库单草稿"), ["sales"])
+        self.assertEqual(routermod.detect_domains("给永辉超市收一笔货款"), ["finance"])
+        self.assertEqual(routermod.detect_domains("找最近一张已审核的销售出库单，起草反审核草稿"), ["workflow"])
+        self.assertEqual(routermod.detect_domains("帮我审核那张采购单据"), ["workflow"])
+
+        # 2) _draft_order_to_bill：REST 漏价时走 SQL 回补单价 + 拼接规格名兼容
+        fake_erp = MagicMock()
+        fake_erp.bill_detail_by_number.return_value = {
+            "head": {"id": 500, "subType": "销售订单", "status": "1", "organId": 20, "organName": "张记便利店"},
+            "items": [{"id": 901, "materialId": 1080, "name": "可口可乐 500ml", "model": "500ml*24",
+                       "operNumber": 50, "unit": "瓶", "unitPrice": 0}],
+        }
+        fake_erp.find_party.return_value = ({"id": 20, "supplier": "张记便利店"}, "exact")
+        fake_erp.find_material.return_value = ({"id": 1080, "name": "可口可乐 500ml", "unit": "瓶"}, "exact")
+        fake_erp.find_depot.return_value = ({"id": 14, "name": "总仓"}, "exact")
+        fake_erp.depots.return_value = [{"id": 14, "name": "总仓", "isDefault": True}]
+        fake_erp.default_depot.return_value = {"id": 14, "name": "总仓"}
+        fake_erp.default_depot_name.return_value = "总仓"
+        fake_erp.default_account_id.return_value = 17
+        fake_erp.accounts.return_value = [{"id": 17, "name": "银行", "isDefault": True}]
+        fake_erp.materials.return_value = [{"id": 1080, "name": "可口可乐 500ml", "unit": "瓶"}]
+        fake_erp.to_basic_qty.side_effect = lambda _m, q, _u=None: float(q)
+        fake_erp.stock.return_value = 100.0
+        fake_erp.depot_stock_map.return_value = {14: 100.0}
+        fake_erp.unit_info.return_value = None
+        fake_erp.unit_group_by_id.return_value = None
+
+        def fake_db_run(sql, limit=200):
+            if "FROM jsh_depot_item WHERE header_id=500" in sql:
+                return {"rows": [{"id": 901, "material_id": 1080, "unit_price": 2.0, "all_price": 100.0, "oper_number": 50.0}]}
+            return {"rows": []}
+
+        with patch.object(purchase_tool, "_order_fulfilled_qty_map", return_value={}), \
+             patch.object(dbmod, "_run", side_effect=fake_db_run):
+            out, note, _extra = purchase_tool._draft_order_to_bill(
+                {"order_number": "OMNITEST-XSDD01", "items": [{"name": "可口可乐 500ml 500ml*24", "qty": 10}]},
+                _admin_ctx(fake_erp),
+            )
+        self.assertTrue(out.get("drafted"), out)
+        self.assertIn("20.0", note)
+
+        # 3) ledger.recent_bills 支持 status 与 sub_type 筛选
+        seen_sqls = []
+
+        def fake_q(sql, limit=5000):
+            seen_sqls.append(sql)
+            return []
+
+        with patch.object(ledgermod, "_q", side_effect=fake_q):
+            ledgermod.recent_bills(limit=5, status="0", sub_type="采购入库")
+        self.assertTrue(any("h.status='0'" in s and "h.sub_type='采购'" in s for s in seen_sqls))
 
 
 if __name__ == "__main__":

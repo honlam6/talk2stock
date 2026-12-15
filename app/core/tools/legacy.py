@@ -152,9 +152,13 @@ def _t_ops_summary(args, ctx):
 
 @register_tool(
     name="recent_bills", domain="core", core=False,
-    desc="最近录了哪些单（最多 6 张，不是全量；问单据总数用 sql_query COUNT）",
-    args_schema=_obj_schema(),
-    examples=["最近录了哪些单", "最新几笔单据是什么", "看看刚刚录入的几张业务单"],
+    desc="按时间倒序查最近录入的单据（支持按审核状态 status 与单据子类型 sub_type 筛选；用于找未审核草稿或待反审核单号）",
+    args_schema=_obj_schema({
+        "status": {"type": "string", "description": "0=未审核草稿 / 1=已审核 / 空=全部"},
+        "sub_type": {"type": "string", "description": "如 销售/采购/销售订单/采购订单/销售退货/采购退货，可空"},
+        "limit": {"type": "integer", "description": "默认10，上限30"},
+    }),
+    examples=["最近录了哪些单", "最新几笔单据是什么", "找一张未审核单据", "找最近一张已审核的销售出库单"],
     domains=["core", "workflow", "report", "analytics", "purchase", "sales", "inventory", "finance"],
 )
 def _t_recent_bills(args, ctx):

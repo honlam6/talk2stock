@@ -191,23 +191,32 @@ def summary(erp=None, bills=None):
     return out
 
 
-def recent_bills(erp=None, limit=12, bills=None):
-    """最近单据流水。bills 可传入已取好的单据列表（避免重复拉全量）。
-
-    除列表展示用的摘要字段外，额外带齐详情弹层要用的字段（实付/优惠/账户/
-    备注/联系人/经手人/附件等），让前端点开单条即可看全，无需再请求一次。
-    """
+def recent_bills(erp=None, limit=12, bills=None, status="", sub_type=""):
+    """最近单据流水（支持按审核状态与子类型筛选；bills 可传入已取列表）。"""
     erp = erp or get_client()
     if bills is None and isinstance(erp, JshERP):
         try:
             from . import ledger as ledgermod
-            sql_res = ledgermod.recent_bills(limit=limit)
+            if status or sub_type:
+                sql_res = ledgermod.recent_bills(limit=limit, status=status, sub_type=sub_type)
+            else:
+                sql_res = ledgermod.recent_bills(limit=limit)
             if sql_res is not None:
                 return sql_res
         except Exception:
             pass
     bills = bills if bills is not None else erp.all_bills()
     bills = [b for b in bills if str(b.get("deleteFlag")) != "1"]
+    st_raw = str(status or "").strip()
+    if st_raw in ("0", "草稿", "未审核"):
+        bills = [b for b in bills if str(b.get("status") or "") == "0"]
+    elif st_raw in ("1", "已审核"):
+        bills = [b for b in bills if str(b.get("status") or "") in ("1", "2", "3")]
+    sub_raw = str(sub_type or "").strip()
+    if sub_raw:
+        aliases = {"销售出库": "销售", "销售出库单": "销售", "采购入库": "采购", "采购入库单": "采购", "零售出库": "零售", "零售出库单": "零售"}
+        sub_norm = aliases.get(sub_raw, sub_raw)
+        bills = [b for b in bills if str(b.get("subType") or "") == sub_norm]
     bills.sort(
         key=lambda b: (
             str(b.get("operTime") or ""),
