@@ -536,3 +536,24 @@ def ensure_loaded():
         from . import system    # noqa: F401
         _LOADED = True
     return REGISTRY
+
+
+def capability_catalog(max_per_domain=10):
+    """从工具注册表自动生成「各域只读工具能力目录」，供规划器做职责路由（单一事实来源）。
+
+    不再在 planner prompt 里手写工具清单：工具新增/改名/改描述后目录自动同步。
+    """
+    ensure_loaded()
+    groups = {}
+    for sp in REGISTRY.all_specs():
+        if sp.internal or not sp.read_only:
+            continue
+        dom = sp.domain or "core"
+        items = groups.setdefault(dom, [])
+        if len(items) >= max_per_domain:
+            continue
+        desc = str(sp.desc or "").strip()
+        desc = re.split(r"[（(，。；;]", desc)[0][:36]
+        items.append(f"{sp.name}（{desc}）" if desc else sp.name)
+    return "\n".join(f"- {dom}: " + "；".join(items) for dom, items in groups.items())
+

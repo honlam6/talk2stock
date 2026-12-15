@@ -22,8 +22,10 @@ MULTI_CONJUNCTION_RE = re.compile(r"先|再|然后|并且|同时|之后|并|后�
 
 PLANNER_PROMPT = """你是 ERP 合并式 Router + DAG Planner。一次调用同时完成业务域路由与任务拆分。
 可用业务域：purchase(采购单据与供应商采购分析/起草) sales(销售零售单据与客户销售分析/起草) inventory(库存与仓储作业) finance(资金账户与收付款对账/起草) master(主数据档案维护与查询) report(综合经营汇总/官方报表/最近单据) workflow(单据审核/反审核/结案/作废) analytics(仅限用户明确要求自定义SQL或跨表自由统计) system(账号权限/系统审计日志/站内消息/操作文档)
+各域只读工具目录（由工具注册表自动生成）：
+{domain_catalog}
 规则：
-1. 按业务职责拆分：单域问题返回 1 步；涉及多个业务域或“先查后写”的复合请求拆成 2-4 步（读步在写步前）。“提示域”由系统规则预识别，仅作参考；若请求确属多个业务域协同，请按职责分别指派，不要将明确跨职责的读写步骤揉成单步，也不要把常规业务查询派给 analytics。
+1. 按业务职责拆分：单域问题返回 1 步；涉及多个业务域或“先查后写”的复合请求拆成 2-4 步（读步在写步前）。“提示域”由系统规则预识别，优先保留；若请求确属多个业务域协同，请按职责分别指派，不要将明确跨职责的读写步骤揉成单步，也不要把常规业务查询派给 analytics。
 2. 客户/供应商对账单属于 finance（财务域）；销售欠款/销售订单/零售查询属于 sales（销售域）；先查后写的跨业务职责请求按顺序拆为读步+写步，不要合并成单步。
 3. 每步 goal 只写该域要做的那一部分，改写成独立完整的指令，不要复制整句原话（4-200 字）。
 4. 每步必须给 mode: "read"（只读查询）或 "write"（起草/修改/审核/作废/主数据变更）；report/analytics/system 只能是 read。
@@ -32,6 +34,8 @@ PLANNER_PROMPT = """你是 ERP 合并式 Router + DAG Planner。一次调用同�
 7. 最多 4 步，depends_on 只能引用小于当前 step 的正整数，天然无环。
 8. 若请求完全超出 ERP 进销存业务能力范围（如查天气、写诗、股票、外部发邮件/发微信等），不要强行塞进业务域，直接输出：{{"mode":"out_of_scope","reason":"超出ERP业务范围"}}；系统身份/操作帮助咨询（如“你是谁”“怎么用”）归 system。
 9. 若提供了「最近对话上下文」，且当前请求存在指代或省略（如“那另一个呢”“把第一张审核了”“换成微信账户”“再导出成Excel”），必须结合上下文在每步 goal 中补全具体商品/单号/往来单位，绝不误判为 out_of_scope。
+10. 先看上面的「各域只读工具目录」再分步：一个确定性工具能覆盖的计算不要拆成多域手工计算。补货量/建议补货量/哪些商品该补货/近30天销量补货 → purchase 域 procurement_suggest 单步 read；低库存/负库存清单与库存总货值 → inventory 域 low_stock / stock_value。不要把“近30天销量”派给 sales 去逐商品查单据，也不要让子 Agent 手工算建议补货量。
+11. 无真实数据依赖的只读步骤 depends_on 必须留空（系统会并行执行）；只有后一步确实需要前一步返回的事实时才填写 depends_on。
 只输出 JSON：
 {{"steps":[{{"step":1,"domain":"inventory","mode":"read","goal":"...","depends_on":[],"needs":[],"expected_kind":"","optional_condition":""}}]}}
 提示域（若有）：{hint_domains}{history_block}
@@ -63,10 +67,10 @@ def infer_step_mode(domain, goal):
     g = str(goal or "")
     if re.search(r"查询|查看|查一下|看看|列出|有哪些|多少|统计|报表|明细|待审核单据列表|列表", g):
         # 明确只读列表/查询语境优先 read
-        if not re.search(r"起草|生成.{0,8}(?:草稿|单)|新建|创建|新增|修改|反审核|强制结案|结案|作废|停用|启用|调拨|盘点|组装|拆卸|补货|下.{0,6}订单", g):
+        if not re.search(r"起草|生成.{0,8}(?:草稿|单)|新建|创建|新增|修改|反审核|强制结案|结案|作废|停用|启用|调拨|盘点|组装|拆卸|下.{0,6}订单", g):
             return "read"
     write_patterns = {
-        "purchase": r"起草|生成.{0,8}(?:采购订单|采购单|请购单)|新建.{0,6}采购|下.{0,6}采购订单|采购订单.{0,6}(?:100|\d)|补货|采购入库|采购退货",
+        "purchase": r"起草|生成.{0,8}(?:采购订单|采购单|请购单)|新建.{0,6}采购|下.{0,6}采购订单|采购订单.{0,6}(?:100|\d)|采购入库|采购退货",
         "sales": r"起草|生成.{0,8}(?:销售单|销售订单|销售出库|零售单)|新建.{0,6}销售|开.{0,4}销售单|销售退货|零售退货|卖给",
         "inventory": r"调拨|组装|拆卸|盘点|起草.{0,8}(?:调拨|组装|盘点)|生成.{0,8}(?:调拨|组装|盘点)",
         "finance": r"起草|生成.{0,8}(?:收款单|付款单|转账单|财务单)|收款单|付款单|转账|预付款|核销|收入单|支出单",
@@ -240,6 +244,21 @@ def _compact_history_block(history):
     return "\n最近对话上下文（用于理解追问与指代）：\n" + "\n".join(lines)
 
 
+_CAPABILITY_CATALOG = None
+
+
+def _capability_catalog():
+    """工具能力目录惰性缓存（注册表加载后不变）。"""
+    global _CAPABILITY_CATALOG
+    if _CAPABILITY_CATALOG is None:
+        try:
+            from .. import tools as toolsmod
+            _CAPABILITY_CATALOG = toolsmod.capability_catalog()
+        except Exception:
+            _CAPABILITY_CATALOG = ""
+    return _CAPABILITY_CATALOG
+
+
 def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_domains=None, history=None):
     """合并式单次 LLM Router/DAG Planner 调用。
 
@@ -253,6 +272,7 @@ def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_doma
     prompt = PLANNER_PROMPT.format(
         text=str(text or "").strip(),
         hint_domains="、".join(hints) if hints else "（无）",
+        domain_catalog=_capability_catalog(),
         history_block=_compact_history_block(history),
     )
     messages = [{"role": "user", "content": prompt}]

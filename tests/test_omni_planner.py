@@ -69,6 +69,42 @@ class TestOmniPlannerAndSupervisor(unittest.TestCase):
         self.assertEqual(pl["steps"][0]["domain"], "sales")
         self.assertEqual(pl["steps"][1]["depends_on"], [1])
 
+    def test_planner_prompt_includes_registry_capability_catalog(self):
+        """规划 prompt 的工具目录由注册表自动生成，补货/低库存查询能直接看到确定性工具。"""
+        seen = {}
+
+        def fake_chat(prof, msgs, **kw):
+            seen["prompt"] = msgs[0]["content"]
+            return json.dumps({"steps": [
+                {"step": 1, "domain": "inventory", "mode": "read",
+                 "goal": "排查低于安全库存和负库存商品并汇总库存总货值", "depends_on": []},
+                {"step": 2, "domain": "purchase", "mode": "read",
+                 "goal": "按近30天销量计算建议补货量", "depends_on": []},
+            ]}, ensure_ascii=False)
+
+        with mock.patch.object(llmmod, "_chat", side_effect=fake_chat):
+            pl = plannermod.plan_with_llm(
+                "排查低于安全库存和负库存的商品，结合近30天销量计算建议补货量，并汇总当前库存总货值",
+                self.prof, hint_domains=["inventory", "purchase"])
+        self.assertIsNotNone(pl)
+        prompt = seen["prompt"]
+        self.assertIn("procurement_suggest", prompt)
+        self.assertIn("low_stock", prompt)
+        self.assertIn("stock_value", prompt)
+        self.assertIn("depends_on 必须留空", prompt)
+        self.assertEqual([s["mode"] for s in pl["steps"]], ["read", "read"])
+        self.assertEqual([s["depends_on"] for s in pl["steps"]], [[], []])
+
+    def test_keyword_plan_restock_query_uses_parallel_read_steps(self):
+        """关键词兜底：补货量是采购域只读确定性能力，不得误判为 write，也不串行依赖。"""
+        pl = plannermod.make_plan(
+            "排查低于安全库存和负库存的商品，结合近30天销量计算建议补货量，并汇总当前库存总货值",
+            self.prof, dict(self.omni_cfg, planner="keyword"))
+        self.assertIsNotNone(pl)
+        self.assertEqual(pl["domains"], ["inventory", "purchase"])
+        self.assertTrue(all(s["mode"] == "read" for s in pl["steps"]))
+        self.assertEqual([s["depends_on"] for s in pl["steps"]], [[], []])
+
     def test_llm_plan_invalid_cases_fallback_to_keyword(self):
         bad_payloads = [
             "NOT JSON AT ALL",

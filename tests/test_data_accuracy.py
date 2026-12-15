@@ -394,6 +394,41 @@ class TestSpecPreservationAndUnitCheck(unittest.TestCase):
         self.assertIn("永辉超市", out)
         self.assertIn("19447.90", out)
 
+    def test_fallback_answer_does_not_dump_many_detail_notes(self):
+        """多工具预算耗尽兜底：保留汇总型 note，绝不把多条明细列表拼接成最终回答。"""
+        from core import agent as agentmod
+        notes = [
+            "共 12 种商品，其中 0 种负库存、5 种低于安全库存。最紧张：A 库存 42 卷（安全线 80）。",
+            "库存货值约 81,310.00 元（713 件，按当前成本价估算）。",
+            "查到 26 张（明细只列前 20 张），合计 181160 元：2026-12-06 顺德美的 2164元。",
+            "最近 30 张单：2026-12-06 出库·销售 广州白云 4,020.00元(已审核)。",
+            "查到 26 条库存追溯流水。",
+        ]
+        steps = [
+            {"tool": "low_stock", "note": notes[0]},
+            {"tool": "stock_value", "note": notes[1]},
+            {"tool": "query_bills", "note": notes[2]},
+            {"tool": "recent_bills", "note": notes[3]},
+            {"tool": "stock_trace", "note": notes[4]},
+        ]
+        out = agentmod._fallback_answer(notes, steps)
+        self.assertIn("低于安全库存", out)
+        self.assertIn("库存货值", out)
+        self.assertNotIn("明细只列前", out)
+        self.assertNotIn("最近 30 张单", out)
+        self.assertNotIn("库存追溯流水", out)
+
+        only_detail = [
+            "查到 26 张（明细只列前 20 张），合计 181160 元：A 2164元。",
+            "查到 24 张（明细只列前 20 张），合计 197346 元：B 3515元。",
+        ]
+        out2 = agentmod._fallback_answer(
+            only_detail,
+            [{"tool": "query_bills", "note": only_detail[0]},
+             {"tool": "query_bills", "note": only_detail[1]}])
+        self.assertNotIn("明细只列前", out2)
+        self.assertIn("查询结果较多", out2)
+
     def test_draft_order_refuses_payment_transfer_and_audit_allows_revision(self):
         from core import ask as askmod
         erp = mock.MagicMock()

@@ -202,6 +202,24 @@ def _fallback_answer(notes, steps):
         substantive = [n for n in non_sql if "没有查到相关记录" not in n]
         if substantive:
             non_sql = substantive
+    if len(non_sql) > 1:
+        # 明细型工具 note 只适合单条结果展示；多条混在一起会把最终回答变成原始列表倾倒。
+        # 优先保留汇总型 note（低库存/货值/建议等）；若全是明细型 note，给出简洁提示而不是拼接。
+        tool_by_note = {}
+        for st in steps or []:
+            if isinstance(st, dict) and st.get("note"):
+                tool_by_note.setdefault(str(st.get("note")), str(st.get("tool") or ""))
+        _DETAIL_TOOLS = {"query_bills", "recent_bills", "stock_trace", "search_history"}
+
+        def _is_detail_note(n):
+            return (tool_by_note.get(n, "") in _DETAIL_TOOLS
+                    or bool(re.match(r"^(?:查到\s*\d+\s*[张条]|最近\s*\d+\s*张单)", n)))
+
+        concise = [n for n in non_sql if not _is_detail_note(n)]
+        if concise:
+            non_sql = concise
+        elif len(non_sql) > 1:
+            return "查询结果较多，本轮未能汇总为完整结论，请缩小查询范围或指定具体商品/单号后重试。"
     if len(non_sql) == 1:
         return non_sql[0]
     if non_sql:
