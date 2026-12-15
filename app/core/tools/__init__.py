@@ -538,22 +538,28 @@ def ensure_loaded():
     return REGISTRY
 
 
-def capability_catalog(max_per_domain=10):
+def capability_catalog(max_per_domain=12):
     """从工具注册表自动生成「各域只读工具能力目录」，供规划器做职责路由（单一事实来源）。
 
-    不再在 planner prompt 里手写工具清单：工具新增/改名/改描述后目录自动同步。
+    不再在 planner prompt 里手写工具清单：工具新增/改名/改描述后目录自动同步；
+    跨多个业务域复用的只读工具（如 procurement_suggest 同时挂在 purchase 与 inventory）
+    会在其声明的所有 domains 下展示，避免规划器误以为某域缺少该能力而强行拆步。
     """
     ensure_loaded()
     groups = {}
     for sp in REGISTRY.all_specs():
         if sp.internal or not sp.read_only:
             continue
-        dom = sp.domain or "core"
-        items = groups.setdefault(dom, [])
-        if len(items) >= max_per_domain:
-            continue
         desc = str(sp.desc or "").strip()
         desc = re.split(r"[（(，。；;]", desc)[0][:36]
-        items.append(f"{sp.name}（{desc}）" if desc else sp.name)
+        entry = f"{sp.name}（{desc}）" if desc else sp.name
+        doms = list(sp.domains or [sp.domain or "core"])
+        for dom in doms:
+            if not dom or (dom == "core" and len(doms) > 1):
+                continue
+            items = groups.setdefault(dom, [])
+            if entry in items or len(items) >= max_per_domain:
+                continue
+            items.append(entry)
     return "\n".join(f"- {dom}: " + "；".join(items) for dom, items in groups.items())
 

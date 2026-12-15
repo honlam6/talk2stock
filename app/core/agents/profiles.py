@@ -14,7 +14,7 @@ DOMAIN_PROFILES = {
     "purchase": {
         "title": "采购专员 Agent",
         "domains": ["purchase"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": {"draft_purchase_order", "draft_order_to_bill", "draft_order"},
         "escape_tool": "escalate_routing",
         "rules": [
@@ -30,7 +30,7 @@ DOMAIN_PROFILES = {
     "sales": {
         "title": "销售专员 Agent",
         "domains": ["sales"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": {"draft_sales_order", "draft_order_to_bill", "draft_order"},
         "escape_tool": "escalate_routing",
         "rules": [
@@ -46,7 +46,7 @@ DOMAIN_PROFILES = {
     "inventory": {
         "title": "仓储专员 Agent",
         "domains": ["inventory"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": {"draft_transfer", "draft_assemble", "draft_stocktake"},
         "escape_tool": "escalate_routing",
         "rules": [
@@ -54,17 +54,17 @@ DOMAIN_PROFILES = {
             "组装单（assemble）与拆卸单（disassemble）明细行必须同时包含「组合件」与「普通子件」，缺失时澄清。",
             "其它入库（other_in）与其它出库（other_out）无资金账户结算；数量与商品缺失时绝不自动补 1。",
             "盘点录入（stocktake）为两段式第一阶段，不直接修改库存；必须明确告知用户需在 ERP 完成盘点复盘后才生效。",
-            "查库存时注意区分分仓库存与合计库存，多单位（瓶/箱）需明确换算单位；数字严格来自工具观察。",
+            "查库存时注意区分分仓库存与合计库存，多单位（瓶/箱）需明确换算单位；涉及低库存补货建议时直接调用 procurement_suggest 获取近30天销量与建议补货量，结合 low_stock / stock_value 给出完整结论。",
             "当 stock_query 返回 ambiguous/variants（同名多规格）时：最终回答必须原样写出每个规格的型号字符串及其库存与单位（例：「M8×20 库存 0 盒、M10×30 库存 0 盒，合计 0 盒」），禁止用「两个规格」「所列型号」等概括代替型号名，也禁止改成「没有查到」。",
             "当工具返回 candidates（同名多档案）时：必须把候选的型号/规格逐个列给用户选择，不得替用户挑一个。",
-            "仅负责仓储查询、盘点、调拨与组装拆卸草稿，不越界起草采购订单或财务单据；发现错域调用 escalate_routing。",
+            "写操作仅限仓储盘点、调拨与组装拆卸草稿，不越界起草采购订单或财务单据；若确实缺少所需工具再调用 escalate_routing，严禁在最终回答中向用户抱怨职责范围。",
             '起草/修改类请求必须先调用对应的 draft_* 工具，由工具返回草稿或 ClarificationRequest；禁止不调工具直接向用户追问。',
         ],
     },
     "finance": {
         "title": "财务专员 Agent",
         "domains": ["finance"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": {"draft_finance", "draft_finance_update"},
         "escape_tool": "escalate_routing",
         "rules": [
@@ -82,7 +82,7 @@ DOMAIN_PROFILES = {
     "master": {
         "title": "主数据专员 Agent",
         "domains": ["master"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": {"draft_master_create", "draft_master_update", "draft_master_toggle"},
         "escape_tool": "escalate_routing",
         "rules": [
@@ -99,7 +99,7 @@ DOMAIN_PROFILES = {
     "report": {
         "title": "报表分析 Agent",
         "domains": ["report"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": set(),
         "escape_tool": "escalate_routing",
         "rules": [
@@ -117,7 +117,7 @@ DOMAIN_PROFILES = {
     "workflow": {
         "title": "流程审核 Agent",
         "domains": ["workflow"],
-        "max_steps": 4,
+        "max_steps": 8,
         "write_tools": {"draft_bill_audit", "draft_bill_update", "draft_order_close", "draft_bill_void", "draft_finance_update"},
         "escape_tool": "escalate_routing",
         "rules": [
@@ -133,7 +133,7 @@ DOMAIN_PROFILES = {
     "analytics": {
         "title": "数据分析 Agent",
         "domains": ["analytics"],
-        "max_steps": 5,
+        "max_steps": 8,
         "write_tools": set(),
         "escape_tool": "escalate_routing",
         "rules": [
@@ -147,7 +147,7 @@ DOMAIN_PROFILES = {
     "system": {
         "title": "系统助手 Agent",
         "domains": ["system"],
-        "max_steps": 3,
+        "max_steps": 5,
         "write_tools": set(),
         "escape_tool": "escalate_routing",
         "rules": [

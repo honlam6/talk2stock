@@ -254,7 +254,7 @@ def _t_query_bills(args, ctx):
 @register_tool(
     name="procurement_suggest", domain="purchase", core=False,
     desc="哪些商品该补货、建议采购多少（按近30天销量/当前库存/安全库存/采购周期确定性计算，数字可复算）",
-    args_schema=_obj_schema({"days": {"type": "string", "description": "销量统计天数，可空默认30"}}),
+    args_schema=_obj_schema({"days": {"type": "integer", "description": "销量统计天数，可空默认30"}}),
     args_hint='{"days":"销量统计天数，可空默认30"}',
     examples=["哪些商品需要补货", "智能采购建议", "帮我算一下建议补货数量"],
     domains=["purchase", "inventory"],

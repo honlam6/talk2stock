@@ -34,7 +34,7 @@ PLANNER_PROMPT = """你是 ERP 合并式 Router + DAG Planner。一次调用同�
 7. 最多 4 步，depends_on 只能引用小于当前 step 的正整数，天然无环。
 8. 若请求完全超出 ERP 进销存业务能力范围（如查天气、写诗、股票、外部发邮件/发微信等），不要强行塞进业务域，直接输出：{{"mode":"out_of_scope","reason":"超出ERP业务范围"}}；系统身份/操作帮助咨询（如“你是谁”“怎么用”）归 system。
 9. 若提供了「最近对话上下文」，且当前请求存在指代或省略（如“那另一个呢”“把第一张审核了”“换成微信账户”“再导出成Excel”），必须结合上下文在每步 goal 中补全具体商品/单号/往来单位，绝不误判为 out_of_scope。
-10. 先看上面的「各域只读工具目录」再分步：一个确定性工具能覆盖的计算不要拆成多域手工计算。补货量/建议补货量/哪些商品该补货/近30天销量补货 → purchase 域 procurement_suggest 单步 read；低库存/负库存清单与库存总货值 → inventory 域 low_stock / stock_value。不要把“近30天销量”派给 sales 去逐商品查单据，也不要让子 Agent 手工算建议补货量。
+10. 先看上面的「各域只读工具目录」再决定是否拆分：如果单一业务域的只读工具已覆盖全部查询需求（例如 inventory 域同时拥有 low_stock、stock_value、procurement_suggest，可直接一步完成「低库存/负库存排查 + 当前库存总货值 + 结合近30天销量计算建议补货量」），优先合并为单步 read，不要拆成多个只读子步骤互相割裂；纯补货建议（不涉及库存货值）派给 purchase 或 inventory 单步 read。绝不要把“近30天销量补货”派给 sales 去逐商品查单据，也不要让子 Agent 手工算建议补货量。
 11. 无真实数据依赖的只读步骤 depends_on 必须留空（系统会并行执行）；只有后一步确实需要前一步返回的事实时才填写 depends_on。
 只输出 JSON：
 {{"steps":[{{"step":1,"domain":"inventory","mode":"read","goal":"...","depends_on":[],"needs":[],"expected_kind":"","optional_condition":""}}]}}

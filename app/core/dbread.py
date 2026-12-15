@@ -274,6 +274,38 @@ def _column_hint(sql, err):
             % "；".join(parts))
 
 
+_SOFT_DELETE_TABLES = {
+    "jsh_depot_head", "jsh_depot_item", "jsh_supplier", "jsh_material",
+    "jsh_material_current_stock", "jsh_material_initial_stock", "jsh_material_extend",
+    "jsh_depot", "jsh_account", "jsh_account_head", "jsh_account_item",
+}
+
+
+def lint_sql_semantics(sql):
+    """jshERP 业务口径静态自检（Semantic Layer 护栏）：
+    拦截三类会导致「SQL 语法全对但业务数字全错」的隐性幻觉，并返回可执行的修正提示。"""
+    s = str(sql or "")
+    low = s.lower()
+    errs = []
+    tables = list(dict.fromkeys(
+        t.lower() for t in re.findall(r"\b(?:from|join)\s+`?([A-Za-z0-9_]+)`?", s, re.I)
+    ))
+    # 1) jsh_depot_head 禁止拿 create_time 过滤业务日期（批量导入同日时间戳）
+    if "jsh_depot_head" in tables:
+        where_part = low.split("where", 1)[1] if "where" in low else ""
+        if "create_time" in where_part and "oper_time" not in where_part:
+            errs.append("jsh_depot_head.create_time 在本库常为批量导入时间，按日期过滤必须改用 oper_time")
+    # 2) jsh_account.current_amount 是静态旧列，不反映实时流水余额
+    if "jsh_account" in tables and re.search(r"\bcurrent_amount\b", low):
+        errs.append("jsh_account.current_amount 是静态旧列，不反映实时资金余额；请改用 account_balance 工具，或按 initial_amount + 流水汇总计算")
+    # 3) 软删除核心业务表必须带 delete_flag 过滤（放行 SELECT DISTINCT 枚举探查）
+    is_distinct_probe = bool(re.match(r"^\s*select\s+distinct\b", low))
+    sd_hits = [t for t in tables if t in _SOFT_DELETE_TABLES]
+    if sd_hits and not is_distinct_probe and "delete_flag" not in low:
+        errs.append("查询涉及软删除业务表（%s）但未过滤 delete_flag='0'，结果会混入已删除记录，请加上 delete_flag='0'" % "、".join(sd_hits[:4]))
+    return errs
+
+
 def sql_query(args):
     """agent 工具：只读 SQL 查全库。返回 (data, 模板句)。"""
     clean = str(args.get("sql") or "")
@@ -292,6 +324,14 @@ def sql_query(args):
             if col_hint:
                 hint = col_hint
         return {"error": msg, "hint": hint}, None
+    sem_errs = lint_sql_semantics(clean)
+    if sem_errs:
+        return {
+            "error": "SQL 业务口径校验未通过：" + "；".join(sem_errs),
+            "hint": "请按上述业务口径修正 SQL 后重新查询，避免返回含已删除数据或错误日期口径的数字。",
+            "semantic_errors": sem_errs,
+            "sql": clean,
+        }, None
     data = {"sql": clean, "columns": res["columns"], "rows": res["rows"],
             "row_count": res["row_count"], "truncated": res["truncated"]}
     head = "只读查询返回 %d 行" % res["row_count"]
@@ -355,7 +395,11 @@ CORE_SQL_CHEATSHEET = (
     "- jsh_supplier(id, supplier, type, delete_flag)：供应商(type='供应商')与客户(type='客户')都在本表，名称列是 supplier（绝不查 jsh_user）\n"
     "- jsh_depot_item(id, header_id, material_id, oper_number, basic_number, unit_price, all_price, depot_id, delete_flag)：header_id=jsh_depot_head.id，material_id=jsh_material.id\n"
     "- jsh_material(id, name, model, unit, unit_id, delete_flag)：无 ratio 列（多单位换算在 jsh_unit.ratio）\n"
-    "- jsh_material_current_stock(material_id, depot_id, current_number, delete_flag)"
+    "- jsh_material_current_stock(material_id, depot_id, current_number, delete_flag)\n"
+    "# 黄金 SQL 蓝本（直接套用口径，防漏 delete_flag / oper_time / 退货负向）：\n"
+    "- 期间净销售额：SELECT ROUND(SUM(CASE WHEN sub_type IN ('销售','零售') THEN ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) WHEN sub_type IN ('销售退货','零售退货') THEN -ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) ELSE 0 END),2) AS net_sell FROM jsh_depot_head WHERE delete_flag='0' AND status IN ('1','2','3') AND oper_time>='2026-11-01' AND oper_time<'2026-12-01'\n"
+    "- 客户消费排行：SELECT s.supplier AS party, COUNT(h.id) AS cnt, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN ABS(CASE WHEN h.discount_last_money!=0 THEN h.discount_last_money ELSE h.total_price END) ELSE -ABS(CASE WHEN h.discount_last_money!=0 THEN h.discount_last_money ELSE h.total_price END) END),2) AS net_amt FROM jsh_depot_head h JOIN jsh_supplier s ON s.id=h.organ_id WHERE h.delete_flag='0' AND s.delete_flag='0' AND h.status IN ('1','2','3') AND h.sub_type IN ('销售','零售','销售退货','零售退货') GROUP BY s.id, s.supplier ORDER BY net_amt DESC LIMIT 10\n"
+    "- 商品期间销量：SELECT m.name, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN IFNULL(i.basic_number,i.oper_number) ELSE -IFNULL(i.basic_number,i.oper_number) END),2) AS net_qty FROM jsh_depot_item i JOIN jsh_depot_head h ON h.id=i.header_id JOIN jsh_material m ON m.id=i.material_id WHERE h.delete_flag='0' AND i.delete_flag='0' AND m.delete_flag='0' AND h.status IN ('1','2','3') AND h.sub_type IN ('销售','零售','销售退货','零售退货') AND h.oper_time>='2026-11-01' GROUP BY m.id, m.name ORDER BY net_qty DESC LIMIT 20"
 )
 
 

@@ -69,6 +69,9 @@ DEFAULTS = {
     },
     "omni": {
         "enabled": False,
+        "architecture": "single_core",   # "single_core" (v7 单核架构，默认) | "multi_agent" (v6 多域 DAG)
+        "single_core_max_steps": 10,
+        "single_core_lazy_tools": True,  # v7 单核延迟加载低频只读工具（高频核心常驻 + load_tools 按需扩展）
         "write_levels": ["L1"],
         "allow_l3_admin": False,
         "allow_l3_without_auth": False,
@@ -92,6 +95,7 @@ DEFAULTS = {
         "max_wave_parallel": 6,      # WP-4 M4：DAG 波次并发上限（实测网关 1-12 稳定，硬上限 12）
         "max_request_tokens_single": 24000,   # 单域请求总 token 预算上限（Matrix B 实盘最优：规避 12k/18k 边界触发）
         "max_request_tokens_dag": 36000,      # 跨域 DAG 请求总 token 预算上限（含规划与各子步）
+        "max_request_tokens_single_core": 120000,  # v7 单核全工具前缀缓存模式总 token 预算（37+ 只读工具多轮并发不误截断）
         "planner_reasoning_effort": "minimal",  # Matrix A 实盘最优：18/18 (100%) 且 P50 延迟降 41%
         "agent_reasoning_effort": "minimal",    # Matrix A 实盘最优：压缩无谓思考 token（30% vs 72%）
         "analytics_reasoning_effort": "medium", # 复杂自定义 SQL / 跨表分析单独给 medium 推理
@@ -473,6 +477,14 @@ def omni_config(cfg=None):
         base["enabled"] = True
     elif ev in ("0", "false", "no", "off"):
         base["enabled"] = False
+    arch_v = str(env("T2S_OMNI_ARCH", "")).strip().lower()
+    if arch_v in ("single_core", "multi_agent"):
+        base["architecture"] = arch_v
+    lazy_v = str(env("T2S_SINGLE_CORE_LAZY_TOOLS", "")).strip().lower()
+    if lazy_v in ("1", "true", "yes", "on"):
+        base["single_core_lazy_tools"] = True
+    elif lazy_v in ("0", "false", "no", "off"):
+        base["single_core_lazy_tools"] = False
     shared_eff = str(env("T2S_REASONING_EFFORT", "")).strip()
     pe = str(env("T2S_PLANNER_REASONING_EFFORT", "")).strip() or shared_eff
     ae = str(env("T2S_AGENT_REASONING_EFFORT", "")).strip() or shared_eff

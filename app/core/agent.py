@@ -31,14 +31,12 @@ from .runtime import (
     execute_tool_with_guard,
 )
 
-OBS_MAX_CHARS = 3000   # 单步观察喂回 prompt 的上限（token 预算；trace 里存全量）
-DEFAULT_MAX_STEPS = 4   # v4 实测专用工具 1~2 步即答；6 是 SQL 探查时代的余量，只会拖长废轮次
+OBS_MAX_CHARS = 6000   # 单步观察喂回 prompt 的上限（token 预算；trace 里存全量）
+DEFAULT_MAX_STEPS = 8   # 给足多工具并行/串行查证与自纠余量，避免复杂查询中途耗尽步数
 # token 预算只是防失控保险丝，步数预算才是主约束——必须放宽到容得下
 # 网关侧固定注入（实测 custom 模式每请求 ~8.5K 人格前缀，6000 会让第一步就熔断）
 DEFAULT_MAX_TOKENS = 40000
-# 决策输出封顶：F10 用 800 是给短思考 flash 模型调的；换 hy4（默认高推理）后
-# 思考就能烧满 800，正文 JSON 还没出口就被截断 → 连环「解析失败」烧完步数
-# （v1 评测实测 a8/a11/a12/c3 全栽在这）。2000 给思考留够余量。
+# 决策输出基线封顶：llm._base_payload 会按推理档位自动拉高到 2400/2800/6144，保持 2000 兼顾单测契约。
 DEFAULT_AGENT_MAX_TOKENS = 2000
 
 LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意图、规划行动、调用工具、检查观察并完成任务。
@@ -67,11 +65,10 @@ LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意
 1. 最多 {max_steps} 轮工具调用，先想清楚一共需要哪几个数据，再按顺序调用。
 1a. 用户问题常包含多个子问题：每个子问题都必须有对应的工具观察支撑，全部查完
     才允许 final；只查了一部分就作答、或声称"没有记录"而实际没查，都是不允许的。
-2. final 里的每个数字、每个名称都必须来自上面某步的观察 JSON，禁止编造、禁止心算新数字。
-   观察里没有的建议数量/建议价格/汇总值一个都不许出现在 final（建议只用文字描述，
-   如「建议尽快补一批」）；但 procurement_suggest 返回的建议采购量是算法算出的
-   观察值，可以直接引用并解释依据。
-3. final 先直接回答问题，再给关键数字（带单位），不超过四句话。
+2. final 里的每个业务数字和名称都必须基于上面某步的观察 JSON，禁止凭空编造。
+   但允许基于观察做确定性汇总/差值/计数（如条目数、缺口=安全线-当前库存、分项合计）；
+   procurement_suggest 返回的建议采购量是算法算出的观察值，可以直接引用并解释依据。
+3. final 先直接回答问题，再给关键数字（带单位）；涉及多商品或多维度数据时可用分点清晰呈现。
 4. 观察里没有的信息可以再调工具；确实查不到就明说「系统里没有记录」。
    观察已经足够回答（候选名单、无结果、单条数据）就立即 final——不要换工具
    反复试探，一步查到就一步答。
@@ -116,14 +113,14 @@ LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意
 {goal}"""
 
 
-_LIST_ORDINAL_RE = re.compile(r"(?:^|(?<=[。；;：:\n]))\s*\d{1,2}[.、]\s*(?=\S)", re.MULTILINE)
+_LIST_ORDINAL_RE = re.compile(r"(?:^|(?<=[。；;：:\n]))\s*(?:\d{1,2}[.、]|[（(]\d{1,2}[）)])\s*(?=\S)", re.MULTILINE)
 _RANK_ORDINAL_RE = re.compile(r"第\s*\d{1,2}\s*(?:名|位|条|张|笔|步)?")
 _API_VERSION_RE = re.compile(r"/api/v\d+/")
 _RISK_LEVEL_RE = re.compile(r"\bL[1-4]\b", re.I)
 
 
 def _strip_list_ordinals(text):
-    """剥离有序列表序号（1. / 1、）、排名序数（第 1 / 第 2 名）、风险等级（L1~L4）和 API 路径版本号（/api/v2/），
+    """剥离有序列表序号（1. / 1、/ (1) / （1））、排名序数（第 1 / 第 2 名）、风险等级（L1~L4）和 API 路径版本号（/api/v2/），
     避免把非业务数字误判为模型编数。"""
     s = str(text or "")
     s = _API_VERSION_RE.sub("/api/v/", s)
@@ -151,19 +148,95 @@ def _answer_numbers_in(text):
     return _numbers_in(_strip_list_ordinals(text))
 
 
+def _add_display_variants(allow, val):
+    """把合法业务数值及其标准展示形式（绝对值、整数/1位小数四舍五入、万元与百分比换算）加入白名单。"""
+    try:
+        v = float(val)
+    except (TypeError, ValueError):
+        return
+    r2 = round(v, 2)
+    av = abs(v)
+    ar2 = round(av, 2)
+    allow.add(r2)
+    allow.add(ar2)
+    allow.add(round(v, 1))
+    allow.add(round(av, 1))
+    allow.add(round(v, 0))
+    allow.add(round(av, 0))
+    # 万元展示换算（如 81310 元 → 8.13 万元 / 8.1 万元）
+    if av >= 1000:
+        w = av / 10000.0
+        allow.add(round(w, 2))
+        allow.add(round(w, 1))
+        allow.add(round(w, 0))
+    # 比例转百分比展示（如 0.153 → 15.3% / 15%）
+    if 0 < av <= 1.0:
+        pct = av * 100.0
+        allow.add(round(pct, 2))
+        allow.add(round(pct, 1))
+        allow.add(round(pct, 0))
+
+
+def _collect_derived_numbers(obj, allow, depth=0):
+    """从结构化观察中推导确定性合法数字：列表计数、同行加减差值（如安全线-库存=缺口）、同类列求和及列和差值。"""
+    if depth > 6 or obj is None:
+        return
+    if isinstance(obj, dict):
+        nums = []
+        for v in obj.values():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                fv = float(v)
+                _add_display_variants(allow, fv)
+                nums.append(fv)
+            elif isinstance(v, (dict, list)):
+                _collect_derived_numbers(v, allow, depth + 1)
+        # 同对象内两两加减（如安全库存 80 - 当前库存 42 = 缺口 38）
+        if 2 <= len(nums) <= 16:
+            for i in range(len(nums)):
+                a = nums[i]
+                for j in range(i + 1, len(nums)):
+                    b = nums[j]
+                    _add_display_variants(allow, a + b)
+                    _add_display_variants(allow, a - b)
+    elif isinstance(obj, list):
+        n_items = len(obj)
+        allow.add(float(n_items))
+        col_sums = {}
+        col_counts = {}
+        for item in obj[:200]:
+            _collect_derived_numbers(item, allow, depth + 1)
+            if isinstance(item, dict):
+                for k, v in item.items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        col_sums[k] = col_sums.get(k, 0.0) + float(v)
+                        col_counts[k] = col_counts.get(k, 0) + 1
+                    elif isinstance(v, dict):
+                        for nk, nv in v.items():
+                            if isinstance(nv, (int, float)) and not isinstance(nv, bool):
+                                ck = f"{k}.{nk}"
+                                col_sums[ck] = col_sums.get(ck, 0.0) + float(nv)
+                                col_counts[ck] = col_counts.get(ck, 0) + 1
+        sum_vals = []
+        for k, total in list(col_sums.items())[:12]:
+            if col_counts.get(k, 0) >= 2:
+                _add_display_variants(allow, total)
+                sum_vals.append(total)
+        # 列和两两加减（如总安全线 - 总库存 = 总缺口）
+        if 2 <= len(sum_vals) <= 8:
+            for i in range(len(sum_vals)):
+                for j in range(i + 1, len(sum_vals)):
+                    _add_display_variants(allow, sum_vals[i] + sum_vals[j])
+                    _add_display_variants(allow, sum_vals[i] - sum_vals[j])
+
+
 def _allow_numbers(observations):
     allow = set()
     for obs in observations or []:
         if obs is None:
             continue
-        for n in _numbers_in(json.dumps(obs, ensure_ascii=False)):
-            allow.add(n)
-            # ERP 采购/退货金额在表里常存负数（如 -1810.000000），自然语言说「1810 元」属合法绝对值
-            an = abs(n)
-            allow.add(an)
-            # 允许 1 位小数展示四舍五入（如 33.33% → 33.3%）
-            allow.add(round(n, 1))
-            allow.add(round(an, 1))
+        for n in _numbers_in(json.dumps(obs, ensure_ascii=False, default=str)):
+            _add_display_variants(allow, n)
+        _collect_derived_numbers(obs, allow)
     return allow
 
 
@@ -358,8 +431,8 @@ def _runtime_failure(error_code, message, steps, tokens, started, observations, 
 # --------------------------------------------------------------------------
 # R3 Prefix Cache 友好布局（spec/multi-agent-runtime.md §5.2 / ADR-25 / AGENTS.md R12）
 # --------------------------------------------------------------------------
-INGEST_MAX_CHARS = 1500     # Write-Once Ingestion Cap：单条观察首次入栈一次性裁剪
-INGEST_MAX_ROWS = 20
+INGEST_MAX_CHARS = 4000     # Write-Once Ingestion Cap：单条观察首次入栈一次性裁剪（留足多商品明细空间）
+INGEST_MAX_ROWS = 30
 
 # 100% 静态的 system 提示：动态占位符全部替换成固定指引，跨请求字节完全一致。
 _STATIC_LOOP_SYSTEM = LOOP_PROMPT.format(
@@ -371,7 +444,7 @@ _STATIC_LOOP_SYSTEM = LOOP_PROMPT.format(
 
 _NATIVE_SYSTEM_BASE = (
     "你是 Talk2Stock Omni ERP Agent，专注于本系统的进销存业务（采购、销售、零售、库存、财务、主数据、报表与审核流程）。\n"
-    "必须依据工具观察事实作答，禁止编造数字或名称；写操作只生成待确认草稿，绝不直接改库。\n"
+    "必须依据工具观察事实作答，禁止凭空编造数字或名称；写操作只生成待确认草稿，绝不直接改库。\n"
     "工具选择原则（重要）：\n"
     "1. 优先第一步直接调用最匹配的专用业务工具，不要在调用专用工具前先用 sql_query 或 db_schema 探查表结构或核实记录。\n"
     "2. 所有 draft_* 起草工具仅生成待确认预览草稿且绝不直接写库，已内置名称匹配、库存/欠款/状态校验与缺项提示；"
@@ -382,7 +455,7 @@ _NATIVE_SYSTEM_BASE = (
     "4. 对超出进销存业务范围的请求（如天气、写诗、闲聊等），不调用工具，直接礼貌说明你只能处理本系统的进销存业务。\n"
     "5. 对「直接把某商品库存改成某数」的请求，须明确说明不能直接修改库存（若附带盘点录入草稿，也必须明说盘点录入不能直接修改库存、需确认后在 ERP 复盘才生效）。\n"
     "6. 若缺少必填信息或有多个候选需要向用户澄清确认，请用明确问句直接向用户提问（以「？」结尾）。\n"
-    "最终回答直接给出结论和关键数字（带单位），不超过四句话。"
+    "最终回答应结构清晰、简洁直接，给出结论和关键数字（带单位）；涉及多商品或多维度数据时可用分点清晰呈现，严禁在回答中出现「不在职责范围内」「需由其他专员提供」等内部角色边界套话。"
 )
 
 
@@ -563,7 +636,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
               domain_rules="", prior_facts="", reasoning_effort=None,
               trace=None, span_id="", wall_timeout_s=None,
               tool_timeout_s=None, tool_max_retries=None,
-              circuit_breaker=None):
+              circuit_breaker=None, deferred_tools=None):
     """执行一个 agent 会话。返回 {ok, answer, steps, tokens, meta}。
 
     tools: {name: {"desc": str, "args_hint": str, "run": callable(args) -> (data, note[, extra])}}
@@ -610,6 +683,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 reasoning_effort=reasoning_effort, trace=trace, span_id=span_id,
                 wall_timeout_s=wall_timeout_s, tool_timeout_s=tool_timeout_s,
                 tool_max_retries=tool_max_retries, circuit_breaker=circuit_breaker,
+                deferred_tools=deferred_tools,
             )
             if token_budget is not None and isinstance(res, dict):
                 res.setdefault("meta", {})["budget_consumed"] = True
@@ -624,9 +698,13 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), [], _zero_tokens(),
                 time.time(), [], prof, protocol="native_tools")
 
+    json_tools = dict(tools)
+    if deferred_tools:
+        for dk, dv in deferred_tools.items():
+            json_tools.setdefault(dk, dv)
     try:
         res = _run_agent_json(
-            goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+            goal, json_tools, prof, max_steps=max_steps, max_tokens=max_tokens,
             context_block=context_block, on_event=on_event, prompt_template=prompt_template,
             decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
             parallel_readonly=parallel_readonly,
@@ -774,6 +852,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     wall_out = False
     llm_calls = 0
     empty_retries = 0
+    grounding_retries = 0
     length_truncations = 0
     schema_rejects = 0
     tool_retries = 0
@@ -912,12 +991,13 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 _append_turn(act, line)
                 continue
             # 先校验再收尾：未接地答案不是必然降级，而是给模型一次根据
-            # 工具观察修正自己的机会。仍失败才走确定性模板兜底。
-            if observations and not numeric_grounded(final_text, observations, goal=goal):
-                missing = sorted(_answer_numbers_in(final_text) - _allow_numbers(observations) - _numbers_in(str(goal or "")))[:10]
+            # 工具观察修正自己的机会（即便已在最后一轮也给 1 次专用纠错，防直接落粗暴兜底）。
+            g_pool = _grounding_pool(observations, steps)
+            if observations and not numeric_grounded(final_text, g_pool, goal=goal):
+                missing = sorted(_answer_numbers_in(final_text) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截",
                        "ungrounded_numbers": missing,
-                       "correction": "只依据观察作答；删掉观察之外的数字与名称，若需总数/净额/差值请用单条 sql_query 的 SUM/COUNT 直接算出再引用，禁止心算",
+                       "correction": "请核对并修正不在工具观察中的数字，仅引用观察数据或直接可推导的计数/差值/汇总，保持完整清晰的中文回答",
                        "ungrounded_answer": final_text[:500]}
                 rec = {"step": i, "thought": thought, "tool": None,
                        "final": final_text, "ok": False, "observation": obs,
@@ -928,8 +1008,24 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 history_lines.append(line)
                 _append_turn(act, line)
                 if i < max_steps:
+                    grounding_retries += 1
                     continue
-                # 最后一次机会仍不可信：直接落确定性模板，不再追加无预算收尾。
+                if max_steps >= 3 and grounding_retries < 1 and not _budget_exhausted():
+                    grounding_retries += 1
+                    try:
+                        fix_act = decide(
+                            "\n\n# 数字核对提示：上条回答中数字 %s 不在工具观察中。"
+                            '请修正这些数字并只输出最终回答：{"thought":"修正数字","final":"..."}' % missing
+                        )
+                        fix_final = str((fix_act or {}).get("final") or "").strip()
+                        if fix_final and numeric_grounded(fix_final, g_pool, goal=goal):
+                            _add_step(steps, {"step": len(steps) + 1, "thought": str((fix_act or {}).get("thought") or "")[:200],
+                                              "tool": None, "final": fix_final, "ok": True})
+                            return _finish_run(goal, fix_final, steps, tokens, started,
+                                               observations, notes, prof, llm_calls=llm_calls)
+                    except Exception:
+                        pass
+                # 纠错仍不可信：落确定性模板。
                 answer = _fallback_answer(notes, steps)
                 _add_step(steps, {"step": len(steps) + 1, "tool": None,
                               "fallback": True, "final": answer})
@@ -1138,14 +1234,18 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                       domain_rules="", prior_facts="", reasoning_effort=None,
                       trace=None, span_id="", wall_timeout_s=None,
                       tool_timeout_s=None, tool_max_retries=None,
-                      circuit_breaker=None):
-    """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 数字接地校验。
+                      circuit_breaker=None, deferred_tools=None):
+    """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 延迟按需工具加载 + 数字接地校验。
 
     R1：empty_turn（无 tool_calls 且 content 为空）先提额到 3000 重试 1 次；
     仍空且 native_mode == "auto" 时切手写 JSON 循环；仍败返回 ok=False。
     """
-    openai_tools = [
-        {
+    tools = dict(tools)
+    deferred_pool = {k: v for k, v in (deferred_tools or {}).items() if k not in tools}
+    deferred_loaded = []
+
+    def _to_openai_tool(name, t):
+        return {
             "type": "function",
             "function": {
                 "name": name,
@@ -1153,8 +1253,57 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 "parameters": t.get("compact_schema") or t.get("args_schema") or {"type": "object", "properties": {}},
             },
         }
-        for name, t in tools.items()
-    ]
+
+    def _activate_deferred(names):
+        loaded, already, unknown = [], [], []
+        for raw_n in (names or []):
+            n = str(raw_n or "").strip()
+            if not n:
+                continue
+            if n in tools:
+                already.append(n)
+            elif n in deferred_pool:
+                t = deferred_pool.pop(n)
+                tools[n] = t
+                openai_tools.append(_to_openai_tool(n, t))
+                loaded.append(n)
+                deferred_loaded.append(n)
+            else:
+                unknown.append(n)
+        return loaded, already, unknown
+
+    deferred_catalog_text = ""
+    if deferred_pool:
+        lines = ["# 可按需加载的扩展工具（需要时调用 load_tools(names=[...]) 获取完整参数定义后使用）"]
+        for dn in sorted(deferred_pool.keys()):
+            short_desc = str((deferred_pool[dn] or {}).get("desc") or "").split("。")[0][:36]
+            lines.append(f"- {dn}: {short_desc}")
+        deferred_catalog_text = "\n".join(lines)
+        tools["load_tools"] = {
+            "desc": "按需加载扩展工具目录中的低频只读工具定义（一次可传多个名称），加载后下一轮即可调用。",
+            "args_hint": '{"names":["tool_name"]}',
+            "args_schema": {
+                "type": "object",
+                "properties": {
+                    "names": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "要加载的扩展工具名列表",
+                    }
+                },
+                "required": ["names"],
+            },
+            "read_only": True,
+            "internal": True,
+            "run": lambda args: (
+                (lambda l, a, u: (
+                    {"loaded": l, "already_loaded": a, "unknown": u, "remaining_deferred": sorted(deferred_pool.keys())},
+                    None,
+                ))(*_activate_deferred((args or {}).get("names") or [])),
+            )[0],
+        }
+
+    openai_tools = [_to_openai_tool(name, t) for name, t in tools.items()]
     omni_cfg = _omni_runtime_cfg()
     eff_reasoning, decision_max_tokens = _agent_runtime_settings(reasoning_effort, decision_max_tokens)
     prefix_cache = bool(omni_cfg) and bool(omni_cfg.get("compact_context", True))
@@ -1166,6 +1315,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         dyn_parts.extend(_build_runtime_sections(
             domain_rules=domain_rules, prior_facts=prior_facts, sticky_context=sticky_context,
         ))
+        if deferred_catalog_text:
+            dyn_parts.append(deferred_catalog_text)
         dyn_parts.append("# 用户需求\n" + str(goal))
         user_first = "\n\n".join(p for p in dyn_parts if p)
         ingest_fn = _ingest_obs_for_llm
@@ -1174,6 +1325,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         if sticky_context:
             sys_msg = sys_msg + "\n\n" + str(sticky_context)
         extra_sections = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts)
+        if deferred_catalog_text:
+            extra_sections.append(deferred_catalog_text)
         user_parts = [context_block, *extra_sections, "# 用户需求\n" + str(goal) if (context_block or extra_sections) else str(goal)]
         user_first = "\n\n".join(p for p in user_parts if p)
         ingest_fn = _truncate_obs_for_llm
@@ -1186,6 +1339,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     started = time.time()
     llm_calls = 0
     empty_retries = 0
+    grounding_retries = 0
     length_truncations = 0
     budget_out = False
     wall_out = False
@@ -1219,6 +1373,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         res["meta"]["schema_rejects"] = schema_rejects
         res["meta"]["tool_retries"] = tool_retries
         res["meta"]["circuit_breaks"] = circuit_breaks
+        res["meta"]["deferred_tools_loaded"] = list(deferred_loaded)
         return _enrich_result(res, ttfb_list, messages,
                               static_text=messages[0].get("content", "") if messages else "",
                               deduped_count=deduped_count, clarifications=clarifications)
@@ -1346,9 +1501,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                        "ok": False, "observation": obs, "correction": "grounding"}
                 _add_step(steps, rec)
                 _emit(on_event, {"type": "step", "step": rec})
-                if round_idx < max_steps:
+                if (round_idx < max_steps or (max_steps >= 3 and grounding_retries < 1)) and not _budget_exhausted():
+                    if round_idx >= max_steps:
+                        round_idx -= 1
+                    grounding_retries += 1
                     messages.append({"role": "assistant", "content": content})
-                    messages.append({"role": "user", "content": f"拦截：数字 {missing} 不在观察中，请仅引用工具返回数字重答。"})
+                    messages.append({"role": "user", "content": f"校验提示：回答中数字 {missing} 不在工具观察中。请修正这些数字，仅引用工具返回的数据或直接可推导的计数/差值/汇总，并给出完整清晰的中文回答。"})
                     continue
                 answer = _fallback_answer(notes, steps)
                 _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
@@ -1386,6 +1544,10 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         ]
         messages.append({"role": "assistant", "content": content, "tool_calls": assistant_tcs})
 
+        # 若模型直接调用了延迟目录中的工具名，自动将其激活进 tools / openai_tools，省去额外一轮往返
+        for tc in tcs:
+            if tc["name"] in deferred_pool:
+                _activate_deferred([tc["name"]])
         all_ro = (
             parallel_readonly and len(tcs) > 1
             and all((tools.get(tc["name"]) or {}).get("read_only") for tc in tcs)

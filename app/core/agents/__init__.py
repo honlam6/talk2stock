@@ -38,6 +38,7 @@ from ..runtime import (
     verify_final_response,
 )
 from . import planner as plannermod
+from . import single_core as singlecoremod
 from .blackboard import RunBlackboard
 from .profiles import DOMAIN_PROFILES
 
@@ -54,7 +55,7 @@ _SUB_AGENT_BOILERPLATE_RE = re.compile(
     r"^(?:【[^】]{1,16}】\s*)?"
     r"(?:查询了\s*\d+\s*步但没有得到可用的数据.*"
     r"|未能通过工具获取该问题所需的系统数据.*"
-    r"|.*(?:不在(?:我的|当前)?职责范围|交由(?:其他|对应)?专员|由(?:其他|后续)步骤处理).*)$"
+    r"|.*(?:不在.{0,12}职责范围|超出.{0,10}职责范围|交由.{0,10}专员|需由.{0,10}专员(?:提供|处理|查询|负责)|由(?:其他|后续)步骤处理|属于.{0,8}域数据).*)$"
 )
 
 
@@ -258,7 +259,7 @@ _TokenBudget = ExecutionBudget
 
 def _request_token_limit(omni_cfg, is_dag=False):
     key = "max_request_tokens_dag" if is_dag else "max_request_tokens_single"
-    default = 20000 if is_dag else 12000
+    default = 36000 if is_dag else 24000
     raw = (omni_cfg or {}).get(key, default)
     try:
         return max(1000, int(raw))
@@ -342,7 +343,7 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
         ctx_parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + prior_facts_block)
     step_ctx = "\n\n".join(x for x in ctx_parts if x)
 
-    base_steps = 5 if mode == "analytics" else max(4, int(dprof.get("max_steps") or 4))
+    base_steps = 8 if mode == "analytics" else max(8, int(dprof.get("max_steps") or 8))
     max_steps = int(max_steps_override) if max_steps_override is not None else base_steps
     max_tokens = int(max_tokens_override) if max_tokens_override is not None else agentmod.DEFAULT_MAX_TOKENS
     goal = text + askmod._compound_hints(text)
@@ -435,7 +436,7 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             prior_block = bb.slice_for_step([], max_chars=2400, include_escalations=True)
             cur_dom = "sales" if str(cur.domain) == "retail" else str(cur.domain or "core")
             cur_mode = cur.mode if cur.mode in ("single", "analytics", "revision") else "single"
-            base_steps = 5 if cur_mode == "analytics" else max(4, int(_profile_for(cur_dom).get("max_steps") or 4))
+            base_steps = 8 if cur_mode == "analytics" else max(8, int(_profile_for(cur_dom).get("max_steps") or 8))
             steps_override = max(2, base_steps - used_steps)
         rem_tokens = max(1000, budget.remaining())
         span_id = trace.new_span(domain=cur.domain, mode=cur.mode, step_no=esc_count + 1, goal=text) if trace else ""
@@ -909,8 +910,9 @@ def _execute_dag_step(pstep, common):
 
         sub_goal = (
             f"{goal_text}\n"
-            f"【职责范围】你当前只负责「{pstep.get('agent') or dprof['title']}」分内工作（领域：{d}）；"
-            f"不要越界替其他专员起草或重复查询前序已提供的事实，拿到本域结果或草稿后立即 final 总结。"
+            f"【协作要求】你负责完成上述子目标（领域：{d}），结果将与其他步骤自动汇总为统一答复。"
+            f"请直接基于工具观察给出本部分完整结论，不要越界起草其他域单据或重复查询前序已提供的事实；"
+            f"严禁在回答中出现「不在我的职责范围内」「需由某某专员提供」「属于XX域数据」等内部角色边界套话。"
         )
         sticky = _sticky_for_specs(specs, mode)
         # 阴性条件前置判定：上游事实明确不满足 optional_condition 时直接跳过，
@@ -930,9 +932,9 @@ def _execute_dag_step(pstep, common):
                 "tools_count": len(specs), "tools_names": [s.name for s in specs],
                 "action_events": [], "draft_events": [], "partial_failure": None,
             }
-        max_steps = 3 if mode == "read" else min(4, max(3, int(dprof.get("max_steps") or 4)))
+        max_steps = 5 if mode == "read" else min(6, max(4, int(dprof.get("max_steps") or 5)))
         if d == "analytics" and mode == "read":
-            max_steps = 4
+            max_steps = 6
 
         budget = common.get("token_budget")
         if budget is not None and budget.exhausted():
@@ -2007,6 +2009,102 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
     native_mode = str(omni_cfg.get("native_tools") or "auto")
 
     fsm.transition(FSMState.ROUTING, "guard_passed")
+    arch = str(omni_cfg.get("architecture") or "").strip().lower()
+    if plan_override is None and not omni_cfg.get("plan_confirm") and arch == "single_core":
+        # v7 Single-Core ERP Agent：保留确定性前置修订快路径与 OOS 拒答，零 LLM 规划跳数直入单核强 Agent
+        if prev_slots:
+            rev = routermode.resolve_revision_target(text, prev_slots)
+            if rev.get("is_revision"):
+                slot = rev.get("slot") or {}
+                dom = routermode._norm_domain(slot.get("domain") or "core") or "core"
+                rev_dec = routermode.RouteDecision(
+                    mode="revision", domain=dom, domains=[dom] if dom else [],
+                    active_action_revision=bool(slot),
+                    target_slot_index=rev.get("target_slot_index"),
+                    source="fast_rule", router_ms=0,
+                )
+                rev_dec.clarification = rev.get("clarification")
+                rev_dec.revision_level = rev.get("level") or 0
+                rev_dec.target_slot = slot or None
+                trace.record_route(rev_dec.to_dict())
+                _emit({
+                    "type": "route_decision", "mode": "revision", "domain": dom,
+                    "domains": [dom] if dom else [], "source": "fast_rule",
+                    "router_ms": 0, "plan_steps": 0,
+                })
+                clar = getattr(rev_dec, "clarification", None)
+                if clar:
+                    fsm.transition(FSMState.COMPLETED, "revision_clarify")
+                    return _finish(_revision_response(
+                        True, str(clar.get("question") or "请说明要修改哪一张草稿"),
+                        copy.deepcopy(prev_slots), clarifications=[clar], data=clar,
+                        target_idx=rev_dec.target_slot_index,
+                        revision_level=getattr(rev_dec, "revision_level", 4),
+                        router_ms=0, meta_extra={"model": prof.get("model", "")},
+                    ))
+                fsm.transition(FSMState.EXECUTING, "revision_fast_path")
+                base_context = askmod._conversation_context(history) if history else ""
+                tool_ctx_rev = toolsmod.ToolContext(
+                    erp=erp, on_event=_emit, images=images,
+                    previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
+                )
+                rev_res = _run_revision(
+                    rev_dec, text, prev_slots, erp, prof, eff_perm, omni_cfg,
+                    tool_ctx_rev, base_context=base_context, router_ms=0,
+                )
+                fsm.transition(FSMState.VERIFYING, "revision_verify")
+                fsm.transition(FSMState.COMPLETED if rev_res.get("ok") else FSMState.FAILED, "revision_done")
+                return _finish(rev_res)
+
+        if routermode.is_out_of_scope(text):
+            fsm.transition(FSMState.REJECTED, "out_of_scope")
+            ans = "我只负责本系统 ERP 进销存业务（采购、销售、库存、财务对账、主数据与报表等），无法处理该超出范围的请求。"
+            trace.record_route({"mode": "out_of_scope", "source": "oos_guard", "reject_code": "OUT_OF_SCOPE"})
+            _emit({
+                "type": "guard_reject", "code": "OUT_OF_SCOPE",
+                "source": "oos_guard", "reason": ans, "latency_ms": 0,
+            })
+            return _finish({
+                "ok": True, "tool": "oos_guard", "answer": ans,
+                "data": {"refused": "OUT_OF_SCOPE"}, "route": "omni", "grounded": True,
+                "steps": [], "tokens": {"prompt": 0, "completion": 0, "estimated": False,
+                                        "prompt_static_est": 0, "prompt_dynamic_est": 0},
+                "meta": {"model": prof.get("model", ""), "omni": True,
+                         "architecture": "single_core", "mode": "out_of_scope", "router_ms": 0},
+                "drafts": [], "actions": [], "action_slots": copy.deepcopy(prev_slots),
+                "clarifications": [], "partial_failures": [], "plan": None,
+            })
+
+        trace.record_route({"mode": "single_core", "domain": "single_core", "domains": ["single_core"], "source": "single_core"})
+        _emit({
+            "type": "route_decision", "mode": "single_core", "domain": "single_core",
+            "domains": ["single_core"], "source": "single_core", "router_ms": 0, "plan_steps": 0,
+        })
+        fsm.transition(FSMState.EXECUTING, "single_core")
+        base_context = askmod._conversation_context(history) if history else ""
+        raw_login = str(getattr(eff_perm, "login", None) or "").strip()
+        req_login = getattr(erp, "user", None) if raw_login.lower() in ("", "__noauth__", "anonymous", "none") else raw_login
+        req_tid = getattr(eff_perm, "tenant_id", None)
+        try:
+            with ledgermod.tenant_scope(login=req_login, tenant_id=req_tid):
+                res = singlecoremod.run_single_core_ask(
+                    text, prof, erp, history, prev_slots, eff_perm, omni_cfg, native_mode,
+                    _emit, base_context, images, previous_draft, attachments,
+                    draft_events, action_events, fsm=fsm, trace=trace, budget=budget,
+                    dedup_fn=_dedup_drafts_and_actions, build_slots_fn=_build_action_slots,
+                )
+        except Exception as e:
+            fsm.force_terminal(FSMState.FAILED, f"unhandled:{type(e).__name__}")
+            trace.record_degradation("UNHANDLED_EXCEPTION", str(e)[:200])
+            res = {
+                "ok": False, "error_code": "INTERNAL_ERROR",
+                "message": f"单核运行异常：{str(e)[:160]}",
+                "answer": "", "steps": [], "drafts": [], "actions": [],
+                "action_slots": copy.deepcopy(prev_slots),
+                "clarifications": [], "partial_failures": [], "grounded": False,
+            }
+        return _finish(res)
+
     plan = None
     plan_usage = {}
     planner_ms = 0

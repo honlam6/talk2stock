@@ -345,6 +345,7 @@ SYSTEM_PROMPT = """你是 jshERP 进销存系统的单据录入助理。把用�
 - items[].name：只写商品名本身，不要把数量/单价混进名字（"3瓶可乐"→name是"可乐"，qty是3，unit是"瓶"）。但商品名自带的型号、规格必须完整保留（含数字编号）——数字是名字的一部分："M8螺丝"→"M8螺丝"、"6号电池"→"6号电池"、"2.5平方电线"→"2.5平方电线"、"304不锈钢管"→"304不锈钢管"、"商品17"→"商品17"、"商品200"→"商品200"，绝不能缩成"螺丝/电池/商品"，也绝不能把"商品17"里的 17 拆成单价！主数据名单里怎么写（含型号）就照抄。
 - 同一笔业务里同一商品多个规格各来N个（"4分和6分的PPR管各20根"）→ items 拆成多行，每行一个完整规格名，qty 各自 N，单价对应各自的。
 - qty / price：纯数字，不带单位不带"元"。price 是单价不是总价；若用户只说了总价，用 总价÷数量 算单价。
+  - **单位与单价对齐**：price 必须与本行 unit 口径一致；若用户数量按副单位（如「2箱」）、单价按基本单位（如「12块一瓶」），且下方主数据标注了换算率（如 1箱=12瓶），请统一换算（如 qty=2, unit="箱", price=144 或 qty=24, unit="瓶", price=12）；若主数据未标注换算率无法确认，按原话填写并设 confidence="low"，在 note 注明「数量与单价单位不一致，请确认换算」。
   - **数量缺失规则**：用户没说具体数字（如"一批"、"一点"、"拿点"、"一些"、"几箱"）时，qty 必须填 0（绝不能猜成 1），并设 confidence="low"；但"十来个"这类带明确基准数的约数可按 10 填并设 confidence="low"。
   - **单价缺失规则**：用户没提单价也没提总价时，price 必须填 0（绝不能凭常识或下方示例猜价），并设 confidence="low"。
 - unit：中文量词，如 个/瓶/箱/kg/卷/台。没说就填"个"。箱/盒这类副单位要原样保留，系统会按单位组自动折算基本数量。
@@ -381,12 +382,41 @@ def _ngrams(s):
     return {s[i:i + 2] for i in range(max(len(s) - 1, 1))} or {s}
 
 
-def _mat_label(m):
+def _mat_unit_hint(m, erp=None):
+    """多单位商品附加简明换算提示（如「1箱=12瓶」），避免录单时箱/瓶单价错配。"""
+    if erp is None or not isinstance(m, dict):
+        return ""
+    uid = m.get("unitId") or m.get("unit_id")
+    if not uid:
+        return ""
+    fn_grp = getattr(erp, "unit_group_by_id", None)
+    if not callable(fn_grp):
+        return ""
+    try:
+        grp = fn_grp(uid)
+    except Exception:
+        return ""
+    if not isinstance(grp, dict):
+        return ""
+    basic = str(grp.get("basicUnit") or m.get("unit") or "").strip()
+    other = str(grp.get("otherUnit") or "").strip()
+    try:
+        ratio = float(grp.get("ratio") or 0)
+    except (TypeError, ValueError):
+        ratio = 0
+    if basic and other and ratio > 1:
+        return f"[1{other}={ratio:g}{basic}]"
+    return ""
+
+
+def _mat_label(m, erp=None):
     """主数据名单里的商品写法：带型号的拼成「名字 型号」整串展示，
-    模型照抄后才能对上「同名不同规格」的档案。"""
+    多单位商品附带换算率提示，模型照抄后才能对上档案并避免单位/单价错配。"""
     name = str(m.get("name") or "").strip()
     model = str(m.get("model") or "").strip()
-    return f"{name} {model}" if name and model else name
+    base = f"{name} {model}" if name and model else name
+    uh = _mat_unit_hint(m, erp)
+    return f"{base}{uh}" if (base and uh) else base
 
 
 def _rank_master(names, text, top_k=12):
@@ -414,7 +444,7 @@ def _context_block(erp, text=""):
     try:
         sup = [s.get("supplier") for s in erp.suppliers("供应商")][:60]
         cus = [s.get("supplier") for s in erp.suppliers("客户")][:60]
-        mat = [_mat_label(m) for m in erp.materials()][:120]
+        mat = [_mat_label(m, erp) for m in erp.materials()][:120]
         dep = [d.get("name") for d in erp.depots()][:30]
     except Exception:
         return ""

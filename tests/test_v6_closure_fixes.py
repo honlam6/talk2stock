@@ -305,9 +305,9 @@ class TestBudgetAndStepAccounting(unittest.TestCase):
         # 首次扣除 plan_usage (600) -> 剩余 9400
         self.assertEqual(recorded[0]["max_tokens_override"], 9400)
         self.assertIsNone(recorded[0]["max_steps_override"])
-        # 二次扣除首次 3500 -> 剩余 5900；首次 steps_used=2，sales base=4 -> max(2, 4-2)=2
+        # 二次扣除首次 3500 -> 剩余 5900；首次 steps_used=2，sales base=8 -> max(2, 8-2)=6
         self.assertEqual(recorded[1]["max_tokens_override"], 5900)
-        self.assertEqual(recorded[1]["max_steps_override"], 2)
+        self.assertEqual(recorded[1]["max_steps_override"], 6)
 
 
 class TestV6LiveClosureFixes(unittest.TestCase):

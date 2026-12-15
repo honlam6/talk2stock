@@ -538,7 +538,7 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
         # 2) 请求级墙钟超时触发降级收敛
         erp = _dummy_erp()
         perm = _dummy_perm()
-        cfg = _base_omni_cfg(wall_timeout_single_s=0.18, tool_timeout_s=0.12, tool_max_retries=0)
+        cfg = _base_omni_cfg(architecture="multi_agent", wall_timeout_single_s=0.18, tool_timeout_s=0.12, tool_max_retries=0)
         slow_n = {"i": 0}
         slow_spec = mock.MagicMock(
             domain="inventory", domains=["inventory"], risk="L0", read_only=True, mutates=False,

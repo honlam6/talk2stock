@@ -204,11 +204,22 @@ def resolve(draft, erp=None):
         # 单位换算：用户单位属于该商品的单位组时，按 ratio 折算基本数量
         group = erp.unit_group_by_id(mrow.get("unitId") or mrow.get("unit_id")) if mrow else None
         unit_ok = bool(group) and erp.unit_allowed(group, unit)
-        base_qty = round(qty * erp.unit_ratio(group, unit), 6) if unit_ok else None
+        ratio = float(erp.unit_ratio(group, unit) or 1.0) if unit_ok else 1.0
+        base_qty = round(qty * ratio, 6) if unit_ok else None
         if group and not unit_ok and mrow and mrow.get("unit") and erp._norm(unit) != erp._norm(mrow.get("unit")):
             warnings.append(
                 f"「{name}」的单位组是「{group.get('name')}」，'{unit}' 不在其中，"
                 f"将按基本单位「{mrow.get('unit')}」计 {qty}，请确认")
+        # 副单位与基本单位单价错配检测（如数量按「箱」、单价却按「瓶」录入）
+        if unit_ok and ratio > 1 and price > 0 and mrow:
+            ref_key = "purchaseDecimal" if direction == "in" else "commodityDecimal"
+            ref_basic = _num(mrow.get(ref_key) or mrow.get("purchaseDecimal") or mrow.get("commodityDecimal"))
+            if ref_basic > 0 and price <= ref_basic * 2.5 and price < ref_basic * ratio * 0.45:
+                basic_u = mrow.get("unit") or (group.get("basicUnit") if isinstance(group, dict) else "") or "基本单位"
+                warnings.append(
+                    f"第{idx}行「{name}」按副单位「{unit}」（1{unit}={ratio:g}{basic_u}）录入，"
+                    f"但单价 {price:g} 元接近基本单位参考价（约 {ref_basic:g} 元/{basic_u}），"
+                    f"疑似数量按「{unit}」、单价按「{basic_u}」混算，请核对单价")
 
         row = {
             "name": name, "qty": qty, "unit": unit, "price": price, "amount": amount,
