@@ -49,3 +49,6 @@ jshERP-deploy/
 .workbuddy/
 .zcode/
 backups/
+
+# Agent 安全回收站（AGENTS.md 规定：禁止 rm，统一 mv 到此处）
+.agent_trash/

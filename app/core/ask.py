@@ -38,6 +38,9 @@ def _compound_hints(text):
 
 def _context(erp):
     """主数据名单作为 agent 的 context block，帮模型对齐系统里的真实名称。"""
+    today_str = time.strftime("%Y-%m-%d")
+    month_str = time.strftime("%Y-%m")
+    header_lines = [f"# 当前日期\n今天：{today_str}，本月：{month_str}"]
     try:
         mats = []
         for m in erp.materials()[:80]:
@@ -45,10 +48,33 @@ def _context(erp):
             mo = str(m.get("model") or "").strip()
             mats.append(f"{nm} {mo}" if nm and mo else nm)
         deps = [d.get("name") for d in erp.depots()][:20]
-        out = ("# 系统主数据参考（工具参数尽量用这里的写法，商品带型号的整串照抄）\n商品："
-               + "、".join(filter(None, mats)) + "\n仓库：" + "、".join(filter(None, deps)))
+        ref_lines = [
+            "# 系统主数据参考（工具参数尽量用这里的写法，商品带型号的整串照抄）",
+            "商品：" + "、".join(filter(None, mats)),
+            "仓库：" + "、".join(filter(None, deps)),
+        ]
+        try:
+            sups = [s.get("supplier") for s in (erp.suppliers("供应商") or [])[:15]]
+            if sups:
+                ref_lines.append("供应商：" + "、".join(filter(None, sups)))
+        except Exception:
+            pass
+        try:
+            cuss = [c.get("supplier") for c in (erp.suppliers("客户") or [])[:15]]
+            if cuss:
+                ref_lines.append("客户：" + "、".join(filter(None, cuss)))
+        except Exception:
+            pass
+        try:
+            accs = [a.get("name") for a in (erp.accounts() or [])[:10]]
+            if accs:
+                ref_lines.append("结算账户：" + "、".join(filter(None, accs)))
+        except Exception:
+            pass
+        header_lines.append("\n".join(ref_lines))
     except Exception:
-        out = ""
+        pass
+    out = "\n\n".join(header_lines)
     # 全库表结构动态注入：数据库不可达时为空串，旧工具照常可用
     try:
         brief = dbmod.schema_brief()
@@ -69,15 +95,106 @@ def _cand_label(c):
     return str(c)
 
 
+def _same_name_variants(erp, mrow):
+    """同名多规格（如同名不同型号）全部列出——禁止静默挑一个，否则库存会被张冠李戴。"""
+    try:
+        base = str((mrow or {}).get("name") or "").strip().lower()
+        if not base:
+            return []
+        return [m for m in (erp.materials() or [])
+                if str(m.get("name") or "").strip().lower() == base]
+    except Exception:
+        return []
+
+
+def _query_specified(erp, name, variants):
+    """问句里是否已经指明型号/规格（指明则只查那一个）。"""
+    q = str(name or "").strip().lower()
+    if not q:
+        return None
+    hits = []
+    for v in variants:
+        for f in ("model", "standard"):
+            val = str(v.get(f) or "").strip().lower()
+            if val and val in q:
+                hits.append(v)
+                break
+    return hits[0] if len(hits) == 1 else None
+
+
 def _stock_query(args, erp):
     name = str(args.get("material") or "").strip()
+    mid = args.get("material_id")
+    if mid not in (None, "") or (name.isdigit() and name):
+        # 显式按 ID 查（多规格消歧用）
+        try:
+            rid = int(mid if mid not in (None, "") else name)
+        except (TypeError, ValueError):
+            rid = None
+        mrow = erp.material_by_id(rid) if rid else None
+        kind = "id"
+        if not mrow:
+            return {"material": name, "found": False, "candidates": []}, \
+                f"系统里没有 ID={mid or name} 的商品档案"
+        name = str(mrow.get("name") or name)
+        return _stock_query_single({"material": name, "depot": args.get("depot")}, erp, mrow, kind)
     mrow, kind = erp.find_material(name)
     if not mrow:
+        # 问句带型号但 find_material 没命中（例如「螺丝（M8×20）」）：按「同名 + 型号」再解析一次
+        try:
+            base_hits = [m for m in (erp.materials() or [])
+                         if str(m.get("name") or "").strip().lower()
+                         and str(m.get("name") or "").strip().lower() in name.lower()]
+            picked = _query_specified(erp, name, base_hits)
+            if picked is not None:
+                return _stock_query_single(args, erp, picked, "spec")
+        except Exception:
+            pass
         cands = erp.material_candidates(name)
         labels = [_cand_label(c) for c in cands]
         return {"material": name, "found": False, "candidates": cands}, \
             f"系统里没有查到「{name}」的唯一档案" + (
                 f"，最接近的档案：{'、'.join(labels)}，请说明要哪个规格" if labels else "")
+    variants = _same_name_variants(erp, mrow)
+    if len(variants) > 1:
+        picked = _query_specified(erp, name, variants)
+        if picked is not None:
+            return _stock_query_single(args, erp, picked, "spec")
+        return _stock_query_variants(args, erp, variants)
+    return _stock_query_single(args, erp, mrow, kind)
+
+
+def _stock_query_variants(args, erp, variants):
+    """同名多规格：逐规格给出库存，绝不静默合并或只挑一个。"""
+    depot_filter = str(args.get("depot") or "").strip()
+    deps = erp.depots()
+    if depot_filter:
+        drow, _ = erp.find_depot(depot_filter)
+        deps = [drow] if drow else []
+    out, grand = [], 0.0
+    for v in variants:
+        rows, total = [], 0.0
+        for d in deps:
+            st = erp.stock(v["id"], d["id"])
+            if st is None:
+                continue
+            rows.append({"depot": d.get("name"), "stock": float(st)})
+            total += float(st)
+        grand += total
+        out.append({"id": v.get("id"), "name": v.get("name"),
+                    "model": v.get("model") or "", "standard": v.get("standard") or "",
+                    "unit": v.get("unit") or "", "by_depot": rows, "total": round(total, 2)})
+    labels = "、".join(
+        f"{(r['model'] or r['standard'] or '默认规格')}（ID {r['id']}）{r['total']:g}{r['unit']}"
+        for r in out)
+    data = {"material": out[0]["name"] if out else "", "ambiguous": True,
+            "variants": out, "total": round(grand, 2), "found": True}
+    note = (f"「{data['material']}」有 {len(out)} 个规格，请注意区分：{labels}；"
+            f"合计 {round(grand, 2):g}。要查单个规格请带型号，或用 material_id 指定。")
+    return data, note
+
+
+def _stock_query_single(args, erp, mrow, kind):
     depot_filter = str(args.get("depot") or "").strip()
     if depot_filter:
         # 仓库过滤走 find_depot（exact/模糊/双向包含），与商品匹配同口径。
@@ -108,10 +225,12 @@ def _stock_query(args, erp):
         safe_val = _safe_stock_map(erp).get(int(mrow["id"]))
     except Exception:
         safe_val = None
-    data = {"material": mrow.get("name"), "unit": unit, "by_depot": rows,
+    data = {"material": mrow.get("name"), "model": mrow.get("model") or "", "unit": unit, "by_depot": rows,
             "total": round(total, 2), "matched": kind or "exact",
             "initial": flow.get("initial"), "in_sum": flow.get("in_sum"),
             "out_sum": flow.get("out_sum")}
+    if mrow.get("standard"):
+        data["standard"] = mrow.get("standard")
     if safe_val:
         data["safe_stock"] = safe_val
     if depot_filter:
@@ -279,12 +398,19 @@ def _ops_summary(_args, erp):
     return data, tpl
 
 
-def _recent_bills(_args, erp):
-    bills = _rb(erp, limit=6)
+def _recent_bills(args, erp):
+    a = args or {}
+    try:
+        lim = max(1, min(int(a.get("limit") or 10), 30))
+    except (TypeError, ValueError):
+        lim = 10
+    status = str(a.get("status") or "").strip()
+    sub_type = str(a.get("sub_type") or "").strip()
+    bills = _rb(erp, limit=lim, status=status, sub_type=sub_type) if (status or sub_type) else _rb(erp, limit=lim)
     data = {"bills": bills, "count": len(bills)}
     if not bills:
-        return data, "系统里还没有单据。"
-    lines = "；".join(f"{b['time']} {b['type']} {b['party']} {b['total']:,.2f}元" for b in bills[:5])
+        return data, "系统里没有符合条件的单据。"
+    lines = "；".join(f"{b['time']} {b['type']} {b['party']} {b['total']:,.2f}元({b.get('status','')})" for b in bills[:5])
     return data, f"最近 {len(bills)} 张单：{lines}。"
 
 
@@ -736,12 +862,20 @@ def _conversation_context(history):
 
 
 def ask(text, erp=None, on_event=None, history=None, images=None, previous_draft=None,
-        attachments=None):
+        attachments=None, plan_override=None, previous_actions=None, previous_action=None):
     """统一 Agent 入口：模型识别意图、选工具、根据观察继续或修正。
 
     所有业务请求都经过同一个循环，不再由正则表达式抢占主入口。
     确定性统计仍作为工具复用；草稿与真实写入之间保留人工确认闸门。
     """
+    if cfgmod.omni_enabled():
+        from . import agents as agentsmod
+        return agentsmod.run_omni_ask(
+            text, erp=erp, on_event=on_event, history=history,
+            images=images, previous_draft=previous_draft, attachments=attachments,
+            plan_override=plan_override, previous_actions=previous_actions,
+            previous_action=previous_action,
+        )
     erp = erp or get_client()
     prof = cfgmod.agent_profile()
     if not prof:

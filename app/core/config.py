@@ -67,6 +67,43 @@ DEFAULTS = {
         "cover_days": 30,      # 到货后目标覆盖天数
         "lead_time_days": 7,   # 无历史采购记录时的采购周期（天）
     },
+    "omni": {
+        "enabled": False,
+        "write_levels": ["L1"],
+        "allow_l3_admin": False,
+        "allow_l3_without_auth": False,
+        "domains": [
+            "core", "purchase", "sales", "retail", "inventory",
+            "finance", "master", "report", "workflow", "system",
+        ],
+        "native_tools": "auto",      # "auto" | "on" | "off"
+        "planner": "llm",            # "llm" | "keyword"
+        "plan_confirm": False,
+        "scheduler": False,
+        "scheduler_jobs": [
+            "low_stock_restock",
+            "overdue_debt_reminder",
+            "daily_brief",
+            "monthly_reconcile",
+        ],
+        "max_tools_injected": 12,
+        "l3_batch_threshold": 5,
+        "webhooks": [],
+        "max_wave_parallel": 6,      # WP-4 M4：DAG 波次并发上限（实测网关 1-12 稳定，硬上限 12）
+        "max_request_tokens_single": 24000,   # 单域请求总 token 预算上限（Matrix B 实盘最优：规避 12k/18k 边界触发）
+        "max_request_tokens_dag": 36000,      # 跨域 DAG 请求总 token 预算上限（含规划与各子步）
+        "planner_reasoning_effort": "minimal",  # Matrix A 实盘最优：18/18 (100%) 且 P50 延迟降 41%
+        "agent_reasoning_effort": "minimal",    # Matrix A 实盘最优：压缩无谓思考 token（30% vs 72%）
+        "analytics_reasoning_effort": "medium", # 复杂自定义 SQL / 跨表分析单独给 medium 推理
+        "planner_max_tokens": 0,              # 0 表示沿用默认(1200)并按推理强度自动保底
+        "agent_max_tokens": 0,                # 0 表示沿用默认(2000)并按推理强度自动保底
+        "wall_timeout_single_s": 60,          # 单域请求总墙钟截止时间（秒）
+        "wall_timeout_dag_s": 120,            # 跨域 DAG 请求总墙钟截止时间（秒）
+        "tool_timeout_s": 25,                 # 单工具调用超时隔离（秒）
+        "tool_max_retries": 2,                # 只读工具瞬态故障最大重试次数（写工具永久为 0）
+        "circuit_failure_threshold": 3,       # 单工具连续瞬态失败熔断阈值
+        "circuit_reset_s": 30,                # 熔断器半开冷却时间（秒）
+    },
 }
 
 
@@ -422,3 +459,49 @@ def public(cfg=None):
         p["api_key"] = (key[:5] + "****" + key[-4:]) if len(key) > 12 else ("******" if key else "")
         p["has_key"] = bool(key)
     return out
+
+
+def omni_config(cfg=None):
+    """返回合并后的全能 ERP Agent 配置段。"""
+    c = cfg if cfg is not None else load()
+    base = dict(DEFAULTS["omni"])
+    raw = c.get("omni") if isinstance(c, dict) else None
+    if isinstance(raw, dict):
+        base.update(raw)
+    ev = str(env("T2S_OMNI_ENABLED", "")).strip().lower()
+    if ev in ("1", "true", "yes", "on"):
+        base["enabled"] = True
+    elif ev in ("0", "false", "no", "off"):
+        base["enabled"] = False
+    shared_eff = str(env("T2S_REASONING_EFFORT", "")).strip()
+    pe = str(env("T2S_PLANNER_REASONING_EFFORT", "")).strip() or shared_eff
+    ae = str(env("T2S_AGENT_REASONING_EFFORT", "")).strip() or shared_eff
+    ane = str(env("T2S_ANALYTICS_REASONING_EFFORT", "")).strip() or shared_eff
+    if pe:
+        base["planner_reasoning_effort"] = pe
+    if ae:
+        base["agent_reasoning_effort"] = ae
+    if ane:
+        base["analytics_reasoning_effort"] = ane
+    for env_k, cfg_k in (
+        ("T2S_PLANNER_MAX_TOKENS", "planner_max_tokens"),
+        ("T2S_AGENT_MAX_TOKENS", "agent_max_tokens"),
+        ("T2S_MAX_REQUEST_TOKENS_SINGLE", "max_request_tokens_single"),
+        ("T2S_MAX_REQUEST_TOKENS_DAG", "max_request_tokens_dag"),
+        ("T2S_OMNI_WALL_TIMEOUT_SINGLE", "wall_timeout_single_s"),
+        ("T2S_OMNI_WALL_TIMEOUT_DAG", "wall_timeout_dag_s"),
+        ("T2S_OMNI_TOOL_TIMEOUT", "tool_timeout_s"),
+        ("T2S_OMNI_TOOL_MAX_RETRIES", "tool_max_retries"),
+    ):
+        raw_v = str(env(env_k, "")).strip()
+        if raw_v:
+            try:
+                base[cfg_k] = int(raw_v)
+            except ValueError:
+                pass
+    return base
+
+
+def omni_enabled(cfg=None):
+    """是否开启全能 ERP Agent 主循环（默认 False，保持向后兼容）。"""
+    return bool(omni_config(cfg).get("enabled"))

@@ -635,6 +635,11 @@ def api_commit_batch(_q, body):
                 erp.invalidate("")
             except Exception:
                 pass
+            try:
+                from core import events as eventsmod
+                eventsmod.emit("bill.committed", {"number": res.get("number", ""), "biz": d.get("biz", ""), "operator": operator})
+            except Exception:
+                pass
         if not res.get("ok") and not res.get("message"):
             res["message"] = "写入失败，请检查数据后重试"
         results.append({"index": i, "ok": bool(res.get("ok")),
@@ -955,6 +960,11 @@ def api_commit(_q, body):
             _erp_operator_log(erp, operator, d, res)
         except Exception:
             pass
+        try:
+            from core import events as eventsmod
+            eventsmod.emit("bill.committed", {"number": res.get("number", ""), "biz": d.get("biz", ""), "operator": operator})
+        except Exception:
+            pass
     # 写库后主数据/单据可能变了，清缓存让下次预览和看板拿到最新
     try:
         erp.invalidate("")
@@ -1074,7 +1084,8 @@ def api_ask(_q, body):
     erp = _erp()
     from core import ask as askmod
     return askmod.ask(text, erp, history=body.get("history"),
-                      images=body.get("images"), previous_draft=body.get("draft"))
+                      images=body.get("images"), previous_draft=body.get("draft"),
+                      plan_override=body.get("plan_override"))
 
 
 def api_alerts(_q, _body):
@@ -1343,9 +1354,438 @@ def api_upload(q, body):
             pass
 
 
+# --------------------------------------------------------------------------
+# Omni v5 新增接口（/api/v2/*）
+# --------------------------------------------------------------------------
+def api_v2_omni_status(_q, _body):
+    from core import perms as permsmod
+    from core import tools as toolsmod
+    toolsmod.ensure_loaded()
+    cfg = cfgmod.omni_config()
+    pctx = permsmod.resolve_permissions()
+    return {
+        "ok": True,
+        "omni": cfg,
+        "tool_count": len(toolsmod.REGISTRY.all_specs()),
+        "permissions": pctx.to_dict(),
+    }
+
+
+def api_v2_tools(q, _body):
+    from core import perms as permsmod
+    from core import tools as toolsmod
+    toolsmod.ensure_loaded()
+    cfg = cfgmod.omni_config()
+    pctx = permsmod.resolve_permissions()
+    dom = ((q.get("domain") or [""])[0] or "").strip()
+    specs = toolsmod.REGISTRY.all_specs()
+    items = []
+    for sp in specs:
+        if dom and sp.domain != dom:
+            continue
+        allowed, reason = permsmod.check_tool_allowed(sp, perm_ctx=pctx, omni_cfg=cfg)
+        items.append({
+            "name": sp.name, "domain": sp.domain, "desc": sp.desc,
+            "risk": sp.risk, "read_only": sp.read_only, "core": sp.core,
+            "allowed": allowed, "reason": reason,
+        })
+    return {"ok": True, "count": len(items), "tools": items}
+
+
+def api_v2_action_resolve(_q, body):
+    from core import actions as actmod
+    from core import perms as permsmod
+    kind = str(body.get("kind") or "").strip()
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
+    if not kind:
+        return {"ok": False, "message": "缺少 action kind"}
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    action = actmod.resolve_action(kind, payload, erp=erp)
+    return actmod.prepare_action(
+        action,
+        meta={"source": str(body.get("source") or "api_v2"), "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+
+
+def api_v2_action_commit(_q, body):
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core import scheduler as schedmod
+    action = body.get("action") or body.get("action_draft")
+    token = str(body.get("confirm_token") or "").strip()
+    confirm_code = str(body.get("confirm_code") or "").strip()
+    task_id = str(body.get("task_id") or "").strip()
+    if not isinstance(action, dict) or not action.get("kind"):
+        return {"ok": False, "message": "缺少有效 action_draft"}
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    res = actmod.execute_action(
+        token, action, erp=erp, confirm_code=confirm_code,
+        source=str(body.get("source") or "api_v2"),
+        raw_text=str(body.get("raw_text") or ""),
+        operator=str(body.get("_operator") or body.get("operator") or cfgmod.current_username() or ""),
+        role=cfgmod.current_role() or ("admin" if not cfgmod.current_request_user() else "member"),
+        perm_ctx=pctx,
+    )
+    if res.get("ok") and task_id:
+        try:
+            schedmod.mark_status(task_id, "committed", res)
+        except Exception:
+            pass
+    return res
+
+
+# --------------------------------------------------------------------------
+# Omni v6 · WP-5 U1：零信任补丁 /api/v2/action/patch 与真行级合并 /api/v2/action/refresh
+# --------------------------------------------------------------------------
+_V2_DROP_KEYS = ("confirm_token", "before", "before_hash", "risk", "confirm_code", "diff",
+                 "dedupe_hits", "ops")
+
+
+def _v2_clean_draft(action):
+    """零信任：剥离客户端可伪造 / 不该回传的服务端字段（risk/before/confirm_* 一律重算）。"""
+    if not isinstance(action, dict):
+        return {}
+    out = dict(action)
+    for k in _V2_DROP_KEYS:
+        out.pop(k, None)
+    return out
+
+
+def _v2_rebuild_payload(draft):
+    """refresh 用：按 kind 重建可重解析的 payload（保留 ops 行级编辑意图）。"""
+    kind = str((draft or {}).get("kind") or "")
+    src = dict((draft or {}).get("payload") or {})
+    target = dict((draft or {}).get("target") or {})
+    ops = (draft or {}).get("ops") if isinstance((draft or {}).get("ops"), dict) else {}
+    reason_top = (draft or {}).get("reason")
+    if kind.endswith(".update") and (ops.get("header_ops") or ops.get("item_ops")):
+        payload = {}
+        for k in ("number", "numbers", "bill_no", "id", "ids", "entity", "name"):
+            v = src.get(k) if src.get(k) not in (None, "") else target.get(k)
+            if v not in (None, ""):
+                payload[k] = v
+        if ops.get("header_ops"):
+            payload["header_ops"] = ops["header_ops"]
+        if ops.get("item_ops"):
+            payload["item_ops"] = ops["item_ops"]
+        reason = src.get("reason") or reason_top
+        if reason:
+            payload["reason"] = reason
+        return payload
+    if reason_top and not src.get("reason"):
+        # 流转类（audit/unaudit/void/order.close）reason 可能在草稿顶层，补回 payload，
+        # 否则 Clarification Gate 会误判缺 reason（WP-6 静态审计发现）。
+        src = dict(src)
+        src["reason"] = reason_top
+    return src
+
+
+def api_v2_action_patch(_q, body):
+    """零信任补丁：丢弃客户端 before/risk/confirm_code/diff，L2/L3 必现查 live_before 重算后重签。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core.actions.base import is_clarification
+
+    action = body.get("action") or body.get("action_draft")
+    edits = body.get("edits") if isinstance(body.get("edits"), dict) else {}
+    if not isinstance(action, dict) or not action.get("kind"):
+        return {"ok": False, "message": "缺少有效 action_draft"}
+    if not edits:
+        return {"ok": False, "message": "缺少 edits（没有可提交的改动）"}
+    erp = _erp()
+    draft = _v2_clean_draft(action)
+    try:
+        patched = actmod.patch_action(draft, edits, erp=erp)
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc)}
+    if is_clarification(patched):
+        return {"ok": True, "status": "needs_clarification", "clarification": patched,
+                "action": None, "confirm_token": ""}
+    risk = str(patched.get("risk") or "L1").upper()
+    pctx = permsmod.resolve_permissions(erp=erp, force=risk in ("L2", "L3"))
+    prep = actmod.prepare_action(
+        patched,
+        meta={"source": str(body.get("source") or "action_patch"),
+              "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+    if not prep.get("ok"):
+        return {"ok": False, "message": prep.get("message") or "补丁校验失败",
+                "errors": prep.get("errors") or [], "action": patched}
+    return {"ok": True, "status": "patched", "action": prep["action"],
+            "confirm_token": prep["confirm_token"],
+            "diff_from_prev": patched.get("diff_from_prev") or [],
+            "risk": prep["action"].get("risk")}
+
+
+def api_v2_action_refresh(_q, body):
+    """恢复历史 / 乐观锁冲突：真行级合并（无重叠自动合并、同行冲突三方对照、失效标 obsolete）。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core.actions.base import is_clarification
+    from core.actions.workflow import fetch_live_before
+
+    action = body.get("action") or body.get("action_draft")
+    if not isinstance(action, dict) or not action.get("kind"):
+        return {"ok": False, "message": "缺少有效 action_draft"}
+    erp = _erp()
+    draft = dict(action)
+    draft.pop("confirm_token", None)          # 令牌永不由客户端回传
+    kind = str(draft.get("kind") or "")
+    ops = draft.get("ops") if isinstance(draft.get("ops"), dict) else {}
+    has_ops = bool(ops.get("header_ops") or ops.get("item_ops"))
+
+    live = None
+    if has_ops:
+        # 行级合并必须用「表头 + 明细」的完整现况；fetch_live_before 的薄快照缺 items，
+        # 会把「明细全部被删」误判（WP-6 静态审计发现）。
+        try:
+            from core.actions.resolver import resolve_bill_target
+            num = (draft.get("target") or {}).get("number") or (draft.get("payload") or {}).get("number")
+            tt = "financial" if kind.startswith("finance.") else "bill"
+            res = resolve_bill_target(tt, str(num or ""), erp=erp) if num else {}
+            detail = res.get("detail") if isinstance(res, dict) and res.get("status") == "ok" else None
+            if detail and detail.get("head"):
+                live = {"head": detail["head"], "items": [r for r in (detail.get("items") or []) if isinstance(r, dict)]}
+        except Exception:
+            live = None
+        if live is None:
+            try:
+                live = fetch_live_before(draft, erp)
+            except Exception:
+                live = None
+        if live is None:
+            return {"ok": False, "obsolete": True, "merge_status": "obsolete",
+                    "message": "无法现查 ERP 当前状态，目标可能已被删除或已审核"}
+        merge = actmod.merge_concurrent_ops(draft, live)
+        if merge.get("obsolete"):
+            return {"ok": False, "obsolete": True, "merge_status": "obsolete",
+                    "message": merge.get("message") or "目标单据已失效",
+                    "concurrent_diff": merge.get("concurrent_diff") or []}
+        if merge.get("merge_status") == "conflict_requires_choice":
+            return {"ok": True, "merge_status": "conflict_requires_choice",
+                    "conflicts": merge.get("conflicts") or [],
+                    "concurrent_diff": merge.get("concurrent_diff") or [],
+                    "your_diff": merge.get("your_diff") or [],
+                    "message": merge.get("message") or "",
+                    "action": None, "confirm_token": ""}
+    else:
+        merge = None
+
+    payload = _v2_rebuild_payload(draft)
+    new_act = actmod.resolve_action(kind, payload, erp=erp)
+    if is_clarification(new_act):
+        return {"ok": True, "status": "needs_clarification", "clarification": new_act,
+                "action": None, "confirm_token": ""}
+    risk = str(new_act.get("risk") or "L1").upper()
+    pctx = permsmod.resolve_permissions(erp=erp, force=risk in ("L2", "L3"))
+    prep = actmod.prepare_action(
+        new_act,
+        meta={"source": str(body.get("source") or "action_refresh"),
+              "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+    if not prep.get("ok"):
+        return {"ok": False, "message": prep.get("message") or "刷新校验失败",
+                "errors": prep.get("errors") or [], "action": new_act}
+    return {"ok": True, "status": "refreshed",
+            "merge_status": (merge or {}).get("merge_status") or "no_concurrent_change",
+            "concurrent_diff": (merge or {}).get("concurrent_diff") or [],
+            "your_diff": (merge or {}).get("your_diff") or [],
+            "merged": (merge or {}).get("merged"),
+            "action": prep["action"], "confirm_token": prep["confirm_token"]}
+
+
+def api_v2_tasks(q, _body):
+    from core import scheduler as schedmod
+    status = ((q.get("status") or ["pending"])[0] or "pending").strip()
+    return {"ok": True, "tasks": schedmod.list_pending(status=status), "jobs": list(schedmod.JOBS.keys())}
+
+
+def api_v2_tasks_run(_q, body):
+    from core import scheduler as schedmod
+    if cfgmod.current_role() != "admin":
+        return {"ok": False, "need_admin": True, "message": "仅管理员可手动触发巡检任务"}
+    job_id = str(body.get("job_id") or "").strip()
+    return schedmod.run_job_now(job_id, erp=_erp())
+
+
+def api_v2_tasks_dismiss(_q, body):
+    from core import scheduler as schedmod
+    task_id = str(body.get("task_id") or "").strip()
+    hit = schedmod.mark_status(task_id, "dismissed")
+    if not hit:
+        return {"ok": False, "message": "未找到该待确认任务"}
+    return {"ok": True, "task": hit}
+
+
+def api_v2_tasks_refresh(_q, body):
+    """刷新待确认任务：按当前请求者权限重算 ActionDraft、比对 diff 并现场签发新令牌。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    from core import scheduler as schedmod
+    from core.actions.base import compute_diff
+
+    task_id = str(body.get("task_id") or "").strip()
+    if not task_id:
+        return {"ok": False, "message": "缺少 task_id"}
+    item = schedmod.get_item(task_id)
+    if not item:
+        return {"ok": False, "message": "未找到该待确认任务"}
+    if item.get("status") != "pending":
+        return {"ok": False, "message": f"任务当前状态为 {item.get('status')}，无法刷新执行"}
+
+    old_draft = item.get("action_draft") or {}
+    kind = str(old_draft.get("kind") or "").strip()
+    if not kind:
+        return {"ok": False, "message": "任务缺少有效 action_draft.kind"}
+
+    re_payload = dict(old_draft.get("payload") or {})
+    if kind.endswith(".update") and "changes" not in re_payload:
+        re_payload["changes"] = {d["field"]: d["after"] for d in (old_draft.get("diff") or []) if isinstance(d, dict) and d.get("field")}
+    if "reason" not in re_payload and old_draft.get("reason"):
+        re_payload["reason"] = old_draft["reason"]
+    if kind == "finance.update" and "number" not in re_payload and re_payload.get("bill_no"):
+        re_payload["number"] = re_payload["bill_no"]
+    override = body.get("payload_override")
+    if isinstance(override, dict) and override:
+        # U4：任务中心微调草稿；零信任——一律丢弃客户端伪造的 before/risk/confirm_code/diff/令牌
+        for k, v in override.items():
+            if k in _V2_DROP_KEYS or k == "confirm_token":
+                continue
+            re_payload[k] = v
+
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    new_act = actmod.resolve_action(kind, re_payload, erp=erp)
+    prep = actmod.prepare_action(
+        new_act,
+        meta={"source": f"tasks_refresh:{task_id}", "operator": cfgmod.current_username() or ""},
+        perm_ctx=pctx,
+    )
+    if not prep.get("ok"):
+        return {
+            "ok": False,
+            "message": prep.get("message") or "刷新任务校验失败",
+            "errors": prep.get("errors") or [],
+            "task": item,
+        }
+
+    refreshed = prep["action"]
+    changed = []
+    for d in compute_diff(old_draft.get("payload") or {}, refreshed.get("payload") or {}):
+        changed.append(d)
+    if (old_draft.get("before") or {}) != (refreshed.get("before") or {}):
+        for d in compute_diff(old_draft.get("before") or {}, refreshed.get("before") or {}):
+            changed.append({"field": f"before.{d['field']}", "before": d["before"], "after": d["after"]})
+    if old_draft.get("summary") != refreshed.get("summary"):
+        changed.append({"field": "summary", "before": old_draft.get("summary"), "after": refreshed.get("summary")})
+    if (old_draft.get("warnings") or []) != (refreshed.get("warnings") or []):
+        changed.append({"field": "warnings", "before": old_draft.get("warnings") or [], "after": refreshed.get("warnings") or []})
+
+    updated = schedmod.update_item(
+        task_id,
+        action_draft=refreshed,
+        confirm_token=prep["confirm_token"],
+        risk=refreshed.get("risk", item.get("risk", "L1")),
+        title=refreshed.get("summary") or item.get("title"),
+    )
+    return {
+        "ok": True,
+        "task": updated or item,
+        "confirm_token": prep["confirm_token"],
+        "changed": changed,
+    }
+
+
+def api_v2_events(q, _body):
+    from core import events as eventsmod
+    limit = 30
+    try:
+        limit = min(max(int((q.get("limit") or ["30"])[0]), 1), 100)
+    except (TypeError, ValueError):
+        limit = 30
+    notifs = []
+    npath = os.path.join(cfgmod.data_dir(), "notifications.jsonl")
+    try:
+        with open(npath, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        for ln in reversed(lines[-limit:]):
+            try:
+                notifs.append(json.loads(ln))
+            except Exception:
+                continue
+    except OSError:
+        pass
+    return {"ok": True, "events": eventsmod.recent_events(limit), "notifications": notifs}
+
+
+_VALID_OMNI_DOMAINS = {
+    "core", "purchase", "sales", "retail", "inventory",
+    "finance", "master", "report", "workflow", "system",
+}
+
+
+def api_config_omni(_q, body):
+    """管理员更新 Omni v5 功能开关（含 L4 硬拒与参数白名单校验）。"""
+    if cfgmod.current_role() != "admin":
+        return {"ok": False, "need_admin": True, "message": "仅管理员可修改 Omni 配置"}
+    raw = body.get("omni") if isinstance(body.get("omni"), dict) else body
+    if not isinstance(raw, dict):
+        return {"ok": False, "message": "无效配置载荷"}
+    clean = {}
+    if "enabled" in raw:
+        clean["enabled"] = bool(raw["enabled"])
+    if "allow_l3_admin" in raw:
+        clean["allow_l3_admin"] = bool(raw["allow_l3_admin"])
+    if "scheduler" in raw:
+        clean["scheduler"] = bool(raw["scheduler"])
+    if "scheduler_jobs" in raw and isinstance(raw["scheduler_jobs"], list):
+        from core import scheduler as schedmod
+        valid_jobs = set(schedmod.JOBS.keys())
+        clean["scheduler_jobs"] = [str(j).strip() for j in raw["scheduler_jobs"] if str(j).strip() in valid_jobs]
+    if "native_tools" in raw:
+        nt = str(raw["native_tools"] or "auto").strip().lower()
+        clean["native_tools"] = nt if nt in ("auto", "on", "off") else "auto"
+    if "planner" in raw:
+        pm = str(raw["planner"] or "llm").strip().lower()
+        clean["planner"] = pm if pm in ("llm", "keyword") else "llm"
+    if "plan_confirm" in raw:
+        clean["plan_confirm"] = bool(raw["plan_confirm"])
+    if "max_tools_injected" in raw:
+        try:
+            clean["max_tools_injected"] = min(max(int(raw["max_tools_injected"]), 8), 32)
+        except (TypeError, ValueError):
+            pass
+    if "write_levels" in raw and isinstance(raw["write_levels"], list):
+        lvls = [str(x).upper().strip() for x in raw["write_levels"] if str(x).strip()]
+        if "L4" in lvls:
+            return {"ok": False, "message": "L4 高危系统操作永久禁止开放"}
+        clean["write_levels"] = [x for x in lvls if x in ("L1", "L2")]
+    if "domains" in raw and isinstance(raw["domains"], list):
+        clean["domains"] = [str(d).strip() for d in raw["domains"] if str(d).strip() in _VALID_OMNI_DOMAINS]
+    if "webhooks" in raw and isinstance(raw["webhooks"], list):
+        clean["webhooks"] = [
+            str(u).strip() for u in raw["webhooks"]
+            if isinstance(u, str) and u.strip().startswith(("http://", "https://"))
+        ][:10]
+    cfg = cfgmod.update_section("omni", clean)
+    if clean.get("scheduler"):
+        try:
+            from core import scheduler as schedmod
+            schedmod.start_background_scheduler()
+        except Exception:
+            pass
+    return {"ok": True, "omni": cfgmod.omni_config(cfg)}
+
+
 ROUTES = {
     ("GET", "/api/config"): api_config_get,
     ("POST", "/api/config/erp"): api_config_erp,
+    ("POST", "/api/config/omni"): api_config_omni,
     ("GET", "/api/config/llm"): api_llm_get,
     ("POST", "/api/config/llm"): api_llm_post,
     ("DELETE", "/api/config/llm"): api_llm_delete,
@@ -1383,6 +1823,17 @@ ROUTES = {
     ("POST", "/api/sheet/transform"): api_sheet_transform,
     ("POST", "/api/sheet/repair"): api_sheet_repair,
     ("POST", "/api/sheet/resolve"): api_sheet_resolve,
+    ("GET", "/api/v2/omni/status"): api_v2_omni_status,
+    ("GET", "/api/v2/tools"): api_v2_tools,
+    ("POST", "/api/v2/action/resolve"): api_v2_action_resolve,
+    ("POST", "/api/v2/action/commit"): api_v2_action_commit,
+    ("POST", "/api/v2/action/patch"): api_v2_action_patch,
+    ("POST", "/api/v2/action/refresh"): api_v2_action_refresh,
+    ("GET", "/api/v2/tasks"): api_v2_tasks,
+    ("POST", "/api/v2/tasks/run"): api_v2_tasks_run,
+    ("POST", "/api/v2/tasks/dismiss"): api_v2_tasks_dismiss,
+    ("POST", "/api/v2/tasks/refresh"): api_v2_tasks_refresh,
+    ("GET", "/api/v2/events"): api_v2_events,
 }
 
 # multipart/form-data 路由：_handle 里单独解析，字段字典经 body["_multipart"] 传入
@@ -1559,7 +2010,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             from core import ask as askmod
             r = askmod.ask(text, _erp(), on_event=ev, history=body.get("history"),
-                           images=body.get("images"), previous_draft=body.get("draft"))
+                           images=body.get("images"), previous_draft=body.get("draft"),
+                           plan_override=body.get("plan_override"))
             ev({"type": "done", "result": r})
         except Exception as e:
             sys.stderr.write(traceback.format_exc())
@@ -1725,6 +2177,19 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._diagnose_stream(body)
                 return
+            if method == "GET" and path.startswith("/api/v2/exports/"):
+                from core import export as exportmod
+                fname = urllib.parse.unquote(path[len("/api/v2/exports/"):])
+                full = exportmod.safe_export_path(fname)
+                if not full or not os.path.isfile(full):
+                    self._json({"ok": False, "message": "导出文件不存在或文件名非法"}, 404)
+                    return
+                with open(full, "rb") as f:
+                    data = f.read()
+                ctype = ("text/csv; charset=utf-8" if full.endswith(".csv")
+                         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self._send(200, data, ctype, extra={"Content-Disposition": f'attachment; filename="{os.path.basename(full)}"'})
+                return
             fn = ROUTES.get((method, path))
             if not fn:
                 self._json({"ok": False, "message": "接口不存在：%s %s" % (method, path)}, 404)
@@ -1815,6 +2280,8 @@ class Handler(BaseHTTPRequestHandler):
             self._static("ask.html")
         elif path in ("/dashboard", "/dashboard.html", "/board"):
             self._static("dashboard.html")
+        elif path in ("/tasks", "/tasks.html"):
+            self._static("tasks.html")
         elif path == "/style.css":
             self._static("style.css")
         elif path == "/favicon.ico":
@@ -1845,6 +2312,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     os.makedirs(WEB_DIR, exist_ok=True)
+    try:
+        from core import scheduler as schedmod
+        schedmod.start_background_scheduler()
+    except Exception:
+        pass
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     httpd.daemon_threads = True
     cfg = cfgmod.load()

@@ -17,6 +17,10 @@ core.billcheck.parse_and_check()（与线上 /api/parse 完全同路径，含校
 模型口径：hy4。
 """
 import argparse
+
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from model_label import model_label as _model_label
 import json
 import os
 import statistics
@@ -130,7 +134,7 @@ def main():
 
     n = len(results)
     passed = [r for r in results if r["ok"]]
-    summary = {"corpus_version": "billcheck-v1-20261116", "model": "hy4", "n": n,
+    summary = {"corpus_version": "billcheck-v1-20261116", "model": _model_label(), "n": n,
                "acc": round(len(passed) / n, 4) if n else 0,
                "latency_avg_s": round(statistics.mean([r["latency_s"] for r in results]), 2) if results else 0,
                "tokens_avg": round(statistics.mean([r["tokens"] for r in results])) if results else 0}
@@ -142,7 +146,7 @@ def main():
               ensure_ascii=False, indent=1)
     with open(os.path.join(RESULTS_DIR, f"billcheck_{stamp}{tag}.md"), "w", encoding="utf-8") as f:
         f.write(f"# 录单校验 agent 评测 {stamp}{tag}\n\n"
-                f"- 语料：billcheck-v1-20261116（{n} 条）· 模型：hy4 · 耗时 {round(time.time()-t0)}s\n"
+                f"- 语料：billcheck-v1-20261116（{n} 条）· 模型：{_model_label()} · 耗时 {round(time.time()-t0)}s\n"
                 f"- **通过率：{summary['acc']*100:.1f}%** · 延迟均值 {summary['latency_avg_s']}s · token 均值 {summary['tokens_avg']}\n\n"
                 f"## 未通过\n\n")
         for r in results:

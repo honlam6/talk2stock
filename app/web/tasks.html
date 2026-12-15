@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f4f1e8">
+<title>任务中心 · Talk2Stock</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap" style="max-width:940px">
+  <div id="ph"></div>
+
+  <div class="card">
+    <h2><span class="bar"></span>待确认队列与巡检调度
+      <span class="flex-1"></span>
+      <span id="omniStat" class="hint">加载中…</span>
+    </h2>
+    <div class="row-btns" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <button class="btn btn-sm btn-primary" data-status="pending">待确认</button>
+      <button class="btn btn-sm btn-ghost" data-status="committed">已执行</button>
+      <button class="btn btn-sm btn-ghost" data-status="dismissed">已驳回</button>
+      <button class="btn btn-sm btn-ghost" data-status="expired">已过期</button>
+      <button class="btn btn-sm btn-ghost" data-status="all">全部</button>
+      <span class="flex-1"></span>
+      <div id="jobBtns" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+    </div>
+    <div id="taskList"><div class="muted">正在加载任务队列…</div></div>
+  </div>
+
+  <div class="card">
+    <h2><span class="bar"></span>事件流水与通知
+      <span class="flex-1"></span>
+      <button class="btn btn-sm btn-ghost" id="refreshBtn">刷新</button>
+    </h2>
+    <div id="eventList" class="hint">加载中…</div>
+  </div>
+
+  <div class="foot-note">Talk2Stock Omni ERP Agent v5 ｜ 巡检任务绝不自动落库，全部写入须人工确认</div>
+</div>
+
+<script src="/common.js"></script>
+<script src="/action_editor_core.js"></script>
+<script src="/action_editor.js"></script>
+<script>
+shell('/tasks');
+$('#ph').innerHTML = pageHead('TASKS', '任务中心', '主动巡检队列 · 待确认操作 · 事件与通知');
+
+let curStatus = 'pending';
+let isAdmin = false;
+
+const JOB_LABELS = {
+  low_stock_restock: '安全库存补货巡检',
+  overdue_debt_reminder: '逾期账款预警',
+  daily_brief: '每日经营简报',
+  monthly_reconcile: '月度资金核对',
+};
+
+function renderDiff(diffs) {
+  if (!diffs || !diffs.length) return '';
+  const rows = diffs.map(d =>
+    `<tr><td><code>${esc(d.field)}</code></td><td>${esc(String(d.before ?? ''))}</td><td><b>${esc(String(d.after ?? ''))}</b></td></tr>`
+  ).join('');
+  return `<table class="tbl" style="margin:8px 0;font-size:12px"><thead><tr><th>字段</th><th>变更前</th><th>变更后</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderTasks(tasks) {
+  const box = $('#taskList');
+  if (!tasks || !tasks.length) {
+    box.innerHTML = `<div class="empty"><div class="e-t">当前「${esc(curStatus)}」状态没有任务</div><div class="e-d">管理员可点击右上「手动巡检」生成补货或预警任务。</div></div>`;
+    return;
+  }
+  box.innerHTML = '';
+  tasks.forEach(t => {
+    const a = t.action_draft || {};
+    const risk = String(t.risk || a.risk || 'L1').toUpperCase();
+    const card = document.createElement('div');
+    card.className = 'prof-item';
+    card.style.flexDirection = 'column';
+    card.style.alignItems = 'stretch';
+    card.style.gap = '8px';
+
+    const head = document.createElement('div');
+    head.style.display = 'flex';
+    head.style.alignItems = 'center';
+    head.style.gap = '8px';
+    head.innerHTML = `<span class="tag">${esc(risk)}</span><strong>${esc(t.title || a.title || a.kind || '任务')}</strong>`
+      + `<span class="hint" style="margin-left:auto">${esc(t.source || '')} · ${esc(t.ts || '')} · 状态: ${esc(t.status || '')}</span>`;
+    card.appendChild(head);
+
+    if (a.summary) {
+      const s = document.createElement('div');
+      s.className = 'dt';
+      s.textContent = a.summary;
+      card.appendChild(s);
+    }
+    if (a.diff && a.diff.length) {
+      const d = document.createElement('div');
+      d.innerHTML = renderDiff(a.diff);
+      card.appendChild(d);
+    }
+    if (a.reverse_hint) {
+      const rh = document.createElement('div');
+      rh.style.fontSize = '12px';
+      rh.style.color = risk === 'L3' ? '#b91c1c' : '#6b7280';
+      rh.textContent = '回退说明：' + a.reverse_hint;
+      card.appendChild(rh);
+    }
+    if (t.status === 'pending') {
+      const bar = document.createElement('div');
+      bar.className = 'row-btns';
+      bar.style.marginTop = '4px';
+      let codeInput = null;
+      if (risk === 'L3') {
+        codeInput = document.createElement('input');
+        codeInput.type = 'text';
+        codeInput.placeholder = a.confirm_code ? ('输入 ' + a.confirm_code + ' 确认') : '输入确认码';
+        codeInput.style.maxWidth = '180px';
+        bar.appendChild(codeInput);
+      }
+      const diffBox = document.createElement('div');
+      diffBox.style.display = 'none';
+      const okBtn = document.createElement('button');
+      okBtn.className = 'btn btn-sm btn-primary';
+      okBtn.textContent = '确认执行 (' + risk + ')';
+      let refreshedState = null;
+      okBtn.onclick = async () => {
+        okBtn.disabled = true;
+        try {
+          if (!refreshedState) {
+            const rf = await api('/api/v2/tasks/refresh', {
+              method: 'POST',
+              body: { task_id: t.task_id },
+            });
+            if (!rf || !rf.ok) throw new Error((rf && rf.message) || '刷新任务失败');
+            const newDraft = (rf.task && rf.task.action_draft) || a;
+            const newRisk = String(newDraft.risk || risk).toUpperCase();
+            if (newRisk === 'L3' && !codeInput) {
+              codeInput = document.createElement('input');
+              codeInput.type = 'text';
+              codeInput.placeholder = newDraft.confirm_code ? ('输入 ' + newDraft.confirm_code + ' 确认') : '输入确认码';
+              codeInput.style.maxWidth = '180px';
+              bar.insertBefore(codeInput, okBtn);
+            }
+            refreshedState = { action: newDraft, token: rf.confirm_token || '' };
+            if (rf.changed && rf.changed.length) {
+              diffBox.style.display = 'block';
+              diffBox.innerHTML = '<div class="hint" style="color:#b45309;margin:6px 0 4px">⚠ 刷新后发现以下字段已变化，请核对后再次点击确认：</div>' + renderDiff(rf.changed);
+              okBtn.textContent = '确认变更并执行 (' + newRisk + ')';
+              okBtn.disabled = false;
+              return;
+            }
+          }
+          const r = await api('/api/v2/action/commit', {
+            method: 'POST',
+            body: {
+              action: refreshedState.action,
+              confirm_token: refreshedState.token,
+              confirm_code: codeInput ? codeInput.value.trim() : '',
+              task_id: t.task_id,
+              source: 'tasks_ui',
+            },
+          });
+          if (!r || !r.ok) throw new Error((r && r.message) || '执行失败');
+          toast('任务已执行成功', 'ok');
+          await loadAll();
+        } catch (e) {
+          refreshedState = null;
+          okBtn.disabled = false;
+          toast(e.message || '执行失败', 'bad');
+        }
+      };
+      const disBtn = document.createElement('button');
+      disBtn.className = 'btn btn-sm btn-ghost';
+      disBtn.textContent = '驳回';
+      disBtn.onclick = async () => {
+        try {
+          const r = await api('/api/v2/tasks/dismiss', { method: 'POST', body: { task_id: t.task_id } });
+          if (!r || !r.ok) throw new Error((r && r.message) || '驳回失败');
+          toast('已驳回', 'ok');
+          await loadAll();
+        } catch (e) { toast(e.message, 'bad'); }
+      };
+      // U4：编辑草稿（微调后以 payload_override 重新签发；风控升 L3 时动态出现确认码）
+      const editBtn = document.createElement('button');
+      editBtn.className = 'btn btn-sm btn-ghost';
+      editBtn.textContent = '编辑草稿';
+      editBtn.setAttribute('aria-label', '编辑该任务的草稿');
+      const host = document.createElement('div');
+      host.className = 'ae-host';
+      host.hidden = true;
+      let ed = null;
+      editBtn.onclick = () => {
+        if (ed) {
+          host.hidden = !host.hidden;
+          editBtn.textContent = host.hidden ? '编辑草稿' : '收起编辑';
+          return;
+        }
+        if (!(a.kind && window.ActionEditorCore && ActionEditorCore.ACTION_KINDS.indexOf(a.kind) >= 0)) {
+          toast('该任务草稿类型暂不支持可视化编辑', 'warn');
+          return;
+        }
+        host.hidden = false;
+        editBtn.textContent = '收起编辑';
+        ed = ActionEditor.mount(host, {
+          slots: [{slot_index: 0, kind: a.kind, domain: a.domain || '', status: 'draft', action_draft: a}],
+          onPatch: req => api('/api/v2/tasks/refresh', {
+            method: 'POST', body: {task_id: t.task_id, payload_override: req.edits},
+          }).then(rf => {
+            if (!rf || !rf.ok) return {ok: false, message: (rf && rf.message) || '刷新任务失败'};
+            const nd = (rf.task && rf.task.action_draft) || a;
+            if (rf.changed && rf.changed.length) toast('已按修改重新签发，' + rf.changed.length + ' 项有变化', 'warn');
+            return {ok: true, status: 'patched', action: nd, confirm_token: rf.confirm_token || ''};
+          }),
+          onRefresh: req => api('/api/v2/tasks/refresh', {method: 'POST', body: {task_id: t.task_id}}).then(rf => {
+            if (!rf || !rf.ok) return {ok: false, message: (rf && rf.message) || '刷新任务失败'};
+            return {ok: true, merge_status: 'no_concurrent_change',
+                    action: (rf.task && rf.task.action_draft) || a, confirm_token: rf.confirm_token || ''};
+          }),
+          onCommit: req => api('/api/v2/action/commit', {
+            method: 'POST',
+            body: {action: req.action, confirm_token: req.confirm_token, confirm_code: req.confirm_code,
+                   task_id: t.task_id, source: 'tasks_ui'},
+          }).then(r => {
+            if (r && r.ok) { toast('任务已执行成功', 'ok'); setTimeout(() => loadAll(), 500); }
+            return r;
+          }),
+        });
+      };
+      bar.append(editBtn, okBtn, disBtn);
+      card.appendChild(host);
+      card.appendChild(diffBox);
+      card.appendChild(bar);
+    }
+    box.appendChild(card);
+  });
+}
+
+function renderJobs(jobs) {
+  const box = $('#jobBtns');
+  if (!isAdmin || !jobs || !jobs.length) { box.innerHTML = ''; return; }
+  box.innerHTML = '';
+  jobs.forEach(jid => {
+    const b = document.createElement('button');
+    b.className = 'btn btn-sm btn-ghost';
+    b.textContent = '▶ ' + (JOB_LABELS[jid] || jid);
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api('/api/v2/tasks/run', { method: 'POST', body: { job_id: jid } });
+        if (!r || !r.ok) throw new Error((r && r.message) || '巡检失败');
+        toast((JOB_LABELS[jid] || jid) + ' 完成', 'ok');
+        await loadAll();
+      } catch (e) {
+        toast(e.message, 'bad');
+      } finally { b.disabled = false; }
+    };
+    box.appendChild(b);
+  });
+}
+
+function renderEvents(data) {
+  const evs = (data && data.events) || [];
+  const notifs = (data && data.notifications) || [];
+  const rows = [];
+  notifs.slice(0, 10).forEach(n => rows.push(`[通知 ${n.ts || ''}] ${n.title || ''}：${n.content || ''}`));
+  evs.slice(0, 15).forEach(e => rows.push(`[事件 ${e.ts || ''}] ${e.type || ''} ${JSON.stringify(e.payload || {})}`));
+  $('#eventList').innerHTML = rows.length
+    ? rows.map(r => `<div style="padding:4px 0;border-bottom:1px solid var(--line,#eee)">${esc(r)}</div>`).join('')
+    : '暂无事件或通知记录。';
+}
+
+async function loadAll() {
+  const [me, st, tk, ev] = await Promise.all([
+    api('/api/auth/me'),
+    api('/api/v2/omni/status'),
+    api('/api/v2/tasks?status=' + encodeURIComponent(curStatus)),
+    api('/api/v2/events?limit=20'),
+  ]);
+  isAdmin = me && me.role === 'admin';
+  const enabled = !!(st && st.omni && st.omni.enabled);
+  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'} · 注册工具 ${(st && st.tool_count) || 0} 个`;
+  renderJobs((tk && tk.jobs) || []);
+  renderTasks((tk && tk.tasks) || []);
+  renderEvents(ev);
+}
+
+document.querySelectorAll('[data-status]').forEach(btn => {
+  btn.onclick = () => {
+    curStatus = btn.dataset.status;
+    document.querySelectorAll('[data-status]').forEach(b => {
+      b.classList.toggle('btn-primary', b.dataset.status === curStatus);
+      b.classList.toggle('btn-ghost', b.dataset.status !== curStatus);
+    });
+    loadAll().catch(e => toast(e.message, 'bad'));
+  };
+});
+$('#refreshBtn').onclick = () => loadAll().catch(e => toast(e.message, 'bad'));
+loadAll().catch(e => toast(e.message, 'bad'));
+</script>
+</body>
+</html>

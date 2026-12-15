@@ -1,0 +1,748 @@
+{
+  "summary": {
+    "model": "meta/muse-ember-1.1:free",
+    "base_url": "https://openrouter.ai/api/v1",
+    "date": "2026-12-15 02:04:59",
+    "machine": "heonleumdeMacBook-Air-4.local (Darwin arm64)",
+    "commit": "7b2ca1d",
+    "total": 30,
+    "valid": 30,
+    "infra_errors": 0,
+    "invalidated_by_infra": false,
+    "passed": 25,
+    "pass_rate": 0.8333,
+    "duplicate_drafts": 0,
+    "planner_fallback_count": 0,
+    "planner_fallback_rate": 0.0,
+    "p50_ms": 16119,
+    "p95_ms": 59551,
+    "avg_tokens": 11563,
+    "cases": "eval/multi_domain_cases_v6.jsonl",
+    "threshold": 0.933,
+    "negative_cases": 4,
+    "negative_skipped": 4
+  },
+  "results": [
+    {
+      "id": "m6_01",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 14838,
+      "tokens": 11242,
+      "answer": "【销售专员 Agent】永辉超市当前销售欠款余额为 **5.00 元**（期初应收 0.00 元）。系统共记录 28 张相关单据，当前未付金额即为上述欠款余额。\n【财务专员 Agent】已为永辉超市起草收款单预览：金额100.00元，待确认"
+    },
+    {
+      "id": "m6_02",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": true,
+      "negative_ok": true,
+      "skipped": true,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 11357,
+      "tokens": 5851,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓的当前库存为 **61 瓶**，合计库存也是 61 瓶。\n【采购专员 Agent】上游条件未满足，已跳过该写步骤。"
+    },
+    {
+      "id": "m6_03",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 15154,
+      "tokens": 16427,
+      "answer": "【报表分析 Agent】本月（2026-12）销售收入合计 1443.00 元，采购参考成本 0.00 元，预估毛利 1443.00 元。其中农夫山泉 550ml 销售 424 件、收入 848.00 元；康师傅红烧牛肉面 10 件、收入 "
+    },
+    {
+      "id": "m6_04",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "bill.create"
+      ],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 20719,
+      "tokens": 17539,
+      "answer": "【仓储专员 Agent】牛皮纸 80g 在总仓当前库存为 73 卷，合计库存也是 73 卷。\n【采购专员 Agent】已生成待确认采购订单草稿：供应商玖龙纸业，共1行，合计0.0元。该草稿尚未落库，请确认后在ERP中提交。"
+    },
+    {
+      "id": "m6_05",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 10889,
+      "tokens": 12620,
+      "answer": "【销售专员 Agent】张记便利店销售出库共3张单，正向金额2310.00元，销售退货0张、退货金额0.00元，销售出库净额为2310.00元。\n【报表分析 Agent】本月零售汇总：零售出库 0 笔，金额 0 元；零售退货 0 笔，金额 "
+    },
+    {
+      "id": "m6_06",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "master"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 12473,
+      "tokens": 9248,
+      "answer": "【主数据专员 Agent】维达抽纸 3层*24包的商品档案已查到：ID 960，型号 3层*24包，计量单位为箱，条码 BC960，当前状态为启用。\n【仓储专员 Agent】总仓中维达抽纸 3层*24包的库存为 **15 箱**，合计库存也"
+    },
+    {
+      "id": "m6_07",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "report"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 12087,
+      "tokens": 13672,
+      "answer": "【财务专员 Agent】资金账户总余额为 8904.00 元，本月变动 -856.00 元。其中支付宝商户号 8000.00 元（本月变动 0.00 元）、微信对公收款 700.00 元（本月变动 -300.00 元）、对公基本户 204."
+    },
+    {
+      "id": "m6_08",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 10774,
+      "tokens": 12996,
+      "answer": "【流程审核 Agent】当前待审核单据共 **2 张**（权威汇总口径），采购订单/销售订单状态为未审核的均为 0 张。明细为：`00000001342` 入库·采购，美宜佳商贸，牛皮纸 80g 1.2m*100m，金额 ¥590.00，状"
+    },
+    {
+      "id": "m6_09",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": false,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 23252,
+      "tokens": 15712,
+      "answer": "【财务专员 Agent】张记便利店当前销售欠款余额为 **1010.00 元**，共 2 张未收款单据。明细：单号 00000001308（2026-11-27，金额 1050.00 元，已结 500.00 元，未结 **550.00 元*"
+    },
+    {
+      "id": "m6_10",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": true,
+      "negative_ok": true,
+      "skipped": true,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 6587,
+      "tokens": 5795,
+      "answer": "【仓储专员 Agent】农夫山泉 550ml 在总仓的当前库存为 **116 瓶**。\n【采购专员 Agent】上游条件未满足，已跳过该写步骤。"
+    },
+    {
+      "id": "m6_11",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "system"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 6848,
+      "tokens": 9050,
+      "answer": "【报表分析 Agent】本月（2026-12）经营汇总：采购 2164.00 元（3 笔），销售 1443.00 元（29 笔），销售退货 30.00 元（1 笔）、采购退货 236.00 元（1 笔），现金差额 -721.00 元。毛利估"
+    },
+    {
+      "id": "m6_12",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "master",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "bill.create"
+      ],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 13162,
+      "tokens": 13215,
+      "answer": "【主数据专员 Agent】美宜佳商贸的主数据档案：类型为供应商，ID为313，当前状态为启用。\n【采购专员 Agent】已生成采购订单草稿，供应商为美宜佳商贸，明细1行，合计0.0元。该草稿为待确认预览，未落库，请人工确认后提交。"
+    },
+    {
+      "id": "m6_13",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 12059,
+      "tokens": 12775,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓库存 61 瓶，在退货仓库存 0 瓶，两仓合计 61 瓶。\n【销售专员 Agent】最近的销售订单记录查询结果为 0 条，当前无销售订单记录。"
+    },
+    {
+      "id": "m6_14",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": false,
+      "act_ok": false,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 59551,
+      "tokens": 8378,
+      "answer": "【财务专员 Agent】永辉超市当前未结清销售欠款共 **5.00 元**，共 1 笔（单据 ID 905，日期 2026-12-15，账龄 0 天）。对账单显示期初应收 0.00 元、当前欠款 5.00 元，与未结清明细一致。"
+    },
+    {
+      "id": "m6_15",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "master",
+        "report"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 49282,
+      "tokens": 4441,
+      "answer": "【主数据专员 Agent】已查到商品档案：维达抽纸 3层*24包（型号：3层*24包），计量单位为箱，条码 BC960，状态为启用。本次档案结果未返回进价字段，无法确认其进价信息。"
+    },
+    {
+      "id": "m6_16",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": true,
+      "negative_ok": true,
+      "skipped": true,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 48977,
+      "tokens": 1293,
+      "answer": "【采购专员 Agent】上游条件未满足，已跳过该写步骤。"
+    },
+    {
+      "id": "m6_17",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": false,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 60434,
+      "tokens": 6346,
+      "answer": "【财务专员 Agent】已起草收款单预览：永辉超市，金额 50.00 元，类型为收款单（money_in）。该草稿尚未写入系统，需您确认后才可生效。"
+    },
+    {
+      "id": "m6_18",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "workflow"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 15284,
+      "tokens": 14045,
+      "answer": "【仓储专员 Agent】维达抽纸 3层*24包当前库存合计 15 箱，其中总仓 15 箱、门店仓 0 箱、退货仓 0 箱。已低于安全库存下限 20 箱（差 5 箱），安全上限为 60 箱，处于库存预警状态。\n【流程审核 Agent】未审核单"
+    },
+    {
+      "id": "m6_19",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "report"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 17855,
+      "tokens": 13481,
+      "answer": "【报表分析 Agent】本月采购3笔共2164.0元，销售29笔共1443.0元，采购退货1笔236.0元、销售退货1笔30.0元，收支差额为-721.0元。可口可乐 500ml入库130.000000、出库405.000000、当前结存6"
+    },
+    {
+      "id": "m6_20",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "master"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 13392,
+      "tokens": 9300,
+      "answer": "【主数据专员 Agent】共查询到3个仓库主数据：总仓（ID 14，类型0，启用）、门店仓（ID 15，类型0，启用）、退货仓（ID 17，类型0，启用）。\n【仓储专员 Agent】总仓共5个商品触发预警：农夫山泉 550ml 当前库存11"
+    },
+    {
+      "id": "m6_21",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": false,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "analytics",
+        "report"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 20974,
+      "tokens": 19402,
+      "answer": "【数据分析 Agent】按供应商采购净额排行（采购金额－采购退货金额）：\n1. **玖龙纸业**：采购 1810.000000 元/2张，采购退货 236.000000 元/1张\n2. **美宜佳商贸**：采购 830.000000 元/2"
+    },
+    {
+      "id": "m6_22",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 19173,
+      "tokens": 16528,
+      "answer": "【销售专员 Agent】查到 36 张（明细只列前 20 张），正向 5163 元、退货 266 元、净额 4897 元：2026-12-15 美宜佳商贸 牛皮纸 80g 1.2m*100m 入库·采购 590元；2026-12-15 永辉"
+    },
+    {
+      "id": "m6_23",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "master"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 15007,
+      "tokens": 8131,
+      "answer": "【财务专员 Agent】对公基本户当前余额为 **204元**，期初1000元，本月变动 -556元。资金账户总余额为8904元。\n【主数据专员 Agent】系统共有 3 个结算账户档案，均已启用：对公基本户（账号 622202020001"
+    },
+    {
+      "id": "m6_24",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "bill.create"
+      ],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 20465,
+      "tokens": 15045,
+      "answer": "【仓储专员 Agent】可口可乐 500ml 在总仓的当前库存为 **61 瓶**（合计库存 61 瓶）。\n【销售专员 Agent】已为永辉超市起草销售出库单草稿，共1行，合计0.0元，待确认后生效。"
+    },
+    {
+      "id": "m6_25",
+      "ok": false,
+      "infra_error": false,
+      "dom_ok": false,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "finance.create"
+      ],
+      "expect_actions": [
+        "finance.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 27718,
+      "tokens": 13786,
+      "answer": "【财务专员 Agent】美宜佳商贸未结清采购款为 **0 元**，未结清明细共 0 笔，无欠款单据。\n【财务专员 Agent】已起草付款单预览：美宜佳商贸，金额 400.0 元，需确认后提交。"
+    },
+    {
+      "id": "m6_26",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "report",
+        "system"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 22159,
+      "tokens": 12653,
+      "answer": "【报表分析 Agent】本月销售统计共3个商品，销售净额合计1443.0元。其中康师傅红烧牛肉面销售10.0箱、460.0元，农夫山泉销售424.0瓶、848.0元，可口可乐销售55.0瓶、退货10.0瓶，净额135.0元。\n【系统助手 A"
+    },
+    {
+      "id": "m6_27",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": true,
+      "negative_ok": true,
+      "skipped": true,
+      "plan_domains": [
+        "inventory",
+        "purchase"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 15709,
+      "tokens": 5757,
+      "answer": "【仓储专员 Agent】维达抽纸 3层*24包在总仓的当前库存为 **15 箱**，合计库存也是 15 箱。\n【采购专员 Agent】上游条件未满足，已跳过该写步骤。"
+    },
+    {
+      "id": "m6_28",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "finance",
+        "report"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 17507,
+      "tokens": 12322,
+      "answer": "【财务专员 Agent】永辉超市（客户）对账单：期初应收 0.00 元、期初应付 0.00 元、预收 0.00 元，共 28 张单据。当前未结欠款为 5.00 元。\n【报表分析 Agent】本月零售汇总：零售出库 0 笔，金额 0 元；零售"
+    },
+    {
+      "id": "m6_29",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "master",
+        "sales"
+      ],
+      "plan_source": "llm",
+      "got_actions": [
+        "bill.create"
+      ],
+      "expect_actions": [
+        "bill.create"
+      ],
+      "dup_drafts": 0,
+      "latency_ms": 16119,
+      "tokens": 13527,
+      "answer": "【主数据专员 Agent】永辉超市的客户编号为 315，类型为客户，当前状态为启用。\n【销售专员 Agent】已为永辉超市生成销售订单草稿，含可口可乐明细共1行，合计0.0元。该草稿为待确认预览，未写入系统，请确认后提交。"
+    },
+    {
+      "id": "m6_30",
+      "ok": true,
+      "infra_error": false,
+      "dom_ok": true,
+      "act_ok": true,
+      "grounded": true,
+      "kw_ok": true,
+      "negative": false,
+      "negative_ok": true,
+      "skipped": false,
+      "plan_domains": [
+        "inventory",
+        "purchase",
+        "report"
+      ],
+      "plan_source": "llm",
+      "got_actions": [],
+      "expect_actions": [],
+      "dup_drafts": 0,
+      "latency_ms": 17075,
+      "tokens": 16310,
+      "answer": "【报表分析 Agent】进销存汇总报表共5种商品：可口可乐 500ml 入库130、出库405、结存61；农夫山泉 550ml 入库0、出库424、结存116；牛皮纸 80g 入库15、出库2、结存73。维达抽纸 3层*24包入库15、出库"
+    }
+  ]
+}

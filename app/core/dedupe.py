@@ -18,7 +18,7 @@ import threading
 import time
 
 from . import dbread as dbmod
-from .erp import BILL_TYPES, _norm_text
+from .erp import BILL_TYPES, BILL_TYPES_EXTENDED, FINANCIAL_TYPES, _norm_text
 
 WINDOW_MINUTES = 30
 _CACHE_TTL = 45          # 同一业务类型+往来单位 45 秒内复用查询结果（出卡瞬间多次 resolve）
@@ -149,3 +149,258 @@ def invalidate():
     """写入成功后清缓存，避免刚提交的单据在下一轮出卡时被当成历史重复。"""
     with _lock:
         _cache.clear()
+
+
+# ==========================================================================
+# K5 · v2 全量业务防重（全 15 类 bill.create + 全 6 类 finance.create + master.create）
+# ==========================================================================
+# 说明：旧 `check()` 仅覆盖 v4 4 类出入库单且被 /api/parse、/api/commit 旧路由使用，
+# 为满足 R6 向后兼容**保持原样**；v6 全量防重走 `check_action()` / `attach()`。
+
+_FIN_SQL = """
+SELECT ah.bill_no AS number, ah.bill_time AS bill_time, ah.organ_id AS organ_id,
+       ah.account_id AS account_id, ah.total_price AS total_price,
+       ah.change_amount AS change_amount, ai.each_amount AS each_amount
+FROM jsh_account_head ah
+LEFT JOIN jsh_account_item ai ON ai.header_id = ah.id AND IFNULL(ai.delete_flag,'0')!='1'
+WHERE IFNULL(ah.delete_flag,'0')!='1'
+  AND ah.tenant_id = %s
+  AND ah.type = '%s'
+  AND %s
+  AND ah.bill_time >= DATE_SUB(NOW(), INTERVAL %d MINUTE)
+ORDER BY ah.bill_time DESC
+"""
+
+_BILL_SQL_NO_ORGAN = """
+SELECT h.number AS number, h.create_time AS create_time, h.oper_time AS oper_time,
+       h.organ_id AS organ_id,
+       m.name AS material_name,
+       i.basic_number AS basic_number, i.oper_number AS oper_number
+FROM jsh_depot_head h
+JOIN jsh_depot_item i ON i.header_id = h.id
+LEFT JOIN jsh_material m ON m.id = i.material_id
+WHERE h.delete_flag = '0' AND i.delete_flag = '0'
+  AND h.tenant_id = %s
+  AND h.type = '%s' AND h.sub_type = '%s'
+  AND h.organ_id IS NULL
+  AND h.create_time >= DATE_SUB(NOW(), INTERVAL %d MINUTE)
+ORDER BY h.create_time DESC
+"""
+
+# entity -> (表, 名称列)
+_MASTER_TABLES = {
+    "supplier": ("jsh_supplier", "supplier"),
+    "depot": ("jsh_depot", "name"),
+    "account": ("jsh_account", "name"),
+    "person": ("jsh_person", "name"),
+    "in_out_item": ("jsh_in_out_item", "name"),
+    "unit": ("jsh_unit", "name"),
+    "category": ("jsh_material_category", "name"),
+    "material": ("jsh_material", "name"),
+}
+
+_MASTER_SQL = """
+SELECT id, {col} AS name, enabled FROM {table}
+WHERE IFNULL(delete_flag,'0')!='1' AND tenant_id = {tenant} AND {col} = '{name}'
+LIMIT 5
+"""
+
+_BARCODE_SQL = """
+SELECT me.material_id AS id, m.name AS name
+FROM jsh_material_extend me JOIN jsh_material m ON m.id = me.material_id
+WHERE IFNULL(me.delete_Flag,'0')!='1' AND me.tenant_id = {tenant} AND me.bar_code = '{bc}'
+LIMIT 5
+"""
+
+
+def _esc(s):
+    return str(s or "").replace("\\", "\\\\").replace("'", "''")
+
+
+def _amount_close(a, b, tol=0.01):
+    """金额差异 ≤1% 视为同一笔（防重复收款/付款）。"""
+    a, b = abs(_num(a)), abs(_num(b))
+    if a == b:
+        return True
+    base = max(a, b)
+    return base > 0 and abs(a - b) / base <= tol
+
+
+def _recent_bill_rows_v2(btype, sub_type, window, organ_id):
+    key = ("v2", btype, sub_type, window, organ_id)
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit is not None and now - hit[0] < _CACHE_TTL:
+            return hit[1]
+    from . import ledger as ledgermod
+    if organ_id in (None, ""):
+        sql = _BILL_SQL_NO_ORGAN % (ledgermod.tenant_subquery(),
+                                    btype.replace("'", "''"), sub_type.replace("'", "''"),
+                                    int(window))
+    else:
+        sql = _SQL % (ledgermod.tenant_subquery(),
+                      btype.replace("'", "''"), sub_type.replace("'", "''"),
+                      int(organ_id), int(window))
+    rows = _q(sql)
+    with _lock:
+        if len(_cache) >= _CACHE_MAX:
+            _cache.clear()
+        _cache[key] = (now, rows)
+    return rows
+
+
+def _recent_fin_rows(ftype, window, organ_id, account_id):
+    key = ("v2fin", ftype, window, organ_id, account_id)
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit is not None and now - hit[0] < _CACHE_TTL:
+            return hit[1]
+    from . import ledger as ledgermod
+    jtype = FINANCIAL_TYPES[ftype][0]
+    if ftype == "giro":
+        clause = "ah.account_id = %d" % int(account_id or 0)
+    elif organ_id in (None, ""):
+        clause = "ah.organ_id IS NULL"
+    else:
+        clause = "ah.organ_id = %d" % int(organ_id)
+    sql = _FIN_SQL % (ledgermod.tenant_subquery(), jtype.replace("'", "''"), clause, int(window))
+    rows = _q(sql)
+    with _lock:
+        if len(_cache) >= _CACHE_MAX:
+            _cache.clear()
+        _cache[key] = (now, rows)
+    return rows
+
+
+def _check_bill_create(action, window):
+    p = (action or {}).get("payload") or {}
+    t = (action or {}).get("target") or {}
+    biz = str(p.get("biz") or "")
+    if biz not in BILL_TYPES_EXTENDED:
+        return {"hit": False, "skipped": True, "reason": "未知单据类型"}
+    items = [(_norm_text(it.get("name") or ""), round(_num(it.get("qty")), 4))
+             for it in (p.get("items") or []) if isinstance(it, dict)]
+    items = [(n, q) for n, q in items if n]
+    if not items:
+        return {"hit": False, "skipped": True, "reason": "草稿缺少商品"}
+    spec = BILL_TYPES_EXTENDED[biz]
+    rows = _recent_bill_rows_v2(spec[0], spec[1], window, t.get("organ_id"))
+    groups = {}
+    for r in rows:
+        groups.setdefault(str(r.get("number") or ""), {
+            "number": r.get("number") or "",
+            "time": str(r.get("create_time") or r.get("oper_time") or "")[:19],
+            "party": str(p.get("party") or ""),
+            "items": [],
+        })["items"].append({
+            "name": r.get("material_name") or "",
+            "qty": round(_num(r.get("basic_number") or r.get("oper_number")), 4),
+        })
+    matches = []
+    for g in groups.values():
+        hits = []
+        for ri in g["items"]:
+            rn, rq = _norm_text(ri["name"]), ri["qty"]
+            for dn, dq in items:
+                if rn and rn == dn and _qty_close(rq, dq):
+                    hits.append({"name": ri["name"], "qty": rq})
+                    break
+        if hits:
+            g["hits"] = hits
+            matches.append(g)
+    return {"hit": bool(matches), "matches": matches[:3], "skipped": False,
+            "scope": "bill.create", "biz": biz, "window_minutes": int(window)}
+
+
+def _check_finance_create(action, window):
+    p = (action or {}).get("payload") or {}
+    t = (action or {}).get("target") or {}
+    ftype = str(p.get("ftype") or "")
+    if ftype not in FINANCIAL_TYPES:
+        return {"hit": False, "skipped": True, "reason": "未知财务单类型"}
+    rows = [r for r in (p.get("rows") or []) if isinstance(r, dict)]
+    total = round(sum(abs(_num(r.get("eachAmount"))) for r in rows), 2)
+    if total <= 0:
+        return {"hit": False, "skipped": True, "reason": "草稿缺少金额"}
+    organ_id = t.get("organ_id") or p.get("organ_id")
+    account_id = p.get("account_id")
+    if ftype == "giro" and not account_id:
+        return {"hit": False, "skipped": True, "reason": "转账单缺少转出账户"}
+    db_rows = _recent_fin_rows(ftype, window, organ_id, account_id)
+    matches = []
+    for r in db_rows:
+        amt = abs(_num(r.get("total_price"))) or abs(_num(r.get("change_amount")))
+        if _amount_close(amt, total):
+            matches.append({"number": r.get("number") or "",
+                            "time": str(r.get("bill_time") or "")[:19],
+                            "amount": round(amt, 2)})
+    return {"hit": bool(matches), "matches": matches[:3], "skipped": False,
+            "scope": "finance.create", "ftype": ftype, "window_minutes": int(window)}
+
+
+def _check_master_create(action, window):
+    from . import ledger as ledgermod
+    p = (action or {}).get("payload") or {}
+    entity = str(p.get("entity") or "")
+    fields = p.get("fields") or {}
+    name = str(fields.get("supplier") or fields.get("name") or "").strip()
+    if entity not in _MASTER_TABLES or not name:
+        return {"hit": False, "skipped": True, "reason": "缺少主数据名称或不支持的实体"}
+    table, col = _MASTER_TABLES[entity]
+    tenant = ledgermod.tenant_subquery()
+    matches = []
+    rows = _q(_MASTER_SQL.format(col=col, table=table, tenant=tenant, name=_esc(name)))
+    for r in rows:
+        matches.append({"id": r.get("id"), "name": r.get("name") or name,
+                        "enabled": str(r.get("enabled") or "1") not in ("0", "False", "false"),
+                        "match": "name"})
+    bar_code = str(fields.get("barCode") or fields.get("bar_code") or "").strip()
+    if entity == "material" and bar_code:
+        for r in _q(_BARCODE_SQL.format(tenant=tenant, bc=_esc(bar_code))):
+            matches.append({"id": r.get("id"), "name": r.get("name") or "", "match": "barCode"})
+    return {"hit": bool(matches), "matches": matches[:3], "skipped": False,
+            "scope": "master.create", "entity": entity, "window_minutes": int(window)}
+
+
+def check_action(action, window_minutes=WINDOW_MINUTES):
+    """v6 全量业务防重入口。永远不抛异常；DB 不可达时返回 skipped。"""
+    try:
+        kind = str((action or {}).get("kind") or "")
+        if kind == "bill.create":
+            return _check_bill_create(action, window_minutes)
+        if kind == "finance.create":
+            return _check_finance_create(action, window_minutes)
+        if kind == "master.create":
+            return _check_master_create(action, window_minutes)
+        return {"hit": False, "skipped": True, "reason": "该操作类型不做防重"}
+    except Exception:
+        return {"hit": False, "skipped": True, "reason": "防重查询不可用"}
+
+
+def attach(action, window_minutes=WINDOW_MINUTES):
+    """把防重预警写入 action_draft["dedupe_hits"] 与 warnings（只提示，不阻断）。"""
+    if not isinstance(action, dict):
+        return action
+    try:
+        res = check_action(action, window_minutes=window_minutes)
+    except Exception:
+        return action
+    hits = res.get("matches") or []
+    action["dedupe_hits"] = hits
+    if hits:
+        scope = res.get("scope") or action.get("kind")
+        if scope == "master.create":
+            msg = (f"防重预警：已存在同名/同条码的{res.get('entity')}档案 "
+                   f"（id={hits[0].get('id')}），建议改为修改而非重复建档")
+        else:
+            nums = "、".join(str(h.get("number") or "") for h in hits[:3])
+            msg = (f"防重预警：近 {int(window_minutes)} 分钟内已有 {len(hits)} 条相似单据"
+                   f"（{nums}），请确认是否重复提交")
+        warnings = action.get("warnings")
+        if isinstance(warnings, list):
+            warnings.append(msg)
+        else:
+            action["warnings"] = [msg]
+    return action

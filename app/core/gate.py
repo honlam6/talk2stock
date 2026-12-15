@@ -14,6 +14,7 @@
 用户在确认卡上改过的字段同时沉淀到 app/data/regression.jsonl，作为回归测试集。
 """
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -22,6 +23,11 @@ import secrets
 import sys
 import threading
 import time
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from . import config as cfgmod
 from . import llm as llmmod
@@ -96,13 +102,46 @@ def _hmac_key():
 _USED_LOCK = threading.Lock()
 
 
+@contextlib.contextmanager
+def _process_lock():
+    """跨进程文件排他锁，消除多 Worker 部署下 used_tokens 并发重放窗口。"""
+    if fcntl is None:
+        yield
+        return
+    lock_path = os.path.join(cfgmod.data_dir(), "used_tokens.lock")
+    fh = None
+    try:
+        os.makedirs(cfgmod.data_dir(), exist_ok=True)
+        fh = open(lock_path, "a+")
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    except OSError:
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
+            fh = None
+    try:
+        yield
+    finally:
+        if fh is not None:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                fh.close()
+            except OSError:
+                pass
+
+
 def _used_path():
     return os.path.join(cfgmod.data_dir(), "used_tokens.jsonl")
 
 
 def _mark_used(nonce, exp):
     """nonce 进黑名单（持久化），顺带清理已过期行，文件不无限增长。"""
-    with _USED_LOCK:
+    with _USED_LOCK, _process_lock():
         _mark_used_locked(nonce, exp)
 
 
@@ -151,13 +190,13 @@ def _is_used_locked(nonce):
 
 
 def _is_used(nonce):
-    with _USED_LOCK:
+    with _USED_LOCK, _process_lock():
         return _is_used_locked(nonce)
 
 
 def _consume_nonce(nonce, exp):
-    """原子检查并消费 nonce（防并发重放竞态 TOCTOU）。返回 True 表示首次消费成功。"""
-    with _USED_LOCK:
+    """原子检查并消费 nonce（防跨线程/跨进程并发重放竞态 TOCTOU）。返回 True 表示首次消费成功。"""
+    with _USED_LOCK, _process_lock():
         if _is_used_locked(nonce):
             return False
         _mark_used_locked(nonce, exp)
@@ -315,4 +354,118 @@ def log_rejected(reason, draft, source="", raw_text="", operator=""):
         "source": source,
         "raw_text": raw_text,
         "draft": draft,
+    })
+
+
+# --------------------------------------------------------------------------
+# Gate v2：支持 L1/L2/L3 通用 ActionDraft（硬拒 L4、before_hash 乐观锁、L3 强确认）
+# --------------------------------------------------------------------------
+_VALID_GATE_V2_RISKS = ("L1", "L2", "L3")
+
+
+def issue_v2(action_draft, meta=None, risk="L1", before_hash="", required_role="",
+             confirm_code="", ttl=TOKEN_TTL):
+    """为 ActionDraft 签发带风险等级、乐观锁快照哈希和角色约束的令牌。"""
+    r = str(risk or (action_draft or {}).get("risk") or "L1").upper()
+    if r == "L4" or r not in _VALID_GATE_V2_RISKS:
+        raise ValueError(f"Gate v2 拒绝签发非法或 L4 风险令牌：{r}")
+    if r in ("L2", "L3") and not str(before_hash or "").strip():
+        raise ValueError("L2/L3 必须携带 before 快照")
+    payload = {
+        "v": 2,
+        "d": digest_of(action_draft),
+        "r": r,
+        "bh": str(before_hash or ""),
+        "rr": str(required_role or ("admin" if r == "L3" else "")),
+        "cc": str(confirm_code or ""),
+        "e": int(time.time()) + int(ttl),
+        "n": secrets.token_hex(8),
+    }
+    if meta:
+        payload["m"] = meta
+    body = base64.urlsafe_b64encode(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).decode().rstrip("=")
+    sig = hmac.new(_hmac_key(), body.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return body + "." + sig
+
+
+def check_v2(token, action_draft, live_before=None, role="member",
+             confirm_code="", allowed_levels=None):
+    """校验 Gate v2 令牌。返回 (ok, meta, reason)。通过校验即原子消费 nonce。"""
+    token = (token or "").strip()
+    if not token or "." not in token:
+        return False, {}, "缺少有效确认令牌（请重新生成预览并确认）"
+    payload = _parse_token(token)
+    if payload is None or int(payload.get("v") or 1) != 2:
+        return False, {}, "确认令牌签名无效或版本不匹配，请重新生成预览"
+    if int(payload.get("e") or 0) < time.time():
+        return False, payload.get("m") or {}, "确认令牌已过期，请重新生成预览"
+
+    risk = str(payload.get("r") or "").upper()
+    if risk == "L4" or risk not in _VALID_GATE_V2_RISKS:
+        return False, payload.get("m") or {}, "禁止的写入风险等级"
+    if allowed_levels is not None and risk not in {str(x).upper() for x in allowed_levels}:
+        return False, payload.get("m") or {}, f"当前配置未开放 {risk} 级别写入"
+
+    req_role = str(payload.get("rr") or "")
+    if req_role == "admin" and str(role or "member") != "admin":
+        return False, payload.get("m") or {}, "该高危操作仅限管理员执行"
+
+    if payload.get("d") != digest_of(action_draft):
+        return False, payload.get("m") or {}, "操作内容在确认后被篡改，请重新预览确认"
+
+    # L3 二次逐字确认码（如单据编号）
+    want_cc = str(payload.get("cc") or "")
+    if want_cc and str(confirm_code or "").strip() != want_cc:
+        return False, payload.get("m") or {}, f"二次确认码不匹配（请输入 {want_cc}）"
+
+    # L2 / L3 乐观锁（fail-closed）：签发时必须带 before_hash，提交时现查失败或不一致均拒绝
+    # 置于 nonce 消费之前，避免被拒令牌失效导致无法刷新重试
+    want_bh = str(payload.get("bh") or "")
+    if risk in ("L2", "L3") and not want_bh:
+        return False, payload.get("m") or {}, "L2/L3 令牌缺少 before 快照，拒绝执行"
+    if want_bh:
+        if live_before is None:
+            return False, payload.get("m") or {}, "无法现查目标记录的当前状态，已阻止提交（请稍后重试或重新预览）"
+        if digest_of(live_before) != want_bh:
+            return False, payload.get("m") or {}, "目标记录在预览后已被其他人修改，已阻止覆盖（请重新预览）"
+
+    nonce = str(payload.get("n") or "")
+    if not nonce or not _consume_nonce(nonce, int(payload.get("e") or 0)):
+        return False, payload.get("m") or {}, "该确认令牌已被使用，请重新预览确认"
+    return True, payload.get("m") or {}, ""
+
+
+def log_action_write(meta, action_draft, result, source="", raw_text="", operator=""):
+    """Gate v2 成功执行写入的审计落盘。"""
+    rec = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "event": "action_commit_ok",
+        "kind": (action_draft or {}).get("kind", ""),
+        "risk": (action_draft or {}).get("risk", ""),
+        "operator": operator or meta.get("operator", ""),
+        "source": source or meta.get("source", ""),
+        "raw_text": raw_text if raw_text is not None else meta.get("raw_text", ""),
+        "diff": (action_draft or {}).get("diff") or [],
+        "reason": (action_draft or {}).get("reason", ""),
+        "reverse_hint": (action_draft or {}).get("reverse_hint", ""),
+        "result": result,
+        "action": action_draft,
+    }
+    _append("audit.jsonl", rec)
+
+
+def log_action_rejected(reason, action_draft, source="", raw_text="", operator=""):
+    """Gate v2 拒绝写入的审计落盘。"""
+    _append("audit.jsonl", {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "event": "action_commit_rejected",
+        "kind": (action_draft or {}).get("kind", ""),
+        "risk": (action_draft or {}).get("risk", ""),
+        "operator": operator or "",
+        "reason": reason,
+        "source": source,
+        "raw_text": raw_text,
+        "action": action_draft,
     })

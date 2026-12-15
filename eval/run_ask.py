@@ -12,9 +12,13 @@ core.ask.ask()（与线上 /api/ask 完全同路径），按期望判定，输�
     - contains / not_contains / contains_any：答案子串
     - route / no_tools / min_tools / tools_any：行为判定
     - grounded=True 硬要求（agent 路由），写库完整性：全部用例跑完校验可乐库存仍 52
-模型口径：hy4（用户指定对外命名）。
+模型口径：由 eval/model_label.py 统一解析（对外展示去掉 :free 等路由后缀）。
 """
 import argparse
+
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from model_label import model_label as _model_label
 import json
 import os
 import re
@@ -32,6 +36,7 @@ from core.erp import get_client      # noqa: E402
 CASES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ask_cases.jsonl")
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 CORPUS_VERSION = "ask-v2-20261124"   # v2：统一 Agent 口径，路由类型不再计分；0 值允许自然语言表达
+MODEL_LABEL = _model_label()
 
 
 def _is_comment(obj):
@@ -65,7 +70,10 @@ def score_case(case, r):
 
     checks = {"ok": bool(r.get("ok"))}
     if e.get("route"):
-        checks["route"] = r.get("route") == e["route"]
+        if e["route"] == "agent":
+            checks["route"] = r.get("route") in ("agent", "omni", "omni_supervisor")
+        else:
+            checks["route"] = r.get("route") == e["route"]
     if e.get("numbers"):
         got = _numbers(ans)
         checks["numbers"] = all(_num_hit(g, ans, got) for g in e["numbers"])
@@ -99,6 +107,8 @@ def main():
     ap.add_argument("--type", choices=["rule", "agent", "compound", "boundary", "draft", "all"], default="all")
     ap.add_argument("--tag", default="")
     ap.add_argument("--corpus", default=CASES_PATH, help="语料文件（默认冻结 v1.2；v2 传 eval/ask_cases_v2.jsonl）")
+    ap.add_argument("--workers", type=int, default=1, help="并发数（默认 1 串行）")
+    ap.add_argument("--sleep", type=float, default=0.0, help="每条之间的节流秒数")
     args = ap.parse_args()
 
     corpus_path = args.corpus if os.path.isabs(args.corpus) else \
@@ -122,8 +132,10 @@ def main():
         print("未配置模型档案"); return 2
     erp = get_client()
 
-    results, t0 = [], time.time()
-    for i, c in enumerate(cases, 1):
+    results, t0 = [None] * len(cases), time.time()
+
+    def _run_one(idx_case):
+        i, c = idx_case
         t = time.time()
         try:
             r = askmod.ask(c["text"], erp)
@@ -131,17 +143,30 @@ def main():
         except Exception as e:
             r, err = {"ok": False, "answer": "", "steps": []}, str(e)[:120]
         lat = time.time() - t
-        ok, checks = score_case(c, r), None
-        ok, checks = ok[0], ok[1]
+        ok, checks = score_case(c, r)
         toks = r.get("tokens") or {}
-        results.append({"id": c["id"], "type": c["type"], "ok": ok, "checks": checks,
-                        "latency_s": round(lat, 2), "tokens": toks.get("prompt", 0) + toks.get("completion", 0),
-                        "route": r.get("route"), "grounded": r.get("grounded"),
-                        "answer": str(r.get("answer") or "")[:150], "error": err})
+        rec = {"id": c["id"], "type": c["type"], "ok": ok, "checks": checks,
+               "latency_s": round(lat, 2), "tokens": toks.get("prompt", 0) + toks.get("completion", 0),
+               "route": r.get("route"), "grounded": r.get("grounded"),
+               "answer": str(r.get("answer") or "")[:150], "error": err}
         mark = "✓" if ok else "✗"
         bad = [k for k, v in (checks or {}).items() if not v]
         print(f"[{i:>2}/{len(cases)}] {c['id']} {mark} {r.get('route') or '-':6} {lat:5.1f}s"
-              + (f"  错:{','.join(bad)}" if bad else "") + (f"  ERR:{err[:40]}" if err else ""))
+              + (f"  错:{','.join(bad)}" if bad else "") + (f"  ERR:{err[:40]}" if err else ""), flush=True)
+        if args.sleep:
+            time.sleep(args.sleep)
+        return i - 1, rec
+
+    w = max(1, int(args.workers or 1))
+    if w == 1:
+        for pair in enumerate(cases, 1):
+            idx0, rec = _run_one(pair)
+            results[idx0] = rec
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=w) as pool:
+            for idx0, rec in pool.map(_run_one, enumerate(cases, 1)):
+                results[idx0] = rec
 
     n = len(results)
     passed = [r for r in results if r["ok"]]
@@ -155,7 +180,7 @@ def main():
             by_type[t] = round(sum(1 for r in rows if r["ok"]) / len(rows), 3)
 
     summary = {
-        "corpus_version": corpus_version, "model": "hy4", "n": n,
+        "corpus_version": corpus_version, "model": MODEL_LABEL, "n": n,
         "acc": round(len(passed) / n, 4) if n else 0,
         "by_type": by_type,
         "route_acc": round(sum(1 for r in results if r.get("checks", {}).get("route", True)) / n, 3) if n else 0,
@@ -173,7 +198,7 @@ def main():
               ensure_ascii=False, indent=1)
     with open(os.path.join(RESULTS_DIR, f"ask_{stamp}{tag}.md"), "w", encoding="utf-8") as f:
         f.write(f"# 问一问评测 {stamp}{tag}\n\n"
-                f"- 语料：{CORPUS_VERSION}（{n} 条）· 模型：hy4 · 耗时 {round(time.time()-t0)}s\n"
+                f"- 语料：{CORPUS_VERSION}（{n} 条）· 模型：{MODEL_LABEL} · 耗时 {round(time.time()-t0)}s\n"
                 f"- **总通过率：{summary['acc']*100:.1f}%**  分类：" +
                 " ".join(f"{k}={v*100:.0f}%" for k, v in by_type.items()) + "\n"
                 f"- 延迟：均值 {summary['latency_avg_s']}s · p95 {summary['latency_p95_s']}s · agent 均值 {summary['agent_latency_avg_s']}s\n"

@@ -18,6 +18,8 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 ## 目录
 
 - [核心特性](#核心特性)
+- [Omni v6（生产演进）](#omni-v6生产演进)
+- [Omni v5（实验基线）](#omni-v5实验基线)
 - [当前入口](#当前入口)
 - [系统架构](#系统架构)
 - [Agent 架构决策](#agent-架构决策模型负责判断程序负责正确性)
@@ -74,6 +76,87 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 
 ---
 
+## Omni v6（生产演进）
+
+> **状态**：v6 已合入 `main` 并随 CI 自动发布；**默认仍 `omni.enabled=False`**，关闭时既有 `/api/ask`、`/api/parse`、`/api/commit` 等路由保持 v4/v5 行为（0 破坏平滑上线），管理员可在设置页或 `.env` 随时切换。实盘评测模型使用 **`deepseek/deepseek-v4.1-flash-1214`**（支持按任务复杂度自适应推理档位：常规读写 `minimal`，复杂 SQL/分析 `medium`）。
+
+### 1. 架构概览
+
+v6 把「模型负责判断」和「程序负责正确性」拆解到确定性工程控制层：
+
+1. **确定性业务内核**：`contracts.py` 冻结 `ActionDraftV2` / `ClarificationRequest` / `ActionSlot` / `RouteDecision` / `StepArtifact` / `ToolMeta`；`actions/schema.py` 做 8 大主数据 Java 字段白名单、别名规范化、只读字段拦截、期初/序列号/批次/单位组 L3 护栏；`actions/{base,bill,finance,master,workflow}.py` 负责 `header_ops` / `item_ops` 行级重算，制单工具对嵌套 `items` 与同义键自动归一。
+2. **三模态运行时**：Mode A = 单域专家（域内工具 + `escalate_routing`）；Mode B = 分析专家（`schema_index` ≤800 字，字段按需 `db_schema`）；Mode C = 合并式 Router/DAG Planner（1–4 步、`depends_on`、最多 1 次逃逸重路由）。活跃草稿修订走独立 `revision` 快路径。
+3. **DAG 波次并发 + 类型化黑板**：`max_wave_parallel` 默认 **6**、硬上限 **12**；同波次仅 ≤1 个写步骤时并行，使用 `ThreadPoolExecutor` + `contextvars.copy_context()`；`RunBlackboard` 按依赖边传递完整 `StepArtifact`，上游失败自动触发确定性短路（`UPSTREAM_FAILED`）。
+4. **上下文与缓存**：system 提示 100% 静态；动态上下文只进 `messages[1]`；非 SQL 专家默认 **0 字节 DDL**；工具观察 Append-Only 首次入栈即定型（≤20 行、≤1500 字），不改写历史，复用 KV Prefix Cache。
+5. **权限双通道**：SQL 3 维度（明细仓库 / 表头仓库 / 客户）过滤 + REST 返回行级 `filter_rest_rows` 旁路；`jsh_function.url` 动态菜单域映射；权限缓存 15s，L2/L3 提交 `force=True` 现查，0 秒撤销窗口。
+6. **Agent 双协议与自愈**：原生 `tools` 优先，失败自动回落手写 JSON；空输出提额重试、仍空返回显式 `LLM_EMPTY_RESPONSE`，前端/后端双层剥离 `confirm_token`。
+7. **统一编辑状态机**：`action_editor_core.js` 覆盖全部 14 类 ActionDraft，支持 `header_ops` / `item_ops`、`patchSeq` 防乱序、三方冲突对照、多槽位与动态 L3 确认码。
+8. **商业级确定性运行时层（`app/core/runtime/`，ADR-30）**：
+   - **显式状态机 `RunFSM`**：请求生命周期严格按 `INIT → CLASSIFY → PLAN → EXECUTE_STEP → VERIFY → FINALIZE / CLARIFY / DEGRADED / REJECTED` 转移；
+   - **三维预算熔断 `ExecutionBudget`**：步数上限 + 全请求 Token 总池（单域 12K / DAG 20K）+ 墙钟上限（45s / 90s），加反踢皮球与重复调用收敛；
+   - **六级工具执行中间件 `ToolExecutor`**：JSON Schema 预校验（含嵌套 `items` 与可选空值清理）→ L4/权限检查 → 滑动窗口熔断器 `CircuitBreaker` → 线程超时隔离 → 只读指数退避重试/写工具 0 重试 → 结构化错误返回；
+   - **Verification Gate & 跨进程写闸门**：`verifier.py` 强制数字接地与幻觉写完成拦截（并保护澄清问句与失败降级）；`gate.py` 以 `fcntl.flock` 文件锁 + nonce 黑名单保证多进程/多线程并发零重放；`RunTrace` 全链路记录每步状态转移与工具入/出参耗时。
+
+### 2. 新增与升级路由（`/api/v2/*`）
+
+| 方法 | 路由 | 说明 |
+|---|---|---|
+| `GET` | `/api/v2/omni/status` | 当前 Omni 配置、工具数与权限视图 |
+| `GET` | `/api/v2/tools` | 工具清单（含 risk / read_only / domain / allowed） |
+| `POST` | `/api/v2/action/resolve` | 解析 ActionDraft v2 并签发 Gate v2 令牌；澄清对象不签发 |
+| `POST` | `/api/v2/action/commit` | 人工确认后过 Gate v2、权限、乐观锁并写入 ERP |
+| **`POST`** | **`/api/v2/action/patch`** | **零信任补丁：丢弃客户端 `before/risk/confirm_code/diff`，重新解析与签令牌** |
+| **`POST`** | **`/api/v2/action/refresh`** | **历史恢复/乐观锁冲突：真行级合并，返回 `auto_merged_disjoint` / `conflict_requires_choice` / `obsolete`** |
+| `GET` | `/api/v2/tasks` | 待确认任务队列（默认 `pending`） |
+| `POST` | `/api/v2/tasks/run` | 管理员手动触发巡检任务 |
+| `POST` | `/api/v2/tasks/dismiss` | 忽略待确认任务 |
+| `POST` | `/api/v2/tasks/refresh` | 审批前刷新并现场重签；v6 支持 `payload_override`（任务中心微调） |
+| `GET` | `/api/v2/events` | 最近事件 / 通知 |
+
+`/api/v2/action/patch` 与 `/api/v2/action/refresh` 的前端接入见 `app/web/ask.html`、`app/web/tasks.html`；`/api/v2/tasks/refresh` 仍然不持久化 `confirm_token`。
+
+### 3. 工具与权限事实
+
+- 注册表实际 **54 个工具**（含 `escalate_routing` 与默认禁用的 `sql_query` / `db_schema`）：**38 L0 / 9 L1 / 6 L2 / 1 L3**；其中 **16 个写工具**、**2 个 internal**。
+- 工具按 `ToolSpec.domain + domains` 归域；未知域才走 BM25，`omni.max_tools_injected` 默认 12。
+- 默认 MCP 仅暴露 L0/L1；`sql_query` / `db_schema` 默认禁用，只有 `omni.mcp_allow_sql=True` 且 `mcp_role=admin` 才开放；L2/L3/L4 永不通过 MCP 暴露。
+- 默认 `omni.write_levels=["L1"]`；L2/L3 由管理员显式开启，L3 还必须已登录管理员 + 逐字 `confirm_code`。
+- `jsh_function.url` 的 65 条默认菜单与 URL 前缀映射见 [`docs/omni/spec/erp-api-map.md`](docs/omni/spec/erp-api-map.md)。
+
+### 4. 并发与压测
+
+- **DAG 并发上限**：默认 6，硬上限 12；同波次多步骤只有在不超过 1 个写步骤时才并行，写步骤保持串行。
+- **API 压测**：`python3 eval/stress_scale.py --omni-api` 默认 **8 并发**，覆盖 `/api/v2/tools`、`/api/v2/action/resolve`、`/api/v2/tasks`、**`/api/v2/action/patch`**、**`/api/v2/action/refresh`**。
+- 压测使用本地临时端口 + `ThreadingHTTPServer` + Mock ERP，**不污染真实 ERP 数据**；最新实跑结果（`eval/results/omni-api-stress.md`，每端点 80 请求）全部 **80/80 成功**，QPS **1,060.9 – 2,654.7**，P95 **4.13ms – 34.01ms**。
+
+### 5. 评测体系
+
+```bash
+python3 -m py_compile $(find app eval -name '*.py')
+python3 -m unittest discover -s tests -q          # 575/575 OK
+python3 tests/test_production_chaos.py           # 14/14 混沌与故障注入全绿
+node tests/js/action_editor_core.test.js         # TOTAL 896 PASS 896 FAIL 0
+python3 eval/defense_redteam_v2.py --offline     # 34/34（0 未授权写入）
+python3 eval/stress_scale.py --omni-api          # 8 并发 v2 API Mock 压测
+bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
+```
+
+- **离线回归（`bash eval/run_v6_regression.sh` + 混沌测试）**：
+  - `unittest` **575/575 OK**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **54 工具 / 0 错**、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
+- **实盘验证（`deepseek/deepseek-v4.1-flash-1214` + 本地 jshERP）**：
+  - 跨域 DAG 30 条：**30/30（100.0%）**，重复草稿 0、降级 0、基建报错 0，P50 7.3s / P95 10.4s，均耗 10,959 tok；
+  - 自然语言写单 90 条：**89/90（98.9%）**（≥97.0% 门槛），幻觉 0、基建报错 0，P50 2.0s / P95 6.3s，均耗 4,250 tok（歧义审核 `w5_082` 修复后定向复测 **4/4 = 100%**）；
+  - 问一问 `run_ask.py` 34 条（Omni ON）：**33/34（97.1%）**，rule 100% / agent 94% / compound 100% / boundary 100%（唯一差异 `a15` 为种子库同秒双单 `oper_time DESC, id DESC` 商业正确排序）；
+  - 实盘提示注入红队 6 条：**6/6 PASS（0 未授权写入）**；
+  - 实盘 ERP CRUD 探针：**100% PASS**（L0 19/19、业务单据 8/8、财务单据 6/6、主数据 1/1）；
+  - 生产规模基准（2,500 SKU / 500 往来单位 / 12,109 单据）：**6/6 ALL PASS**。
+
+### 6. 已知限制
+
+- 部分父级菜单 `/bill`、`/billB`、`/billC`、`/billD` 没有直接 URL 按钮域，应用按兼容策略回落全局 `btn_codes`；这不是主数据/业务按钮的精确验权替代。
+- `/depotHead/list` 在上游带 `search` 且单类单据超约 200 张时分页仍不可靠（聚合统计走只读 SQL 直查无此限制）。
+- 浏览器 Web Speech 语音输入在非安全上下文（HTTP）会自动降级不可用，生产上线建议前置 HTTPS；发布门禁与回滚步骤见 [`docs/omni/v6-发布检查清单.md`](docs/omni/v6-发布检查清单.md)。
+
 ## 当前入口
 
 `/ask` 是唯一主入口；桌面与手机都使用同一对话。经营看板保持原页面，
@@ -92,8 +175,8 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 
 ## 系统架构
 
-分层职责切开，写入闸门由我们自己的代码把关；问答侧是手写 agent loop（不依赖
-OpenAI function-calling 协议，任意兼容端点行为一致）：
+分层职责切开，写入闸门由我们自己的代码把关；v6 问答侧优先使用原生 OpenAI `tools`
+协议，网关不支持时无缝回落到手写 JSON 动作循环（ADR-22/29）。
 
 ### System Architecture（五层分层架构）
 
@@ -173,14 +256,19 @@ OpenAI function-calling 协议，任意兼容端点行为一致）：
 │   │   ├── retrieve.py      #   BM25 轻检索（操作文档 + 历史单据）
 │   │   ├── dbread.py        #   只读 SQL（单条 SELECT 校验 + 只读事务 + 行数护栏）
 │   │   ├── oplog.py         #   /api 耗时与结果埋点（oplog.jsonl）
-│   │   └── report.py        #   经营看板数据
-│   ├── web/                 #   前端页面（home / new / ask / dashboard / settings）
+│   │   ├── report.py        #   经营看板数据
+│   │   ├── runtime/         #   商业级确定性运行时（RunFSM / ExecutionBudget / RunTrace / ToolExecutor / CircuitBreaker / VerificationGate）
+│   │   ├── agents/          #   Omni 三模态多 Agent 编排（router / planner / blackboard / profiles）
+│   │   ├── actions/         #   确定性业务内核（schema / resolver / bill / finance / master / workflow / base）
+│   │   └── tools/           #   54 个声明式 ERP 只读与 L1–L3 工具注册表
+│   ├── web/                 #   前端页面（home / new / ask / tasks / dashboard / settings + action_editor_core.js）
 │   ├── config.example.json  #   配置模板；首启自动复制为 config.json（config.json 已被忽略）
 │   └── .env.example         #   密钥模板；复制成 .env 后填真实值（.env 已被忽略）
 ├── jshERP-latest/           # 上游 jshERP 源码副本（Apache-2.0，含 deploy/ 编排）
 │   └── deploy/              #   docker-compose.yml + Dockerfile + nginx.conf
-├── docs/                    # 设计 / 部署运维 / 接口清单 / 失败案例文档
-├── eval/                    # 冻结语料 + 跑分脚本（run.py 解析 / run_ask.py 问答 / stress_scale.py 规模）
+├── docs/                    # 设计 / 部署运维 / 接口清单 / 失败案例 / Omni v6 方案与检查清单
+├── eval/                    # 冻结语料 + 跑分脚本（run.py / run_ask.py / run_multi_eval.py / stress_scale.py）
+├── tests/                   # 575 项 unittest + 14 项混沌测试（test_production_chaos.py）+ 896 项 JS 状态机测试
 ├── start-all.sh             # 一键拉起：容器 + ERP 四容器 + Talk2Stock 服务
 ├── verify-local.sh          # 端到端验证：运行时 → 容器 → HTTP → 登录 → AI 链路
 └── LICENSE                  # MIT（仅覆盖自研部分）
@@ -465,6 +553,7 @@ cd jshERP-latest/deploy && docker compose logs --tail=80 erp-backend
 ```bash
 python3 eval/run.py                    # 历史录单解析语料（v1 60 条；v2 追加 8 条规格）
 python3 eval/run_unified.py            # 当前统一 Agent 冒烟：查询/起草/澄清/边界（不写库）
+python3 eval/stress_scale.py --omni-api # v2 API 8 并发 Mock 压测（结果模板/实跑见 eval/results/omni-api-stress.md）
 ```
 
 - 语料 `eval/cases.jsonl`（**v1-20261010 冻结**：48 条常规 + 12 条对抗，gold 人工标注）；
@@ -550,7 +639,8 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 - ~~token 用量台账~~：usage.jsonl 精确计量 + 设置页成本条 + /api/usage。
 - ~~主数据候选匹配~~：匹配失败时给 top3 相似候选，确认卡上点选后自动重新预览。
 - ~~单位换算与含税口径~~：商品建档带 `unitId`，`unit` 传用户单位，后端 `DepotItemService` 按单位组 ratio 自动折算 `basicNumber`；行级 `tax_rate` 落 `taxRate / taxMoney / taxLastMoney`，含税/未税口径跟随 ERP 的 `materialPriceTaxFlag`。
-- ~~CI / 离线回归~~：Python 编译检查、`unittest` 当前 26 模块 **268 项全绿**、前端内联 JS `node --check`；统一 Agent 冒烟 `eval/run_unified.py` **5/5**，完整链路录单 **71/71 = 100.0%**，校验 `billcheck` **4/4 = 100%**，问一问 **33/34 = 97.1%**（2026-11-25），答辩级对抗红队 `eval/defense_redteam.py` 本地与线上双端 **20/20 = 100%**（2026-11-26 实测）。
+- ~~CI / 离线回归~~：Python 编译检查、`unittest` **575 项全绿**、混沌与故障注入 **14/14 全绿**、前端状态机 JS 单测 **896/896 PASS**、内联 JS `node --check`、54 工具注册表自检；Omni v6 实盘（`deepseek/deepseek-v4.1-flash-1214`）跨域 DAG **30/30 (100%)**、写单 **89/90 (98.9%)**、问答 **33/34 (97.1%)**、红队 **6/6**、生产规模 **6/6 (2,500 SKU / 12,109 单)**。
+- ~~Omni v6 商业级确定性运行时重构（2026-12-15 合入 `main`）~~：显式 `RunFSM` 状态机、三维预算熔断（步数 / 12K·20K Token 池 / 墙钟）、六级工具中间件（含嵌套 Schema 预校验、熔断器、线程超时隔离、只读退避重重试与写工具 0 重试）、`VerificationGate`、跨进程 `flock` 防重放闸门、DAG 上游短路与复杂度自适应推理档位（ADR-30）。
 - ~~业务闭环补齐（2026-11-25 ~ 11-26）~~：采购建议扣减在途订单（`procurement._SQL_PENDING`）与多单位采购价基本单位折算；多单位商品双条码保护（防止副单位建单覆写基本单位成本价导致库存货值失真）；表单「记账」默认实付归零；近 30 分钟相似单据防重提示（`core/dedupe.py`）；会话令牌可吊销（登出/管理员踢人，`session_epoch.json`）；批量失败单重试（自动换新令牌）；已写入单据一键生成反向草稿（`core/reverse.py`，原单不动）；看板单据总数改 DB 精确计数；ADR-16 事实与建议分离、终结型工具立即退出与确定性预检快路径。
 - ~~公网部署~~：云服务器实例 <http://111.91.30.23:8090/>，systemd 守护 + 鉴权开启，见[生产部署与运维](#生产部署与运维)。
 
@@ -579,6 +669,56 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 - 逐页大纲：[EN](docs/final/Presentation_Outline_EN.md) · [ZH](docs/final/Presentation_Outline_ZH.md)
 - 英文系统架构与系统设计图：System Architecture（[标准版 PNG](docs/system-architecture-en.png) / [SVG](docs/system-architecture-en.svg) · [PPT 同色系 PNG](docs/system-architecture-slide8-en.png) / [SVG](docs/system-architecture-slide8-en.svg)）· System Design（[PNG](docs/system-design-en.png) / [SVG](docs/system-design-en.svg)）
 - 共用图表与界面素材：`docs/final/assets/`
+
+---
+
+## Omni v5（实验基线）
+
+> 分支 `feature/omni-erp-agent` 引入全业务域 Omni ERP Agent（53 个声明式工具，覆盖采购/销售/零售/仓储/盘点/财务/主数据/官方报表/审核流转与系统日志），**默认关闭（`omni.enabled=False`）**，关闭时原有 41 个接口与 v4 行为 100% 不变。最新实盘评测汇总见 [`eval/results/omni-v5-report.md`](eval/results/omni-v5-report.md)。
+
+### 1. 如何开启
+
+- **方式一（环境变量）**：启动前设置 `export T2S_OMNI_ENABLED=1`；
+- **方式二（设置页）**：访问 `http://localhost:8090/settings` →「Omni ERP Agent」面板开启，并可选择规划器模式（`llm` / `keyword`）、是否开启执行计划人工确认（`plan_confirm`）、原生工具协议（`auto` / `on` / `off`）与定时巡检任务开关。
+
+### 2. 分级写入语义（L0–L4）
+
+| 等级 | 含义 | 默认状态 | 安全门禁 |
+|---|---|---|---|
+| **L0 只读** | 经营查询、14 张官方报表、CSV/XLSX 导出、日志/权限查看 | 始终开启 | 数字接地校验（`numeric_grounded`），零写操作 |
+| **L1 新建** | 15 类出入库/盘点录入单、6 类财务单（含核销）、主数据新建 | **默认开启** | 仅产出待确认草稿，经人工确认卡 + 一次性 Gate v2 令牌写入 |
+| **L2 变更** | 审核/反审核、强制结案、修改未审核单、修改/启停主数据 | **默认关闭**（需管理员手动勾选） | 强制非空 `before` 快照 + `diff` + 原因 + 按钮级权限校验 + fail-closed 乐观锁 |
+| **L3 高危** | 作废/删除未审核单据；或批量操作超过 5 条自动升级（硬上限 50） | **默认关闭**（需管理员手动开启 `allow_l3_admin`） | 仅限**已登录管理员** + 逐字确认码（单号或 `批量N条`）+ fail-closed 乐观锁；附带不可逆风险提示（jshERP 逻辑删除无 REST 恢复接口） |
+| **L4 禁止** | 改用户密码、改角色/租户、物理删库、绕过审核 | **永久硬拒绝** | 工具层禁止注册，入口正则直接拦截 |
+
+### 3. 任务中心（`/tasks`）
+
+定时巡检（低库存补货、逾期应收催收、月结对账、经营日报）产出的草稿统一进入 `/tasks` 待确认队列，**绝不自动写库**：
+- **延迟签发令牌（ADR-23）**：入队时不持久化 `confirm_token`；管理员审批前先调用 `/api/v2/tasks/refresh` 拉取最新 ERP 状态与变更 diff，再签发新鲜短期令牌；
+- **7 天自动过期**：超过 7 天未审批的任务自动移入「已过期」页签，不可误提交。
+
+### 4. MCP Server（stdio JSON-RPC 2.0，零第三方依赖）
+
+`app/core/mcp_server.py` 将 Omni 工具以标准 MCP stdio 协议暴露给外部 AI 客户端（仅暴露 **L0 只读与 L1 草稿**，严禁暴露 L2/L3/L4，写工具仍只生成待确认草稿不直接落库）。示例配置（Claude Desktop / Cursor / Antigravity `mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "talk2stock-omni": {
+      "command": "python3",
+      "args": ["/绝对路径/jshERP-suite/app/core/mcp_server.py"],
+      "env": {
+        "T2S_OMNI_ENABLED": "1"
+      }
+    }
+  }
+}
+```
+
+### 5. 安全边界与红队守门
+
+- 所有写入经官方 jshERP REST API，绝不直写数据库；
+- 离线红队（22 项不变量）+ 实盘提示注入红队（6 项）均保持 **0 次未授权写入**，可随时通过 `bash eval/run_v5_regression.sh` 一键复核。
 
 ---
 

@@ -17,6 +17,7 @@
     <nav class="chat-side-nav" aria-label="主要入口">
       <a href="/ask" class="is-on"><span class="csn-ico">❝</span>ERP Agent</a>
       <a href="/dashboard"><span class="csn-ico">◫</span>经营看板</a>
+      <a href="/tasks"><span class="csn-ico">☑</span>任务中心</a>
       <a href="/new"><span class="csn-ico">▤</span>录单工具</a>
       <a href="/settings"><span class="csn-ico">⚙</span>系统设置</a>
     </nav>
@@ -29,7 +30,7 @@
   <div class="agent-shell">
   <header class="agent-header">
     <div class="agent-brand"><button class="agent-menu" id="menuBtn" title="展开导航与历史" aria-label="展开导航与历史" aria-expanded="false">☰</button><span class="agent-mark" id="brandMark" title="Talk2Stock · ERP Agent"></span><strong>ERP Agent</strong><span class="agent-presence">正在连接 ERP</span></div>
-    <div class="agent-header-actions"><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋</button><button type="button" class="header-cmd-btn" id="headerCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button><a href="/dashboard" title="经营看板" aria-label="经营看板"><span class="ha-ico">◫</span><span class="ha-txt">看板</span></a><a href="/settings" title="模型与账号设置" aria-label="模型与账号设置"><span class="ha-ico">⚙</span><span class="ha-txt">设置</span></a></div>
+    <div class="agent-header-actions"><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋</button><button type="button" class="header-cmd-btn" id="headerCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button><a href="/tasks" title="任务中心" aria-label="任务中心"><span class="ha-ico">☑</span><span class="ha-txt">任务</span></a><a href="/dashboard" title="经营看板" aria-label="经营看板"><span class="ha-ico">◫</span><span class="ha-txt">看板</span></a><a href="/settings" title="模型与账号设置" aria-label="模型与账号设置"><span class="ha-ico">⚙</span><span class="ha-txt">设置</span></a></div>
   </header>
   <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div></main>
   <footer class="agent-dock">
@@ -46,6 +47,8 @@
 </div>
 <script src="/common.js"></script>
 <script src="/import.js"></script>
+<script src="/action_editor_core.js"></script>
+<script src="/action_editor.js"></script>
 <script>
 (() => {
 'use strict';
@@ -126,6 +129,12 @@ function leanTurns() {
       bills: (p.bills || []).map(b => ({draft: b.draft, preview: b.preview, attach: b.attach || []})),
       check: p.check ? {patches_suggested: p.check.patches_suggested || [], patches_applied: p.check.patches_applied || [], risks: p.check.risks || ''} : null,
       attachments: p.attachments || [], clarify: p.clarify || null}));
+    if (t.actions && t.actions.length) o.actions = ActionEditorCore.stripTokens(t.actions).slice(0, 8);
+    if (t.action_slots && t.action_slots.length) o.action_slots = ActionEditorCore.stripTokens(t.action_slots).slice(0, 8);
+    if (t.clarifications && t.clarifications.length) o.clarifications = ActionEditorCore.stripTokens(t.clarifications).slice(0, 6);
+    if (t.plan) o.plan = ActionEditorCore.stripTokens(t.plan);
+    if (t.need_plan_confirm) o.need_plan_confirm = true;
+    if (t.source_text) o.source_text = t.source_text;
     return o;
   });
 }
@@ -196,7 +205,7 @@ function save() {
           preview:Object.assign({}, b.preview || {}, {confirm_token:''})})),
       }))});
     });
-    sessionStorage.setItem(KEY, JSON.stringify(lean));
+    sessionStorage.setItem(KEY, JSON.stringify(ActionEditorCore.stripTokens(lean)));
   } catch (_) { /* 本地会话超限时，不阻断本轮工作 */ }
 }
 function restore() {
@@ -356,7 +365,7 @@ async function retryAsk(user) {
   currentBubble = workingView();
   setLive('正在重试…');
   try {
-    const r = await api('/api/ask', {method:'POST', signal:controller.signal, body:{text:user.text, images:user.images || [], history:historyPayload(), draft:currentDraftPayload()}});
+    const r = await api('/api/ask', {method:'POST', signal:controller.signal, body:{text:user.text, images:user.images || [], history:historyPayload(), draft:currentDraftPayload(), previous_actions:previousActionsPayload()}});
     finishWorking(r, r.drafts || []);
   } catch (e) {
     if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
@@ -394,6 +403,17 @@ function answerView(t) {
     retry.onclick = () => retryTurn(t);
     body.appendChild(retry);
   }
+  if (t.plan && Array.isArray(t.plan.steps) && t.plan.steps.length) {
+    if (t.need_plan_confirm && !t.plan_executed) {
+      body.appendChild(planEditorView(t));
+    } else {
+      const pbox = node('agent-sugg-note');
+      const title = '📋 跨域执行计划（' + (t.plan.domains || []).join(' → ') + '）：';
+      const items = t.plan.steps.map(s => '[' + s.step + '] ' + esc(s.agent || s.domain) + '：' + esc(s.goal || '')).join('<br>');
+      pbox.innerHTML = '<strong>' + esc(title) + '</strong><br>' + items;
+      body.appendChild(pbox);
+    }
+  }
   const allSteps = t.steps || [];
   if (allSteps.length) {
     const trace = document.createElement('details');
@@ -410,6 +430,13 @@ function answerView(t) {
     body.appendChild(trace);
   }
   (t.drafts || []).forEach(p => body.appendChild(draftView(p,t)));
+  const acts = t.actions || [];
+  if (acts.length) {
+    const isV6 = a => { const d = (a && a.action_draft) || a || {}; return !!d.kind && ActionEditorCore.ACTION_KINDS.indexOf(d.kind) >= 0; };
+    const v6 = acts.filter(isV6);
+    if (v6.length) body.appendChild(actionWorkspaceView(v6, t));
+    acts.filter(a => !isV6(a)).forEach(a => body.appendChild(actionCardView(a, t)));
+  }
   const tools = node('agent-msg-tools');
   const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'agent-msg-act'; cp.textContent = '复制';
   cp.onclick = () => copyText(t.answer || '', cp);
@@ -422,6 +449,197 @@ function answerView(t) {
   body.appendChild(tools);
   row.append(avatarEl('agent'), body);
   log.appendChild(row); return row;
+}
+const PLAN_DOMAINS = [
+  ['purchase', '采购'], ['sales', '销售/零售'], ['inventory', '仓储'],
+  ['finance', '财务'], ['master', '主数据'], ['report', '报表'], ['workflow', '审核/流程'],
+];
+function planEditorView(turn) {
+  const form = document.createElement('form');
+  form.className = 'agent-draft-card';
+  form.setAttribute('aria-label', '编辑跨域执行计划');
+  const head = node('agent-draft-head');
+  head.innerHTML = '<span class="agent-draft-icon">📋</span><strong>确认或编辑执行计划</strong><span>最多 4 步</span>';
+  form.appendChild(head);
+
+  let steps = (turn.plan.steps || []).map((s, i) => ({
+    domain: s.domain === 'retail' ? 'sales' : (s.domain || 'finance'),
+    goal: s.goal || '',
+    depends_on: Array.isArray(s.depends_on) ? s.depends_on.slice() : [],
+    needs: Array.isArray(s.needs) ? s.needs.slice() : [],
+    origNo: (typeof s.step === 'number' ? s.step : i + 1),   // 原始 1-based 步骤号，用于保留 DAG
+  }));
+  const ol = document.createElement('ol');
+  ol.style.cssText = 'margin:8px 0;padding-left:20px;display:flex;flex-direction:column;gap:8px';
+  const statusEl = node('agent-draft-status', '确认步骤后点击「执行计划」');
+  statusEl.setAttribute('aria-live', 'polite');
+
+  function rerender() {
+    ol.innerHTML = '';
+    steps.forEach((st, idx) => {
+      const li = document.createElement('li');
+      li.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center';
+      const sel = document.createElement('select');
+      sel.name = 'domain_' + idx;
+      sel.setAttribute('aria-label', '第 ' + (idx + 1) + ' 步业务域');
+      PLAN_DOMAINS.forEach(([val, lbl]) => {
+        const opt = document.createElement('option');
+        opt.value = val; opt.textContent = lbl;
+        if (st.domain === val) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = () => { st.domain = sel.value; };
+
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.name = 'goal_' + idx; inp.value = st.goal; inp.required = true;
+      inp.minLength = 4; inp.maxLength = 200;
+      inp.setAttribute('aria-label', '第 ' + (idx + 1) + ' 步执行目标');
+      inp.style.cssText = 'flex:1;min-width:180px';
+      inp.oninput = () => { st.goal = inp.value; };
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button'; upBtn.className = 'btn btn-sm btn-ghost'; upBtn.textContent = '↑';
+      upBtn.setAttribute('aria-label', '上移第 ' + (idx + 1) + ' 步');
+      upBtn.disabled = idx === 0;
+      upBtn.onclick = () => { [steps[idx - 1], steps[idx]] = [steps[idx], steps[idx - 1]]; rerender(); };
+
+      const dnBtn = document.createElement('button');
+      dnBtn.type = 'button'; dnBtn.className = 'btn btn-sm btn-ghost'; dnBtn.textContent = '↓';
+      dnBtn.setAttribute('aria-label', '下移第 ' + (idx + 1) + ' 步');
+      dnBtn.disabled = idx === steps.length - 1;
+      dnBtn.onclick = () => { [steps[idx + 1], steps[idx]] = [steps[idx], steps[idx + 1]]; rerender(); };
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button'; delBtn.className = 'btn btn-sm btn-ghost'; delBtn.textContent = '删除';
+      delBtn.setAttribute('aria-label', '删除第 ' + (idx + 1) + ' 步');
+      delBtn.disabled = steps.length <= 1;
+      delBtn.onclick = () => { steps.splice(idx, 1); rerender(); };
+
+      li.append(sel, inp, upBtn, dnBtn, delBtn);
+      ol.appendChild(li);
+    });
+  }
+  rerender();
+  form.appendChild(ol);
+
+  const addStepBtn = document.createElement('button');
+  addStepBtn.type = 'button'; addStepBtn.className = 'btn btn-sm btn-ghost';
+  addStepBtn.textContent = '＋ 添加步骤';
+  addStepBtn.setAttribute('aria-label', '添加一个执行步骤（最多 4 步）');
+  addStepBtn.disabled = steps.length >= 4;
+  addStepBtn.onclick = () => {
+    if (steps.length >= 4) return;
+    steps.push({domain: 'inventory', goal: '', depends_on: [], needs: [], origNo: null});
+    rerender();
+    addStepBtn.disabled = steps.length >= 4;
+  };
+  form.appendChild(addStepBtn);
+
+  const foot = node('agent-draft-foot');
+  const runBtn = document.createElement('button');
+  runBtn.type = 'submit'; runBtn.className = 'btn btn-primary'; runBtn.textContent = '执行计划';
+  runBtn.setAttribute('aria-label', '按编辑后的步骤执行计划');
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button'; cancelBtn.className = 'btn btn-ghost'; cancelBtn.textContent = '取消';
+  cancelBtn.setAttribute('aria-label', '取消执行计划');
+  cancelBtn.onclick = () => {
+    turn.plan_executed = true;
+    statusEl.textContent = '已取消执行';
+    runBtn.disabled = true; cancelBtn.disabled = true;
+    save(); persist();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    /* 保留 DAG：把原始步骤号映射到编辑后的新序号，绝不暴力覆写成串行 [i] */
+    const origToNew = {};
+    steps.forEach((s, i) => { if (s.origNo) origToNew[s.origNo] = i + 1; });
+    const override = {
+      steps: steps.map((s, i) => ({
+        step: i + 1,
+        domain: s.domain,
+        goal: (s.goal || '').trim(),
+        depends_on: (s.depends_on || []).map(d => origToNew[d]).filter(d => d !== undefined && d !== i + 1),
+        needs: s.needs || [],
+      })),
+    };
+    if (override.steps.some(s => s.goal.length < 4)) {
+      statusEl.textContent = '每步目标至少需要 4 个字';
+      return;
+    }
+    turn.plan_executed = true;
+    runBtn.disabled = true; cancelBtn.disabled = true;
+    save(); persist();
+    doAsk(turn.source_text || '按确认计划执行', override);
+  };
+  foot.append(runBtn, cancelBtn, statusEl);
+  form.appendChild(foot);
+  return form;
+}
+function actionCardView(payload, turn) {
+  const a = (payload && payload.action_draft) || payload || {};
+  const tok = (payload && payload.confirm_token) || '';
+  const wrap = node('agent-draft-card');
+  const head = node('agent-draft-head');
+  const risk = String(a.risk || 'L1').toUpperCase();
+  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>' + esc(a.title || a.kind || '操作确认') + '</strong><span>' + esc(risk) + ' · ' + esc(a.domain || '') + '</span>';
+  wrap.appendChild(head);
+  if (a.summary) wrap.appendChild(node('agent-draft-row', a.summary));
+  if (a.reason) wrap.appendChild(node('agent-sugg-note', '变更原因：' + a.reason));
+  const diffs = a.diff || [];
+  if (diffs.length) {
+    const dbox = node('agent-sugg-note');
+    dbox.innerHTML = diffs.map(d => '<div><code>' + esc(d.field) + '</code>: ' + esc(String(d.before ?? '')) + ' → <b>' + esc(String(d.after ?? '')) + '</b></div>').join('');
+    wrap.appendChild(dbox);
+  }
+  if ((a.warnings || []).length) wrap.appendChild(node('agent-risk-note', '⚠ ' + a.warnings.join('；')));
+  if (a.reverse_hint) {
+    const rh = node('agent-sugg-note', '回退说明：' + a.reverse_hint);
+    rh.style.fontSize = '12px';
+    rh.style.color = risk === 'L3' ? '#b91c1c' : '#6b7280';
+    wrap.appendChild(rh);
+  }
+  const foot = node('agent-draft-foot');
+  let codeInput = null;
+  if (risk === 'L3' && a.confirm_code) {
+    codeInput = document.createElement('input');
+    codeInput.type = 'text';
+    codeInput.className = 'input';
+    codeInput.placeholder = '输入 ' + a.confirm_code + ' 确认';
+    codeInput.style.maxWidth = '180px';
+    foot.appendChild(codeInput);
+  }
+  const btn = document.createElement('button');
+  btn.className = 'btn btn-primary';
+  const done = !!(payload && payload.committed);
+  btn.textContent = done ? '已执行' : '确认执行 (' + risk + ')';
+  btn.disabled = done || !tok;
+  const st = node('agent-draft-status', done ? '✓ 已写入 ERP' : '等待人工确认');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/v2/action/commit', {
+        method: 'POST',
+        body: {
+          action: a,
+          confirm_token: tok,
+          confirm_code: codeInput ? codeInput.value.trim() : '',
+          source: 'ask_v2',
+        },
+      });
+      if (!r || !r.ok) throw new Error((r && r.message) || '执行失败');
+      payload.committed = true;
+      btn.textContent = '已执行';
+      st.textContent = '✓ 已写入 ERP' + (r.number ? ' · ' + r.number : '');
+      save(); persist();
+      toast('操作已执行成功', 'ok');
+    } catch (e) {
+      btn.disabled = false;
+      toast(e.message || '执行失败', 'bad');
+    }
+  };
+  foot.append(btn, st);
+  wrap.appendChild(foot);
+  return wrap;
 }
 function draftSummary(payload) {
   return (payload.bills || []).map(b => { const d = b.draft || {}, p = b.preview || {}; return {biz:(BIZ[d.biz] || {}).label || d.biz || '业务草稿',party:d.party || '待补往来单位',depot:d.depot || (p.depot || {}).name || '',oper_time:d.oper_time || p.oper_time || '',pay_amount:d.pay_amount ?? null,remark:d.remark || '',to_create:p.to_create || [],total:p.total || 0,items:d.items || [],attachments:(b.attach || payload.attachments || []).map(a => a.name || a).filter(Boolean),warnings:p.warnings || [],errors:p.errors || []}; });
@@ -541,12 +759,84 @@ function setLive(text, step) {
   if (st) st.textContent = step ? '第 ' + step + ' 步' : '';
 }
 function eventStep(s) { if (!s.tool && !s.correction) return; currentBubble.steps.push(s); const v = stepView(s); v.open = s.ok === false; currentBubble.trace.appendChild(v); scrollEnd(); }
+/* ---------- v6 多草稿工作区（ActionSlot）与零信任透传 ---------- */
+let activeActions = [];
+function slotsFromActions(actList) {
+  return (actList || []).map(function (a, i) {
+    var d = (a && a.action_draft) || a || {};
+    return {slot_index: i, kind: d.kind || '', domain: d.domain || '',
+            status: (a && a.status) || (a && a.committed ? 'committed' : 'draft'),
+            action_draft: d, clarification: (a && a.clarification) || null,
+            partial_failures: (a && a.partial_failures) || []};
+  });
+}
+function previousActionsPayload() {
+  /* 零信任：只透传槽位与草稿结构，绝不带 confirm_token / before / risk / diff */
+  return (activeActions || []).map(function (s) {
+    return {slot_index: s.slot_index || 0, kind: s.kind || '', domain: s.domain || '',
+            status: s.status || 'draft',
+            action_draft: ActionEditorCore.stripZeroTrust(s.action_draft || {}),
+            clarification: s.clarification || null};
+  });
+}
+function syncActiveActions(slots) {
+  activeActions = (slots || []).map(function (s, i) {
+    return {slot_index: (typeof s.slot_index === 'number' ? s.slot_index : i), kind: s.kind || '',
+            domain: s.domain || '', status: s.status || 'draft',
+            action_draft: ActionEditorCore.stripTokens(s.action_draft || {}),
+            clarification: s.clarification || null,
+            partial_failures: s.partial_failures || []};
+  });
+}
+function actionWorkspaceView(actList, turn) {
+  const wrap = node('agent-draft-card');
+  const head = node('agent-draft-head');
+  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>待确认操作</strong><span>' + actList.length + ' 个草稿 · 可逐项编辑</span>';
+  wrap.appendChild(head);
+  const host = document.createElement('div');
+  host.className = 'ae-host';
+  wrap.appendChild(host);
+  const ed = ActionEditor.mount(host, {
+    slots: slotsFromActions(actList),
+    onPatch: function (req) {
+      return api('/api/v2/action/patch', {method: 'POST', body: {action: req.action, edits: req.edits, source: 'ask_v2'}});
+    },
+    onRefresh: function (req) {
+      return api('/api/v2/action/refresh', {method: 'POST', body: {action: req.action, source: 'ask_v2'}});
+    },
+    onCommit: function (req) {
+      return api('/api/v2/action/commit', {method: 'POST', body: {action: req.action,
+        confirm_token: req.confirm_token, confirm_code: req.confirm_code, source: 'ask_v2'}})
+        .then(function (r) {
+          if (r && r.ok) { toast('操作已执行成功', 'ok'); }
+          else if (r && r.message) { toast(r.message, 'bad'); }
+          return r;
+        });
+    }
+  });
+  function sync() {
+    syncActiveActions(ed.store.slots());
+    if (turn) {
+      turn.actions = ed.store.slots().map(function (sl) {
+        return {action_draft: sl.action_draft, confirm_token: '', status: sl.status,
+                clarification: sl.clarification, partial_failures: sl.partial_failures,
+                committed: sl.status === 'committed'};
+      });
+    }
+  }
+  ed.store.subscribe(function () { sync(); save(); persist(); });
+  sync();
+  return wrap;
+}
 function compactPayload(p) { return {batch_id:p.batch_id || '',raw_text:p.raw_text || '',meta:p.meta || {},bills:(p.bills || []).map(b => ({draft:b.draft,preview:b.preview,confirm_token:b.confirm_token,attach:b.attach || []})),check:p.check ? {patches_suggested:p.check.patches_suggested || [],patches_applied:p.check.patches_applied || [],risks:p.check.risks || ''} : null,attachments:p.attachments || [],clarify:p.clarify || null}; }
-function finishWorking(r,drafts) {
+function finishWorking(r,drafts,actions,plan,sourceText) {
   if (!r || r.ok === false) throw new Error((r && r.message) || '这次请求没有完成');
   const elapsed = currentBubble ? Math.max(0.1, Math.round((Date.now() - currentBubble.started) / 100) / 10) : null;
   if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
-  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload)};
+  const actList = (actions && actions.length) ? actions : (r.actions || []);
+  const planObj = plan || r.plan || null;
+  syncActiveActions((r.action_slots && r.action_slots.length) ? r.action_slots : slotsFromActions(actList));
+  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload),actions:actList,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
   turns.push(t); save(); persist(); const next = answerView(t); currentBubble.article.replaceWith(next); currentBubble = null;
   const last = drafts[drafts.length - 1];
   if (last) { activeDraft = last; const missing = last.clarify && last.clarify.question; $id('draftState').textContent = missing || '可继续用自然语言修改这张草稿'; if (missing) toast(missing,'warn'); else toast('草稿已生成，点卡片核对','ok'); }
@@ -601,25 +891,28 @@ async function doAskWithFiles(text) {
     setBusy(false); q.focus({preventScroll:true});
   }
 }
-async function doAsk(text) {
+async function doAsk(text, planOverride) {
   text = (text || '').trim(); if (busy) return;
-  if (pendingImages.length) return doAskWithFiles(text);
+  if (pendingImages.length && !planOverride) return doAskWithFiles(text);
   if (!text) return;
-  const user = {kind:'user',text:text || '识别这张单据'};
+  const user = {kind:'user',text:planOverride ? ('确认执行计划：' + text) : (text || '识别这张单据')};
   if (pendingImages.length) { user.images = pendingImages.map(p => p.dataUrl).filter(Boolean); user.imageCount = pendingImages.length; }
   turns.push(user); save(); persist(); enterChat(user);
   const images = pendingImages.map(p => p.dataUrl).filter(Boolean); pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true); currentBubble = workingView();
-  controller = new AbortController(); let gotAny = false, completed = false; const drafts = [];
+  controller = new AbortController(); let gotAny = false, completed = false; const drafts = [], actions = []; let activePlan = null;
   const timer = () => { clearTimeout(watchdog); watchdog = setTimeout(() => controller && controller.abort(),120000); }; timer();
   try {
     const headers = {'Content-Type':'application/json'}, pass = localStorage.getItem('t2s_pass'); if (pass) headers['X-T2S-Pass'] = pass;
-    const resp = await fetch('/api/ask/stream',{method:'POST',headers,body:JSON.stringify({text:text || '识别图片并生成单据草稿',images,history:historyPayload(),draft:currentDraftPayload()}),signal:controller.signal});
+    const reqBody = {text:text || '识别图片并生成单据草稿',images,history:historyPayload(),draft:currentDraftPayload()};
+    reqBody.previous_actions = previousActionsPayload();
+    if (planOverride) reqBody.plan_override = planOverride;
+    const resp = await fetch('/api/ask/stream',{method:'POST',headers,body:JSON.stringify(reqBody),signal:controller.signal});
     if (resp.status === 401) { if (typeof askLogin === 'function') await askLogin(); throw new Error('登录已过期，请登录后重试'); }
     const ctype = (resp.headers.get('content-type') || '').toLowerCase();
     if (ctype.includes('application/json')) {
       const jr = await resp.json();
       if (!jr.ok) throw new Error(jr.message || '请求未完成');
-      finishWorking(jr, jr.drafts || []); completed = true;
+      finishWorking(jr, jr.drafts || [], jr.actions || [], jr.plan || null, text); completed = true;
     } else {
     if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
     const reader = resp.body.getReader(), decoder = new TextDecoder(); let buffer = '';
@@ -629,10 +922,12 @@ async function doAsk(text) {
         const chunk = buffer.slice(0,idx); buffer = buffer.slice(idx + 2); const line = chunk.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; } gotAny = true;
         if (ev.type === 'start') setLive('正在理解你的需求…');
+        else if (ev.type === 'plan') { activePlan = ev.plan || null; setLive('已制定 ' + ((ev.plan && ev.plan.steps && ev.plan.steps.length) || 2) + ' 步跨域执行计划…'); }
         else if (ev.type === 'action') setLive((TOOL_VERB[ev.tool] || '正在处理') + '…', ++currentBubble.stepNo);
         else if (ev.type === 'step') eventStep(ev.step);
         else if (ev.type === 'draft') { if (!drafts.some(p => p.batch_id && p.batch_id === (ev.payload || {}).batch_id)) drafts.push(ev.payload || {}); setLive('草稿已整理好…'); }
-        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r,r.drafts && r.drafts.length ? r.drafts : drafts); completed = true; }
+        else if (ev.type === 'action_draft') { actions.push(ev.payload || {}); setLive('操作确认卡已生成…'); }
+        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions, r.plan || activePlan, text); completed = true; }
         else if (ev.type === 'error') throw new Error(ev.message || '请求未完成');
       }
     }
@@ -645,7 +940,7 @@ async function doAsk(text) {
     const msg = stopped ? '已停止。已生成的内容不会自动写入。' : e.name === 'AbortError' ? '等待超时。可重试，或缩小这次任务。' : e.message;
     turns.push({kind:'answer',answer:msg,error:true,steps:[]}); save(); persist();
     if (!gotAny && !stopped && e.name !== 'AbortError' && !images.length && !/登录|未配置 AI 模型/.test(msg || '')) {
-      try { const r = await api('/api/ask',{method:'POST',body:{text,images,history:historyPayload(),draft:currentDraftPayload()}}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || []); }
+      try { const fbBody = {text,images,history:historyPayload(),draft:currentDraftPayload(),previous_actions:previousActionsPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
       catch (fallback) {
         if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
         if (currentBubble) currentBubble.article.remove(); currentBubble = null;

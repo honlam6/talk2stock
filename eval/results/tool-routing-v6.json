@@ -1,0 +1,10 @@
+{
+  "recall": 1.0,
+  "hits": 94,
+  "total": 94,
+  "avg_injected": 9.159574468085106,
+  "min_injected": 7,
+  "max_injected": 12,
+  "misses": [],
+  "cases": "eval/ask_cases_v3.jsonl"
+}
