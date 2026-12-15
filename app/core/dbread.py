@@ -93,8 +93,14 @@ class DbError(Exception):
 # --------------------------------------------------------------------------
 def _creds():
     conf = (cfgmod.load() or {}).get("db") or {}
-    pwd, dbname, user = conf.get("pass") or conf.get("password"), conf.get("name") or conf.get("database"), conf.get("user")
-    container = conf.get("container")
+    mode = (os.environ.get("T2S_DB_MODE") or conf.get("mode") or "auto").strip().lower()
+    host = (os.environ.get("T2S_DB_HOST") or conf.get("host") or "").strip()
+    port = os.environ.get("T2S_DB_PORT") or conf.get("port") or "3306"
+    pwd = os.environ.get("T2S_DB_PASS") or conf.get("pass") or conf.get("password")
+    dbname = os.environ.get("T2S_DB_NAME") or conf.get("name") or conf.get("database")
+    user = os.environ.get("T2S_DB_USER") or conf.get("user")
+    container = os.environ.get("T2S_DB_CONTAINER") or conf.get("container")
+    ssl_mode = (os.environ.get("T2S_DB_SSL_MODE") or conf.get("ssl_mode") or "").strip()
     try:
         with open(COMPOSE_PATH, encoding="utf-8") as f:
             text = f.read()
@@ -107,6 +113,10 @@ def _creds():
     except OSError:
         pass
     return {
+        "mode": mode,
+        "host": host,
+        "port": str(port or "3306"),
+        "ssl_mode": ssl_mode,
         "container": container or "erp-mysql",
         "user": user or "root",
         "password": pwd or "123456",
@@ -119,12 +129,21 @@ def _mysql_cmd(extra_init=""):
     init = "START TRANSACTION READ ONLY; SET SESSION MAX_EXECUTION_TIME=8000"
     if extra_init:
         init += "; " + extra_init
-    cmd = [
-        "docker", "exec", "-i", "-e", "MYSQL_PWD=" + c["password"], c["container"],
-        "mysql", "-u" + c["user"], "-D" + c["name"],
+    common_args = [
+        "-u" + c["user"], "-D" + c["name"],
         "--default-character-set=utf8mb4", "--batch", "--raw",
         "--connect-timeout=5", "--init-command=" + init,
     ]
+    use_tcp = (c["mode"] == "tcp") or (c["mode"] != "docker" and bool(c["host"]))
+    if use_tcp:
+        tcp_host = c["host"] or "127.0.0.1"
+        ssl_args = ["--ssl-mode=" + c["ssl_mode"]] if c["ssl_mode"] else []
+        cmd = ["mysql", "-h", tcp_host, "-P", c["port"]] + ssl_args + common_args
+    else:
+        cmd = [
+            "docker", "exec", "-i", "-e", "MYSQL_PWD=" + c["password"], c["container"],
+            "mysql",
+        ] + common_args
     return cmd, c
 
 
@@ -159,11 +178,13 @@ def _parse_rows(out, limit=ROW_LIMIT):
 
 def _run(sql, limit=ROW_LIMIT):
     """执行一条只读 SQL，返回 {columns, rows, row_count, truncated}。"""
-    cmd, _ = _mysql_cmd()
+    cmd, c = _mysql_cmd()
+    env = os.environ.copy()
+    env["MYSQL_PWD"] = c["password"]
     try:
         p = subprocess.run(cmd, input=(sql.rstrip(";") + ";\n").encode("utf-8"),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=SQL_TIMEOUT)
+                           timeout=SQL_TIMEOUT, env=env)
     except subprocess.TimeoutExpired:
         raise DbError("查询超时（超过 %d 秒），请加条件或 LIMIT 缩小范围" % SQL_TIMEOUT)
     except OSError as e:

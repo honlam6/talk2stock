@@ -10,7 +10,7 @@ import time
 import urllib.parse
 from collections import defaultdict
 
-from .erp import get_client, parallel
+from .erp import JshERP, get_client, parallel
 
 # 计入"采购/销售"口径的子类型
 BUY_SUBS = {"采购"}
@@ -198,9 +198,23 @@ def recent_bills(erp=None, limit=12, bills=None):
     备注/联系人/经手人/附件等），让前端点开单条即可看全，无需再请求一次。
     """
     erp = erp or get_client()
+    if bills is None and isinstance(erp, JshERP):
+        try:
+            from . import ledger as ledgermod
+            sql_res = ledgermod.recent_bills(limit=limit)
+            if sql_res is not None:
+                return sql_res
+        except Exception:
+            pass
     bills = bills if bills is not None else erp.all_bills()
     bills = [b for b in bills if str(b.get("deleteFlag")) != "1"]
-    bills.sort(key=lambda b: str(b.get("operTime") or ""), reverse=True)
+    bills.sort(
+        key=lambda b: (
+            str(b.get("operTime") or ""),
+            int(b["id"]) if isinstance(b.get("id"), (int, float)) or str(b.get("id") or "").isdigit() else 0,
+        ),
+        reverse=True,
+    )
     out = []
     for b in bills[:limit]:
         def _s(v):

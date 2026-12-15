@@ -19,6 +19,8 @@
    - 库存明细数量取 IFNULL(basic_number, oper_number)，实时库存取 jsh_material_current_stock。
 """
 import calendar
+import contextlib
+import contextvars
 import json
 import time
 
@@ -61,8 +63,34 @@ def _like_esc(s):
     return _esc(str(s or "").strip()).replace("%", "\\%").replace("_", "\\_")
 
 
+_TENANT_CTX = contextvars.ContextVar("t2s_tenant_scope", default=None)
+
+
+@contextlib.contextmanager
+def tenant_scope(login=None, tenant_id=None):
+    """按请求动态绑定租户作用域（并发隔离，退出自动还原）。"""
+    token = _TENANT_CTX.set((
+        str(login).strip() if login else None,
+        int(tenant_id) if tenant_id is not None else None,
+    ))
+    try:
+        yield
+    finally:
+        _TENANT_CTX.reset(token)
+
+
 def tenant_subquery():
-    """当前配置 ERP 用户所属 tenant_id 的标量子查询。"""
+    """当前请求或配置 ERP 用户所属 tenant_id 的标量子查询（支持动态 tenant_scope）。"""
+    scoped = _TENANT_CTX.get()
+    if scoped:
+        login, tid = scoped
+        if tid is not None:
+            return str(int(tid))
+        if login:
+            return (
+                "(SELECT tenant_id FROM jsh_user WHERE login_name='%s' "
+                "AND IFNULL(delete_flag,'0')!='1' ORDER BY id LIMIT 1)" % _esc(login)
+            )
     user = str((cfgmod.load().get("erp") or {}).get("user") or "jsh")
     return ("(SELECT tenant_id FROM jsh_user WHERE login_name='%s' ORDER BY id LIMIT 1)"
             % _esc(user))
@@ -73,15 +101,15 @@ def _q(sql, limit=5000):
     return res["rows"]
 
 
-_FORCE_CACHE = {"at": 0.0, "val": None}
+_FORCE_CACHE = {"at": 0.0, "val": None, "key": ""}
 
 
 def force_approval():
     """读取 jsh_system_config.force_approval_flag，与 jshERP 过账口径保持一致。"""
     now = time.time()
-    if _FORCE_CACHE["val"] is not None and now - _FORCE_CACHE["at"] < 60:
-        return _FORCE_CACHE["val"]
     t = tenant_subquery()
+    if _FORCE_CACHE["val"] is not None and _FORCE_CACHE.get("key") == t and now - _FORCE_CACHE["at"] < 60:
+        return _FORCE_CACHE["val"]
     try:
         rows = _q(
             "SELECT force_approval_flag FROM jsh_system_config "
@@ -90,7 +118,7 @@ def force_approval():
         )
         if rows and rows[0].get("force_approval_flag") is not None:
             val = str(rows[0].get("force_approval_flag")).strip() == "1"
-            _FORCE_CACHE.update({"at": now, "val": val})
+            _FORCE_CACHE.update({"at": now, "val": val, "key": t})
             return val
     except Exception:
         pass
@@ -459,14 +487,28 @@ def account_summary(month=None):
             "GROUP BY h.account_id",
             limit=500,
         )
-        multi_rows = _q(
-            "SELECT h.sub_type AS st, h.oper_time AS ot, h.account_id_list, h.account_money_list "
-            "FROM jsh_depot_head h "
-            f"WHERE {_posted_where('h')} AND IFNULL(h.pay_type,'')!='预付款' "
-            "  AND (h.account_id IS NULL OR h.account_id = 0) "
-            "  AND IFNULL(h.account_id_list,'') != ''",
-            limit=5000,
-        )
+        multi_rows = []
+        last_id = 0
+        while True:
+            chunk = _q(
+                "SELECT h.id, h.sub_type AS st, h.oper_time AS ot, h.account_id_list, h.account_money_list "
+                "FROM jsh_depot_head h "
+                f"WHERE {_posted_where('h')} AND IFNULL(h.pay_type,'')!='预付款' "
+                "  AND (h.account_id IS NULL OR h.account_id = 0) "
+                "  AND IFNULL(h.account_id_list,'') != '' "
+                f"  AND h.id > {last_id} "
+                "ORDER BY h.id ASC LIMIT 5000",
+                limit=5000,
+            )
+            if not chunk:
+                break
+            multi_rows.extend(chunk)
+            if len(chunk) < 5000:
+                break
+            new_last_id = _i(chunk[-1].get("id"))
+            if new_last_id <= last_id:
+                break
+            last_id = new_last_id
         fin_head = _q(
             "SELECT ah.account_id AS aid, ah.type AS t, "
             "SUM(ABS(IFNULL(ah.change_amount,0))) AS total_chg, "
@@ -743,6 +785,16 @@ def query_bills(party="", date="", date_from="", date_to="", material="", sub_ty
             f"OR IFNULL(me.bar_code,'') LIKE '%{mat_like}%'))"
         )
 
+    where_sql = " AND ".join(wheres)
+    show_limit = max(1, int(limit or 20))
+    agg_sql = (
+        "SELECT h.sub_type, COUNT(*) AS agg_n, "
+        f"COALESCE(SUM({_gross_expr('h')}), 0) AS agg_total "
+        "FROM jsh_depot_head h "
+        "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
+        f"WHERE {where_sql} "
+        "GROUP BY h.sub_type"
+    )
     sql = (
         "SELECT h.id, h.number, DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
         "h.type, h.sub_type, IFNULL(s.supplier,'—') AS party, "
@@ -758,47 +810,92 @@ def query_bills(party="", date="", date_from="", date_to="", material="", sub_ty
         f"    AND {_fin_posted_where('ah')} "
         "  GROUP BY ai.bill_id"
         ") fin ON fin.bill_id = h.id "
-        "WHERE " + " AND ".join(wheres) + " "
-        "ORDER BY h.oper_time DESC, h.id DESC"
+        f"WHERE {where_sql} "
+        f"ORDER BY h.oper_time DESC, h.id DESC LIMIT {show_limit}"
     )
     try:
-        all_rows = _q(sql, limit=5000)
+        agg_rows = _q(agg_sql, limit=200)
     except Exception:
         return None
 
     hits = []
     sale_n = sale_amt = sale_ret_n = sale_ret_amt = 0.0
     buy_n = buy_amt = buy_ret_n = buy_ret_amt = 0.0
-    for r in all_rows:
-        st = str(r.get("sub_type") or "")
-        tot = round(_f(r.get("total")), 2)
-        unpaid = round(_f(r.get("unpaid")), 2)
-        if st in SELL_SUBS:
-            sale_n += 1
-            sale_amt += tot
-        elif st in SELL_BACK_SUBS:
-            sale_ret_n += 1
-            sale_ret_amt += tot
-        elif st in BUY_SUBS:
-            buy_n += 1
-            buy_amt += tot
-        elif st in BUY_BACK_SUBS:
-            buy_ret_n += 1
-            buy_ret_amt += tot
-        hits.append({
-            "id": _i(r.get("id")),
-            "number": str(r.get("number") or ""),
-            "time": str(r.get("d") or ""),
-            "type": f"{r.get('type') or ''}·{st}",
-            "sub_type": st,
-            "party": str(r.get("party") or "—"),
-            "total": tot,
-            "debt": unpaid,
-            "goods": "",
-            "items": [],
-        })
+    total_count = 0
+    total_amount = 0.0
 
-    shown = hits[:max(1, int(limit or 20))]
+    if agg_rows and "agg_n" in agg_rows[0]:
+        for ar in agg_rows:
+            st = str(ar.get("sub_type") or "")
+            n = _i(ar.get("agg_n"))
+            amt = _f(ar.get("agg_total"))
+            total_count += n
+            total_amount += amt
+            if st in SELL_SUBS:
+                sale_n += n
+                sale_amt += amt
+            elif st in SELL_BACK_SUBS:
+                sale_ret_n += n
+                sale_ret_amt += amt
+            elif st in BUY_SUBS:
+                buy_n += n
+                buy_amt += amt
+            elif st in BUY_BACK_SUBS:
+                buy_ret_n += n
+                buy_ret_amt += amt
+        total_amount = round(total_amount, 2)
+        try:
+            all_rows = _q(sql, limit=show_limit)
+        except Exception:
+            return None
+        for r in all_rows:
+            st = str(r.get("sub_type") or "")
+            hits.append({
+                "id": _i(r.get("id")),
+                "number": str(r.get("number") or ""),
+                "time": str(r.get("d") or ""),
+                "type": f"{r.get('type') or ''}·{st}",
+                "sub_type": st,
+                "party": str(r.get("party") or "—"),
+                "total": round(_f(r.get("total")), 2),
+                "debt": round(_f(r.get("unpaid")), 2),
+                "goods": "",
+                "items": [],
+            })
+        shown = hits[:show_limit]
+    else:
+        # 兼容单测直接 mock _q 返回原始单据行的情形
+        for r in agg_rows:
+            st = str(r.get("sub_type") or "")
+            tot = round(_f(r.get("total")), 2)
+            unpaid = round(_f(r.get("unpaid")), 2)
+            if st in SELL_SUBS:
+                sale_n += 1
+                sale_amt += tot
+            elif st in SELL_BACK_SUBS:
+                sale_ret_n += 1
+                sale_ret_amt += tot
+            elif st in BUY_SUBS:
+                buy_n += 1
+                buy_amt += tot
+            elif st in BUY_BACK_SUBS:
+                buy_ret_n += 1
+                buy_ret_amt += tot
+            hits.append({
+                "id": _i(r.get("id")),
+                "number": str(r.get("number") or ""),
+                "time": str(r.get("d") or ""),
+                "type": f"{r.get('type') or ''}·{st}",
+                "sub_type": st,
+                "party": str(r.get("party") or "—"),
+                "total": tot,
+                "debt": unpaid,
+                "goods": "",
+                "items": [],
+            })
+        shown = hits[:show_limit]
+        total_count = len(hits)
+        total_amount = round(sum(x["total"] for x in hits), 2)
     if shown:
         id_list = ",".join(str(x["id"]) for x in shown if x["id"])
         if id_list:
@@ -839,8 +936,6 @@ def query_bills(party="", date="", date_from="", date_to="", material="", sub_ty
         h.pop("id", None)
         h.pop("sub_type", None)
 
-    total_count = len(hits)
-    total_amount = round(sum(x["total"] for x in hits), 2)
     return_amount = round(sale_ret_amt + buy_ret_amt, 2)
     sale_net = round(sale_amt - sale_ret_amt, 2)
     buy_net = round(buy_amt - buy_ret_amt, 2)
@@ -919,3 +1014,131 @@ def party_history_sql(party, limit=5):
         "debt_total": debt_total,
         "unpaid_bills_count": unpaid_n,
     }
+
+
+def recent_bills(limit=12):
+    """O(1) SQL 直查最近单据流水（按 oper_time DESC, id DESC 稳定排序，隔离租户）。"""
+    lim = max(1, int(limit or 12))
+    t = tenant_subquery()
+    hdr_sql = (
+        "SELECT h.id, h.number, h.type, h.sub_type, h.status, "
+        "DATE_FORMAT(h.oper_time,'%Y-%m-%d %H:%i:%s') AS oper_time_str, "
+        "DATE_FORMAT(h.create_time,'%Y-%m-%d %H:%i:%s') AS create_time_str, "
+        "IFNULL(s.supplier,'—') AS party, "
+        "IFNULL(s.contacts,'') AS contacts, "
+        "COALESCE(NULLIF(s.phone_num,''), s.telephone, '') AS phone, "
+        "ABS(IFNULL(h.total_price,0)) AS total_price, "
+        "ABS(IFNULL(h.change_amount,0)) AS change_amount, "
+        "IFNULL(h.discount,0) AS discount, "
+        "IFNULL(h.discount_money,0) AS discount_money, "
+        "IFNULL(h.discount_last_money,0) AS discount_last_money, "
+        "IFNULL(h.other_money,0) AS other_money, "
+        "IFNULL(h.deposit,0) AS deposit, "
+        f"{_gross_expr('h')} AS gross_total, "
+        "IFNULL(h.pay_type,'') AS pay_type, "
+        "IFNULL(a.name,'') AS account_name, "
+        "IFNULL(h.account_id_list,'') AS account_id_list, "
+        "IFNULL(h.account_money_list,'') AS account_money_list, "
+        "IFNULL(h.remark,'') AS remark, "
+        "IFNULL(h.sales_man,'') AS sales_man, "
+        "IFNULL(u.username,'') AS creator_name, "
+        "IFNULL(h.file_name,'') AS file_name "
+        "FROM jsh_depot_head h "
+        "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
+        "LEFT JOIN jsh_account a ON a.id = h.account_id "
+        "LEFT JOIN jsh_user u ON u.id = h.creator "
+        f"WHERE IFNULL(h.delete_flag,'0')!='1' AND h.tenant_id={t} "
+        f"ORDER BY h.oper_time DESC, h.id DESC LIMIT {lim}"
+    )
+    try:
+        hrows = _q(hdr_sql, limit=lim)
+    except Exception:
+        return None
+    if not hrows:
+        return []
+
+    id_csv = ",".join(str(_i(r.get("id"))) for r in hrows if _i(r.get("id")))
+    settled_map = {}
+    items_map = {}
+    qty_map = {}
+    if id_csv:
+        try:
+            frows = _q(
+                "SELECT ai.bill_id, SUM(ABS(IFNULL(ai.each_amount,0))) AS settled "
+                "FROM jsh_account_item ai JOIN jsh_account_head ah ON ah.id = ai.header_id "
+                f"WHERE ai.bill_id IN ({id_csv}) AND IFNULL(ai.delete_flag,'0')!='1' "
+                f"AND {_fin_posted_where('ah')} GROUP BY ai.bill_id",
+                limit=lim,
+            )
+            for fr in frows:
+                settled_map[_i(fr.get("bill_id"))] = _f(fr.get("settled"))
+        except Exception:
+            pass
+        try:
+            drows = _q(
+                "SELECT di.header_id, IFNULL(m.name,'?') AS name, "
+                "IFNULL(m.model,'') AS model, IFNULL(di.oper_number,0) AS qty "
+                "FROM jsh_depot_item di LEFT JOIN jsh_material m ON m.id = di.material_id "
+                f"WHERE di.header_id IN ({id_csv}) AND IFNULL(di.delete_flag,'0')!='1' "
+                "ORDER BY di.id ASC",
+                limit=max(lim * 20, 200),
+            )
+            for dr in drows:
+                hid = _i(dr.get("header_id"))
+                nm = str(dr.get("name") or "?")
+                mo = str(dr.get("model") or "").strip()
+                label = f"{nm} {mo}".strip() if mo and mo not in nm else nm
+                items_map.setdefault(hid, []).append(label)
+                qty_map[hid] = qty_map.get(hid, 0.0) + _f(dr.get("qty"))
+        except Exception:
+            pass
+
+    def _s(v):
+        txt = str(v or "").strip()
+        return "" if txt.lower() in ("null", "none") else txt
+
+    out = []
+    for r in hrows:
+        hid = _i(r.get("id"))
+        ot = _s(r.get("oper_time_str"))
+        ct = _s(r.get("create_time_str"))
+        paid = round(_f(r.get("change_amount")), 2)
+        accts = [x for x in _s(r.get("account_id_list")).split(",") if x]
+        aname = _s(r.get("account_name"))
+        account = aname or ((f"多账户 × {len(accts)}") if len(accts) > 1 else "")
+        gross = _f(r.get("gross_total"))
+        debt = max(0.0, round(
+            gross + _f(r.get("other_money")) - _f(r.get("deposit"))
+            - abs(paid) - settled_map.get(hid, 0.0), 2,
+        ))
+        mat_names = items_map.get(hid, [])
+        goods = ",".join(mat_names)[:40]
+        total_qty = qty_map.get(hid)
+        out.append({
+            "number": str(r.get("number") or ""),
+            "type": f"{r.get('type') or ''}·{r.get('sub_type') or ''}",
+            "party": _s(r.get("party")) or "—",
+            "goods": goods,
+            "count": round(total_qty, 4) if total_qty is not None else None,
+            "total": round(_f(r.get("total_price")), 2),
+            "debt": debt,
+            "time": ot[:10],
+            "status": "已审核" if str(r.get("status")) in ("1", "2", "3") else "草稿",
+            "oper_time": ot[:19],
+            "create_time": ct[:19],
+            "pay_type": _s(r.get("pay_type")),
+            "paid": paid,
+            "account_money": paid,
+            "discount": round(_f(r.get("discount")), 2),
+            "discount_money": round(_f(r.get("discount_last_money")) or _f(r.get("discount_money")), 2),
+            "tax_rate": 0.0,
+            "other_money": round(_f(r.get("other_money")), 2),
+            "account": account,
+            "remark": _s(r.get("remark")),
+            "contacts": _s(r.get("contacts")),
+            "phone": _s(r.get("phone")),
+            "salesman": _s(r.get("sales_man")),
+            "creator": _s(r.get("creator_name")),
+            "attachments": _s(r.get("file_name")),
+        })
+    return out

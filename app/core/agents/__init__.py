@@ -23,10 +23,12 @@ from .. import config as cfgmod
 from .. import contracts as contractsmod
 from .. import dbread as dbmod
 from .. import gate as gatemod
+from .. import ledger as ledgermod
 from .. import perms as permsmod
 from .. import tools as toolsmod
 from ..erp import get_client
 from . import planner as plannermod
+from .blackboard import RunBlackboard
 from .profiles import DOMAIN_PROFILES
 
 from . import router as routermode
@@ -1679,6 +1681,20 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         }
 
     base_context = askmod._conversation_context(history) if history else ""
+    req_login = getattr(eff_perm, "login", None) or getattr(erp, "user", None)
+    with ledgermod.tenant_scope(login=req_login):
+        return _run_omni_ask_scoped(
+            route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
+            native_mode, _emit, base_context, images, previous_draft, attachments,
+            plan_usage, planner_ms, draft_events, action_events, plan, on_event,
+        )
+
+
+def _run_omni_ask_scoped(
+    route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
+    native_mode, _emit, base_context, images, previous_draft, attachments,
+    plan_usage, planner_ms, draft_events, action_events, plan, on_event,
+):
     tool_ctx = toolsmod.ToolContext(
         erp=erp, on_event=_emit, images=images,
         previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
