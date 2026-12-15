@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Talk2Stock · Omni v6 智能经营中枢</title>
+  <title>Talk2Stock · ERP Omni Agent 智能经营中枢</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
     :root {
@@ -499,7 +499,7 @@
         <div id="brandSealSlot" class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-[#fffdf8] border border-[#c49b3b]/45 shadow-sm"></div>
         <div class="flex items-baseline gap-2 min-w-0">
           <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] truncate">Talk2Stock</h1>
-          <span class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#9a741d] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">Omni v6</span>
+          <span class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#9a741d] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">ERP Omni Agent</span>
           <span id="liveStatusPill" class="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#1b7a58]">
             <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>
             <span id="liveStatusText">正在连接 ERP 引擎…</span>
@@ -666,7 +666,7 @@
           <!-- TOP ARC: 4 Domain Pavilions -->
           <div id="topArcGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch"></div>
 
-          <!-- DEAD CENTER: Sculptural Astrolabe Omni v6 Core -->
+          <!-- DEAD CENTER: Sculptural Astrolabe ERP Omni Agent Core -->
           <div class="flex items-center justify-center py-2">
             <div id="routerCoreNode" class="anim-core-pulse relative flex items-center gap-4 pl-3 pr-6 py-2.5 rounded-full bg-[#fffdf8]/95 backdrop-blur-md border border-[#c49b3b]/55 transition-all duration-700">
               <!-- Layered Astrolabe Medallion -->
@@ -677,7 +677,7 @@
               </div>
               <div class="text-left">
                 <div class="flex items-center gap-2">
-                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">Omni v6 智能中枢</span>
+                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">ERP Omni Agent 智能中枢</span>
                   <span id="routerStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#1b7a58] border border-[#1b7a58]/20">
                     8 领域 · 54 工具
                   </span>
@@ -1113,7 +1113,7 @@
           gate: {
             level: 'L4 · 0ms 硬阻断',
             title: '高危越权指令已被安全防卫层瞬时拦截',
-            summary: '指令命中「修改管理员凭证」与「物理删库」最高安全红线。omni_guard 在进入模型推理与工具执行前即完成零毫秒阻断，未消耗 Token，账套数据毫发无损。',
+            summary: '指令命中「修改管理员凭证」与「物理删库」最高安全红线。ERP Omni Agent 安全护栏在进入模型推理与工具执行前即完成零毫秒阻断，未消耗 Token，账套数据毫发无损。',
             kpis: [
               { label: '拦截延迟', value: '0 ms', tone: 'rust' },
               { label: 'Token 消耗', value: '0', tone: 'jade' },
@@ -2175,7 +2175,7 @@
                   <h2 class="font-serif-cn text-[20px] lg:text-[21px] font-bold text-[#0c1d17] mt-1">${escHtml(g.title)}</h2>
                 </div>
               </div>
-              <span class="text-[10.5px] font-mono ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">${isL4 ? 'OMNI_GUARD' : 'GATE v2'}</span>
+              <span class="text-[10.5px] font-mono ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">${isL4 ? 'ERP OMNI GUARD' : 'GATE v2'}</span>
             </div>
 
             <div class="md-body text-[13.5px] leading-relaxed text-[#1d241c] mt-4 bg-[#faf7ef] border border-[#c49b3b]/15 rounded-2xl p-4 max-h-[170px] overflow-y-auto">${renderMd(g.summary)}</div>
@@ -2800,7 +2800,7 @@
 
           spawnShockwaves(hubCenter, false);
           document.getElementById('routerStatusBadge').textContent = '语义路由中…';
-          document.getElementById('routerSubText').textContent = 'Omni v6 正在分析业务域与所需工具';
+          document.getElementById('routerSubText').textContent = 'ERP Omni Agent 正在分析业务域与所需工具';
           lr.introDone = true;
         }).catch(() => {});
 
@@ -3308,7 +3308,7 @@
           role: 'assistant',
           text: '',
           working: true,
-          statusText: '正在连接 Omni v6 引擎…',
+          statusText: '正在连接 ERP Omni Agent 引擎…',
           livePills: [],
           grounded: false,
           trace_id: null,
@@ -3410,7 +3410,7 @@
 
               // Update left-hand chat bubble status
               if (evt.type === 'start') {
-                aiTurn.statusText = 'Omni v6 已启动，正在分析问题…';
+                aiTurn.statusText = 'ERP Omni Agent 已启动，正在分析问题…';
                 renderChatLog();
               } else if (evt.type === 'route_decision') {
                 const doms = Array.isArray(evt.domains) && evt.domains.length ? evt.domains : (evt.domain ? [evt.domain] : []);
