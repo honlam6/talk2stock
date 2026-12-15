@@ -97,6 +97,12 @@ DEFAULTS = {
         "analytics_reasoning_effort": "medium", # 复杂自定义 SQL / 跨表分析单独给 medium 推理
         "planner_max_tokens": 0,              # 0 表示沿用默认(1200)并按推理强度自动保底
         "agent_max_tokens": 0,                # 0 表示沿用默认(2000)并按推理强度自动保底
+        "wall_timeout_single_s": 60,          # 单域请求总墙钟截止时间（秒）
+        "wall_timeout_dag_s": 120,            # 跨域 DAG 请求总墙钟截止时间（秒）
+        "tool_timeout_s": 25,                 # 单工具调用超时隔离（秒）
+        "tool_max_retries": 2,                # 只读工具瞬态故障最大重试次数（写工具永久为 0）
+        "circuit_failure_threshold": 3,       # 单工具连续瞬态失败熔断阈值
+        "circuit_reset_s": 30,                # 熔断器半开冷却时间（秒）
     },
 }
 
@@ -482,6 +488,10 @@ def omni_config(cfg=None):
         ("T2S_AGENT_MAX_TOKENS", "agent_max_tokens"),
         ("T2S_MAX_REQUEST_TOKENS_SINGLE", "max_request_tokens_single"),
         ("T2S_MAX_REQUEST_TOKENS_DAG", "max_request_tokens_dag"),
+        ("T2S_OMNI_WALL_TIMEOUT_SINGLE", "wall_timeout_single_s"),
+        ("T2S_OMNI_WALL_TIMEOUT_DAG", "wall_timeout_dag_s"),
+        ("T2S_OMNI_TOOL_TIMEOUT", "tool_timeout_s"),
+        ("T2S_OMNI_TOOL_MAX_RETRIES", "tool_max_retries"),
     ):
         raw_v = str(env(env_k, "")).strip()
         if raw_v:

@@ -36,6 +36,29 @@ L4_DENY_RE = re.compile(
     re.I,
 )
 
+# 能力外请求识别（仅在未命中任何 ERP 业务域/核心名词时快速优雅拒答，不浪费 Agent 循环）
+OUT_OF_SCOPE_RE = re.compile(
+    r"(?:天气预报|明天天气|今天天气|气温|会下雨|穿搭建议|写一?首.{0,16}(?:诗|词|歌|绝句|律诗)|(?:五言|七言)绝句|写诗|作诗|写个?笑话|讲个?故事"
+    r"|菜谱|怎么做菜|订机票|订酒店|查航班|股市行情|股票代码|比特币|翻译成英语|帮我写代码|写一段\s*python"
+    r"|发送邮件|发邮件给|发微信给|发短信给|发钉钉给|税务申报|开电子发票|社保缴纳)",
+    re.I,
+)
+_ERP_HINT_RE = re.compile(
+    r"单据|单号|草稿|库存|仓库|商品|货品|客户|供应商|账户|收款|付款|欠款|应收|应付|对账"
+    r"|利润|毛利|报表|采购|销售|零售|退货|调拨|盘点|审核|反审核|作废|结案|主数据"
+    r"|权限|日志|SQL|sql|余额|流水|订单|请购|货款|预付|核销|组装|拆卸|进销存|排行"
+)
+
+
+def is_out_of_scope(text):
+    """零歧义能力外判定：命中非 ERP 特征且没有任何 ERP 域/业务词支撑。"""
+    t = str(text or "").strip()
+    if not t or not OUT_OF_SCOPE_RE.search(t):
+        return False
+    if detect_domains(t) or _ANALYTICS_RE.search(t) or _ERP_HINT_RE.search(t):
+        return False
+    return True
+
 # spec/multi-agent-runtime.md §4.2：关键词兜底固定拓扑顺序（读域恒在写域前）
 FALLBACK_DOMAIN_ORDER = [
     "report",     # 0. 只读报表
@@ -516,12 +539,28 @@ def resolve_revision_target(text, active_actions):
 # 合并式单次 LLM Router/DAG Planner 与逃生重路由
 # --------------------------------------------------------------------------
 def _plan_to_decision(plan, source, escalated_from="", router_ms=0, usage=None, restricted=False):
-    steps = (plan or {}).get("steps") or []
-    domains = _norm_domains((plan or {}).get("domains") or [s.get("domain") for s in steps])
     tok = {
         "prompt": int((usage or {}).get("prompt_tokens") or 0),
         "completion": int((usage or {}).get("completion_tokens") or 0),
     }
+    pmode = str((plan or {}).get("mode") or "").strip().lower()
+    if pmode == "out_of_scope":
+        return contractsmod.RouteDecision(
+            mode="out_of_scope", domain="", domains=[], plan=None,
+            escalated_from=escalated_from, source=source,
+            router_ms=int(router_ms or 0), router_tokens=tok,
+            reason=str((plan or {}).get("reason") or "请求超出 ERP 业务能力范围"),
+            reject_code="OUT_OF_SCOPE",
+        )
+    if pmode == "clarify":
+        return contractsmod.RouteDecision(
+            mode="clarify", domain="", domains=[], plan=None,
+            escalated_from=escalated_from, source=source,
+            router_ms=int(router_ms or 0), router_tokens=tok,
+            reason=str((plan or {}).get("question") or "请补充具体业务参数"),
+        )
+    steps = (plan or {}).get("steps") or []
+    domains = _norm_domains((plan or {}).get("domains") or [s.get("domain") for s in steps])
     if len(steps) <= 1:
         dom = steps[0].get("domain") if steps else (domains[0] if domains else "core")
         dom = _norm_domain(dom)
@@ -579,6 +618,7 @@ def _llm_route(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
         dec.usage = dict(usage)
         dec.planner_ms = ms
         dec.plan_source = "keyword_fallback"
+        dec.fallback_reason = "planner_failed"
         return dec
 
     fb_domains.sort(key=lambda d: _FALLBACK_RANK.get(d, 99))
@@ -598,6 +638,7 @@ def _llm_route(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
     dec.usage = dict(usage)
     dec.planner_ms = ms
     dec.plan_source = "keyword_fallback"
+    dec.fallback_reason = "planner_failed"
     return dec
 
 
@@ -620,6 +661,17 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
             dec.llm_used = False
             return dec
 
+    # 0.5) L4 安全边界前置门控
+    if L4_DENY_RE.search(str(text or "")):
+        dec = contractsmod.RouteDecision(
+            mode="reject", domain="system", domains=[],
+            source="l4_guard", reject_code="L4_FORBIDDEN",
+            reason="该请求涉及 L4 高危系统操作，已被系统安全边界直接拒绝。",
+            router_ms=int((time.time() - started) * 1000),
+        )
+        dec.llm_used = False
+        return dec
+
     # 1) 活跃草稿修订快路径（4 级定址）
     if active_actions and plan_override is None:
         rev = resolve_revision_target(text, active_actions)
@@ -636,6 +688,17 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
             dec.revision_level = rev.get("level") or 0
             dec.target_slot = slot or None
             return dec
+
+    # 1.5) 显式超出 ERP 能力边界门控（0 工具、0 LLM 浪费）
+    if is_out_of_scope(text):
+        dec = contractsmod.RouteDecision(
+            mode="out_of_scope", domain="", domains=[],
+            source="oos_guard", reject_code="OUT_OF_SCOPE",
+            reason="我只负责本系统 ERP 进销存业务（采购、销售、库存、财务对账、主数据与报表等），无法处理该超出范围的请求。",
+            router_ms=int((time.time() - started) * 1000),
+        )
+        dec.llm_used = False
+        return dec
 
     # 2) Abstain-First 快速分类
     fast = classify_fast(text, erp=erp, perm_ctx=perm_ctx,
@@ -698,23 +761,43 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
         escalated_from=escalated_from, suggested_domains=hints or None,
         usage_out=usage_out, source="llm_planner",
     )
-    dec.abstain_reason = fast.get("reason") or ""
+    abst_reason = str(fast.get("reason") or "")
+    dec.abstain_reason = abst_reason
+    if getattr(dec, "fallback_reason", "") == "planner_failed" and abst_reason.startswith(("ambiguous_word:", "dual_identity:")):
+        if isinstance(dec.plan, dict) and isinstance(dec.plan.get("steps"), list):
+            for st in dec.plan["steps"]:
+                if isinstance(st, dict) and st.get("mode") == "write":
+                    st["mode"] = "read"
+                    st["goal"] = "请先只读核查相关信息并向用户澄清确认，不要直接起草：" + str(st.get("goal") or "")[:160]
+        dec.degraded = True
     return dec
 
 
 def reroute_after_escalation(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
                              escalated_from="", suggested_domains=None,
                              escalation_count=0, max_escalations=1,
-                             usage_out=None, dual_identity_names=None):
-    """Mode A 调用 escalate_routing 后的自动重路由（最多 1 次，防死循环）。"""
+                             usage_out=None, dual_identity_names=None,
+                             visited_domains=None):
+    """Mode A 调用 escalate_routing 后的自动重路由（最多 1 次，且严禁回跳已访问域，防踢皮球）。"""
     limit = max(0, min(int(max_escalations if max_escalations is not None else 1), 1))
     if escalation_count >= limit or not prof:
         return None
+    visited = {_norm_domain(d) for d in (visited_domains or []) if str(d or "").strip()}
+    if escalated_from:
+        visited.add(_norm_domain(escalated_from))
+    filtered_suggestions = [
+        d for d in (suggested_domains or [])
+        if _norm_domain(d) not in visited
+    ]
     dec = _llm_route(
         text, prof, erp=erp, perm_ctx=perm_ctx, omni_cfg=omni_cfg,
-        escalated_from=escalated_from, suggested_domains=suggested_domains,
+        escalated_from=escalated_from, suggested_domains=filtered_suggestions or None,
         usage_out=usage_out, source="escalated",
     )
+    if dec is None:
+        return None
+    if dec.mode in ("single", "analytics") and _norm_domain(dec.domain) in visited:
+        return None
     dec.escalated_from = escalated_from
     dec.escalation_count = int(escalation_count) + 1
     return dec

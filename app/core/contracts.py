@@ -314,6 +314,9 @@ class RouteDecision:
     source: str = "fast_rule"
     router_ms: int = 0
     router_tokens: dict = field(default_factory=lambda: {"prompt": 0, "completion": 0})
+    reason: str = ""
+    reject_code: str = ""
+    confidence: float = 1.0
 
     def to_dict(self):
         return {
@@ -327,6 +330,9 @@ class RouteDecision:
             "source": _as_str(self.source),
             "router_ms": int(self.router_ms or 0),
             "router_tokens": _as_dict(self.router_tokens),
+            "reason": _as_str(self.reason),
+            "reject_code": _as_str(self.reject_code),
+            "confidence": float(self.confidence if self.confidence is not None else 1.0),
         }
 
     @classmethod
@@ -337,7 +343,7 @@ class RouteDecision:
 
     def validate(self):
         errs = []
-        if self.mode not in ("single", "analytics", "dag", "revision"):
+        if self.mode not in ("single", "analytics", "dag", "revision", "out_of_scope", "reject", "clarify"):
             errs.append(f"非法路由模态：{self.mode}")
         if self.mode in ("single", "analytics", "revision") and not _as_str(self.domain):
             errs.append(f"{self.mode} 模态必须给出 domain")

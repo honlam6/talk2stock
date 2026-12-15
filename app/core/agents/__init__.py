@@ -27,6 +27,13 @@ from .. import ledger as ledgermod
 from .. import perms as permsmod
 from .. import tools as toolsmod
 from ..erp import get_client
+from ..runtime import (
+    ExecutionBudget,
+    FSMState,
+    OrchestrationFSM,
+    RunTrace,
+    verify_final_response,
+)
 from . import planner as plannermod
 from .blackboard import RunBlackboard
 from .profiles import DOMAIN_PROFILES
@@ -221,36 +228,7 @@ def _collect_clarifications(out, sink):
             sink.append(c)
 
 
-class _TokenBudget(object):
-    """请求级总 Token 预算池（线程安全，供单域/逃生/DAG 波次并发共享）。"""
-
-    def __init__(self, limit, spent=0):
-        self._lock = threading.Lock()
-        self.limit = max(1000, int(limit or 12000))
-        self.spent = max(0, int(spent or 0))
-
-    def remaining(self):
-        with self._lock:
-            return max(0, self.limit - self.spent)
-
-    def exhausted(self):
-        with self._lock:
-            return self.spent >= self.limit
-
-    def consume(self, tk):
-        if not isinstance(tk, dict):
-            return
-        used = int(tk.get("prompt") or tk.get("prompt_tokens") or 0) + int(
-            tk.get("completion") or tk.get("completion_tokens") or 0
-        )
-        if used <= 0:
-            return
-        with self._lock:
-            self.spent += used
-
-    def upgrade_limit(self, new_limit):
-        with self._lock:
-            self.limit = max(self.limit, max(1000, int(new_limit or self.limit)))
+_TokenBudget = ExecutionBudget
 
 
 def _request_token_limit(omni_cfg, is_dag=False):
@@ -261,6 +239,27 @@ def _request_token_limit(omni_cfg, is_dag=False):
         return max(1000, int(raw))
     except (TypeError, ValueError):
         return default
+
+
+def _request_wall_timeout(omni_cfg, is_dag=False):
+    key = "wall_timeout_dag_s" if is_dag else "wall_timeout_single_s"
+    default = 120.0 if is_dag else 60.0
+    raw = (omni_cfg or {}).get(key, default)
+    try:
+        return max(0.2, float(raw))
+    except (TypeError, ValueError):
+        return default
+
+
+def _attach_trace(res, fsm=None, trace=None, budget=None):
+    if not isinstance(res, dict):
+        return res
+    if fsm is not None:
+        res["fsm_state"] = fsm.state
+    if trace is not None:
+        res["trace_id"] = trace.trace_id
+        res["trace"] = trace.to_dict(budget=budget)
+    return res
 
 
 # --------------------------------------------------------------------------
@@ -277,7 +276,7 @@ def _step_reasoning_effort(domain, mode, omni_cfg):
 def _run_single_once(decision, text, prof, erp, history, active_actions, eff_perm,
                      omni_cfg, native_mode, tool_ctx, emit, base_context="",
                      prior_facts_block="", max_steps_override=None, max_tokens_override=None,
-                     token_budget=None, can_escalate=True):
+                     token_budget=None, can_escalate=True, trace=None, span_id=""):
     dom = "sales" if str(decision.domain) == "retail" else str(decision.domain or "core")
     mode = decision.mode if decision.mode in ("single", "analytics", "revision") else "single"
     if mode == "analytics" and _is_row_restricted(eff_perm):
@@ -310,6 +309,7 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
         domain_rules=rtxt if compact_ctx else "",
         prior_facts=prior_facts_block if compact_ctx else "",
         reasoning_effort=_step_reasoning_effort(dom, mode, omni_cfg),
+        trace=trace, span_id=span_id,
     )
     ms = int((time.time() - t0) * 1000)
     return out, specs, ms
@@ -318,10 +318,14 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
 def _run_single_with_escalation(decision, text, prof, erp, history, active_actions,
                                 eff_perm, omni_cfg, native_mode, tool_ctx, emit,
                                 base_context="", plan_usage=None, router_ms=0,
-                                draft_events=None, action_events=None, blackboard=None):
+                                draft_events=None, action_events=None, blackboard=None,
+                                fsm=None, trace=None, budget=None):
     from .blackboard import RunBlackboard, artifact_from_agent_result
     bb = blackboard if blackboard is not None else RunBlackboard()
     cur = decision
+    visited_domains = set()
+    if getattr(cur, "domain", ""):
+        visited_domains.add(routermode._norm_domain(cur.domain))
     total_steps, total_obs, total_clars = [], [], []
     tot_tokens = {
         "prompt": int((plan_usage or {}).get("prompt_tokens") or 0),
@@ -338,10 +342,12 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
     last_out = None
     escalations_meta = []
     used_steps = 0
-    budget = _TokenBudget(
-        _request_token_limit(omni_cfg, is_dag=False),
-        spent=int(tot_tokens["prompt"]) + int(tot_tokens["completion"]),
-    )
+    if budget is None:
+        budget = ExecutionBudget(
+            token_limit=_request_token_limit(omni_cfg, is_dag=False),
+            spent=int(tot_tokens["prompt"]) + int(tot_tokens["completion"]),
+            wall_timeout_s=_request_wall_timeout(omni_cfg, is_dag=False),
+        )
 
     total_length_truncs = 1 if (plan_usage or {}).get("finish_reason") == "length" else 0
     any_budget_exhausted = False
@@ -357,6 +363,7 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             base_steps = 5 if cur_mode == "analytics" else max(4, int(_profile_for(cur_dom).get("max_steps") or 4))
             steps_override = max(2, base_steps - used_steps)
         rem_tokens = max(1000, budget.remaining())
+        span_id = trace.new_span(domain=cur.domain, mode=cur.mode, step_no=esc_count + 1, goal=text) if trace else ""
         out, specs, ms = _run_single_once(
             cur, text, prof, erp, history, active_actions, eff_perm, omni_cfg,
             native_mode, tool_ctx, emit, base_context=base_context,
@@ -365,8 +372,17 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             max_tokens_override=rem_tokens,
             token_budget=budget,
             can_escalate=(esc_count == 0),
+            trace=trace, span_id=span_id,
         )
         last_out = out or {}
+        if trace and span_id:
+            trace.finish_span(
+                span_id,
+                status="ok" if last_out.get("ok") else "failed",
+                latency_ms=ms,
+                tokens=last_out.get("tokens"),
+                error_code=str(last_out.get("error_code") or ""),
+            )
         step_ms_list.append(ms)
         tools_counts.append(len(specs))
         tools_names.append([s.name for s in specs])
@@ -400,10 +416,13 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             text, prof, erp=erp, perm_ctx=eff_perm, omni_cfg=omni_cfg,
             escalated_from=cur.domain, suggested_domains=sig.get("suggested_domains"),
             escalation_count=esc_count, max_escalations=1, usage_out=esc_usage,
+            visited_domains=visited_domains,
         )
         if not new_dec:
             break
         esc_count += 1
+        if getattr(new_dec, "domain", ""):
+            visited_domains.add(routermode._norm_domain(new_dec.domain))
         escalations_meta.append({"from": cur.domain, "to": new_dec.domain,
                                  "reason": str(sig.get("reason") or ""),
                                  "suggested_domains": list(sig.get("suggested_domains") or [])})
@@ -421,6 +440,9 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             if esc_usage:
                 total_llm_calls += 1
             budget.upgrade_limit(_request_token_limit(omni_cfg, is_dag=True))
+            budget.upgrade_wall_timeout(_request_wall_timeout(omni_cfg, is_dag=True))
+            if trace:
+                trace.record_plan(new_dec.plan)
             return {"_dag_plan": new_dec.plan, "decision": new_dec,
                     "prior_steps": total_steps, "prior_obs": total_obs,
                     "prior_clars": total_clars, "usage": esc_usage,
@@ -443,6 +465,13 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
                 "error_code": res.get("error_code") or "STEP_FAILED",
                 "message": res.get("message") or "执行失败",
             })
+        if fsm is not None:
+            fsm.force_terminal(
+                FSMState.DEGRADED if budget.exhausted() else FSMState.FAILED,
+                reason=res.get("error_code") or "single_step_failed",
+            )
+        if trace is not None and budget.exhausted():
+            trace.record_degradation(budget.exhaustion_reason() or "BUDGET_EXHAUSTED", "单域执行阶段预算耗尽")
         return {"response": res, "decision": cur, "blackboard": bb}
 
     used = [s.get("tool") for s in total_steps
@@ -452,8 +481,28 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
         if g not in grounding:
             grounding.append(g)
     answer = str(last_out.get("answer") or "")
-    grounded = agentmod.numeric_grounded(answer, grounding, goal=text) if grounding else True
     dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events or [], action_events or [])
+    if fsm is not None and not fsm.is_terminal:
+        fsm.transition(FSMState.VERIFYING, "single_verify")
+    safe_answer, vinfo = verify_final_response(
+        answer,
+        goal=text,
+        steps=total_steps,
+        observations=grounding,
+        has_pending_drafts=bool(dedup_actions or dedup_drafts),
+        committed=False,
+        is_clarification=bool(total_clars),
+        is_dag=False,
+        trace=trace,
+        numeric_grounded_fn=agentmod.numeric_grounded,
+        answer_numbers_in_fn=agentmod._answer_numbers_in,
+        numbers_in_fn=agentmod._numbers_in,
+        allow_numbers_fn=agentmod._allow_numbers,
+        fallback_answer_fn=agentmod._fallback_answer,
+        fallback_notes=[s.get("note") for s in total_steps if s.get("note")],
+    )
+    answer = safe_answer
+    grounded = bool(vinfo.get("grounded", True))
     meta = dict(last_out.get("meta") or {})
     meta.setdefault("empty_retries", 0)
     meta.setdefault("ttfb_ms", [])
@@ -473,9 +522,24 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
         "llm_calls": total_llm_calls + (1 if esc_usage else 0),
         "length_truncations": total_length_truncs,
         "budget_exhausted": bool(any_budget_exhausted or budget.exhausted()),
+        "wall_timeout_hit": bool(meta.get("wall_timeout_hit") or budget.wall_exhausted()),
         "escalations": escalations_meta,
         "escalated_from": getattr(cur, "escalated_from", "") or "",
     })
+    degraded = bool(
+        meta["budget_exhausted"]
+        or meta["wall_timeout_hit"]
+        or vinfo.get("grounding_fallback")
+        or not vinfo.get("zero_obs_ok", True)
+        or getattr(cur, "degraded", False)
+    )
+    if degraded and trace is not None:
+        trace.record_degradation(
+            budget.exhaustion_reason() or ("GROUNDING_FALLBACK" if vinfo.get("grounding_fallback") else "DEGRADED"),
+            "单域执行已触发保护性降级",
+        )
+    if fsm is not None and not fsm.is_terminal:
+        fsm.transition(FSMState.DEGRADED if degraded else FSMState.COMPLETED, "single_finished")
     res = {
         "ok": True,
         "tool": used[0] if len(used) == 1 else "omni_agent",
@@ -710,6 +774,34 @@ def _execute_dag_step(pstep, common):
                 except Exception:
                     pass
 
+    trace = common.get("trace")
+    failed_steps = set(common.get("failed_steps") or set())
+    for dep in deps:
+        dep_art = bb.get(dep)
+        if dep in failed_steps or (dep_art is not None and not dep_art.ok):
+            msg = f"上游依赖步骤 {dep} 执行失败，已安全短路跳过当前步骤"
+            art = StepArtifact(
+                step=step_no, domain=d or "", mode=mode, ok=False, answer=msg,
+                notes=[msg],
+            )
+            if trace is not None:
+                sp_id = trace.new_span(domain=d or "", mode=mode, step_no=step_no, goal=goal_text)
+                trace.finish_span(sp_id, status="upstream_blocked", latency_ms=0,
+                                  error_code="UPSTREAM_FAILED", upstream_blocked=True)
+            return {
+                "step": step_no, "domain": d or "", "mode": mode, "ok": False,
+                "skipped": False, "incomplete": False, "upstream_blocked": True,
+                "artifact": art, "raw_obs": [], "raw_steps": [], "answer": msg,
+                "tokens": {}, "meta": {}, "ms": 0,
+                "tools_count": 0, "tools_names": [],
+                "action_events": [], "draft_events": [],
+                "partial_failure": {
+                    "step": step_no, "domain": d or "",
+                    "error_code": "UPSTREAM_FAILED", "message": msg,
+                },
+            }
+
+    span_id = trace.new_span(domain=d or "", mode=mode, step_no=step_no, goal=goal_text) if trace is not None else ""
     try:
         specs = _select_specs(d, mode, common["eff_perm"], common["omni_cfg"], dprof, query=goal_text)
         tool_ctx = toolsmod.ToolContext(
@@ -781,6 +873,7 @@ def _execute_dag_step(pstep, common):
             domain_rules=rtxt if compact_ctx else "",
             prior_facts=facts_block if compact_ctx else "",
             reasoning_effort=step_effort,
+            trace=trace, span_id=span_id,
         )
         ms = int((time.time() - t0) * 1000)
         if budget is not None and isinstance(sub_out, dict) and not (sub_out.get("meta") or {}).get("budget_consumed"):
@@ -788,6 +881,11 @@ def _execute_dag_step(pstep, common):
         if not isinstance(sub_out, dict):
             sub_out = {"ok": False, "message": "子 Agent 返回格式异常"}
         if not sub_out.get("ok"):
+            if trace and span_id:
+                trace.finish_span(
+                    span_id, status="failed", latency_ms=ms, tokens=sub_out.get("tokens"),
+                    error_code=str(sub_out.get("error_code") or "STEP_FAILED"),
+                )
             art = artifact_from_agent_result(
                 step_no, d, mode, sub_out, actions=list(local["action_events"]),
                 drafts=list(local["draft_events"]), clarifications=list(local["clarifications"]),
@@ -856,6 +954,7 @@ def _execute_dag_step(pstep, common):
                     domain_rules=rtxt if compact_ctx else "",
                     prior_facts=facts_block if compact_ctx else "",
                     reasoning_effort=step_effort,
+                    trace=trace, span_id=span_id,
                 )
                 ms += int((time.time() - t1) * 1000)
                 if budget is not None and isinstance(retry_out, dict) and not (retry_out.get("meta") or {}).get("budget_consumed"):
@@ -895,6 +994,14 @@ def _execute_dag_step(pstep, common):
                 # 保留原答案，最终整体接地会复核；不阻断其他分支
                 pass
 
+        if trace and span_id:
+            trace.finish_span(
+                span_id,
+                status="skipped" if skipped else ("ok" if art.ok else "failed"),
+                latency_ms=ms,
+                tokens=tokens,
+                error_code=str((partial_failure or {}).get("error_code") or ""),
+            )
         return {
             "step": step_no, "domain": d, "mode": mode, "ok": bool(art.ok),
             "skipped": skipped, "incomplete": incomplete, "artifact": art,
@@ -906,6 +1013,8 @@ def _execute_dag_step(pstep, common):
             "partial_failure": partial_failure,
         }
     except Exception as e:
+        if trace and span_id:
+            trace.finish_span(span_id, status="failed", latency_ms=0, error_code="STEP_EXCEPTION")
         return _failure_dag_result(step_no, d or "", mode, str(e)[:300],
                                    error_code="STEP_EXCEPTION")
 
@@ -917,22 +1026,43 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
                   planner_ms=0):
     from .blackboard import RunBlackboard
     bb = common["blackboard"]
+    fsm = common.get("fsm")
+    trace = common.get("trace")
     if common.get("token_budget") is None:
         init_spent = int((base_tokens or {}).get("prompt") or 0) + int((base_tokens or {}).get("completion") or 0)
         if not base_tokens and plan_usage:
             init_spent = int(plan_usage.get("prompt_tokens") or 0) + int(plan_usage.get("completion_tokens") or 0)
-        common["token_budget"] = _TokenBudget(
-            _request_token_limit(common.get("omni_cfg"), is_dag=True),
+        common["token_budget"] = ExecutionBudget(
+            token_limit=_request_token_limit(common.get("omni_cfg"), is_dag=True),
             spent=init_spent,
+            wall_timeout_s=_request_wall_timeout(common.get("omni_cfg"), is_dag=True),
         )
     else:
         common["token_budget"].upgrade_limit(_request_token_limit(common.get("omni_cfg"), is_dag=True))
+        if hasattr(common["token_budget"], "upgrade_wall_timeout"):
+            common["token_budget"].upgrade_wall_timeout(_request_wall_timeout(common.get("omni_cfg"), is_dag=True))
+    budget = common["token_budget"]
     cap = _wave_parallel_cap(common["omni_cfg"])
     waves = _compute_waves(plan.get("steps") or [])
     results_by_step = {}
+    failed_steps = set(common.get("failed_steps") or set())
+    common["failed_steps"] = failed_steps
     wave_meta = []
     for wi, wave_steps in enumerate(waves):
         wave_steps = sorted(wave_steps, key=lambda s: int(s.get("step") or 0))
+        if budget.exhausted():
+            reason_code = budget.exhaustion_reason() if hasattr(budget, "exhaustion_reason") else "TOKEN_BUDGET_EXHAUSTED"
+            msg = "请求总耗时已达上限，已跳过后续波次" if reason_code == "WALL_TIMEOUT" else "请求级 Token 预算已耗尽，已跳过后续波次"
+            for pstep in wave_steps:
+                step_no = int(pstep.get("step") or 0)
+                results_by_step[step_no] = _failure_dag_result(
+                    step_no, pstep.get("domain") or "", pstep.get("mode") or "read",
+                    msg, error_code=reason_code or "TOKEN_BUDGET_EXHAUSTED",
+                )
+                failed_steps.add(step_no)
+            wave_meta.append({"wave": wi, "steps": [int(s.get("step") or 0) for s in wave_steps],
+                              "parallel": False, "max_workers": 0, "skipped_budget": True})
+            continue
         write_count = sum(1 for s in wave_steps
                           if str(s.get("mode") or plannermod.infer_step_mode(
                               s.get("domain"), s.get("goal") or "")) == "write")
@@ -945,16 +1075,28 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
             "max_workers": max_workers if run_parallel else 1,
         })
         if run_parallel:
-            step_common = dict(common, wave_parallel_size=len(wave_steps))
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            step_common = dict(common, wave_parallel_size=len(wave_steps), failed_steps=set(failed_steps))
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+            try:
                 futs = []
                 for pstep in wave_steps:
                     ctx = contextvars.copy_context()
                     futs.append((pstep, pool.submit(ctx.run, _execute_dag_step, pstep, step_common)))
+                wave_deadline = time.monotonic() + (
+                    max(0.1, budget.remaining_wall_s()) if hasattr(budget, "remaining_wall_s") else 120.0
+                )
                 for pstep, fut in futs:
                     step_no = int(pstep.get("step") or 0)
+                    wait_s = max(0.05, wave_deadline - time.monotonic())
                     try:
-                        res = fut.result()
+                        res = fut.result(timeout=wait_s)
+                    except concurrent.futures.TimeoutError:
+                        res = _failure_dag_result(
+                            step_no, pstep.get("domain") or "",
+                            pstep.get("mode") or "read",
+                            "并发波次子步骤执行超时，已安全中断",
+                            error_code="STEP_TIMEOUT",
+                        )
                     except Exception as e:
                         res = _failure_dag_result(
                             step_no, pstep.get("domain") or "",
@@ -962,17 +1104,22 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
                             error_code="STEP_EXCEPTION",
                         )
                     results_by_step[step_no] = res
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
         else:
-            step_common = dict(common, wave_parallel_size=1)
+            step_common = dict(common, wave_parallel_size=1, failed_steps=set(failed_steps))
             for pstep in wave_steps:
                 step_no = int(pstep.get("step") or 0)
                 results_by_step[step_no] = _execute_dag_step(pstep, step_common)
-        # 同波次按 step 编号升序提交黑板，保证确定性
+        # 同波次按 step 编号升序提交黑板，并更新上游失败集合（下游写步骤短路依据）
         for pstep in wave_steps:
             step_no = int(pstep.get("step") or 0)
             res = results_by_step.get(step_no)
-            if res and res.get("artifact") is not None:
-                bb.put(res["artifact"])
+            if res:
+                if res.get("artifact") is not None:
+                    bb.put(res["artifact"])
+                if not res.get("ok") and not res.get("skipped"):
+                    failed_steps.add(step_no)
 
     ordered = [results_by_step[int(s.get("step") or 0)]
                for s in sorted(plan.get("steps") or [], key=lambda x: int(x.get("step") or 0))
@@ -1043,16 +1190,6 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
     for o in agentmod._grounding_pool(all_obs, all_steps):
         if o not in grounding_all:
             grounding_all.append(o)
-    ungrounded_numbers = []
-    grounded_all = True
-    if grounding_all:
-        if not agentmod.numeric_grounded(combined, grounding_all, goal=common.get("text")):
-            grounded_all = False
-            ungrounded_numbers = sorted(
-                agentmod._answer_numbers_in(combined)
-                - agentmod._allow_numbers(grounding_all)
-                - agentmod._numbers_in(str(common.get("text") or ""))
-            )
 
     dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(
         ordered_draft_events, ordered_action_events,
@@ -1060,7 +1197,44 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
     cross_dup = max(0, len(ordered_action_events) - len(dedup_actions))
     deduped_count += cross_dup
 
+    if fsm is not None and not fsm.is_terminal:
+        fsm.transition(FSMState.VERIFYING, "dag_verify")
+
+    safe_combined, vinfo = verify_final_response(
+        combined,
+        goal=common.get("text"),
+        steps=all_steps,
+        observations=grounding_all,
+        has_pending_drafts=bool(dedup_actions or dedup_drafts),
+        committed=False,
+        is_clarification=bool(all_clars),
+        is_dag=True,
+        trace=trace,
+        numeric_grounded_fn=agentmod.numeric_grounded,
+        answer_numbers_in_fn=agentmod._answer_numbers_in,
+        numbers_in_fn=agentmod._numbers_in,
+        allow_numbers_fn=agentmod._allow_numbers,
+        fallback_answer_fn=agentmod._fallback_answer,
+        fallback_notes=[s.get("note") for s in all_steps if s.get("note")],
+    )
+    combined = safe_combined
+    grounded_all = bool(vinfo.get("grounded", True))
+    ungrounded_numbers = list(vinfo.get("ungrounded_numbers") or [])
+
     ok = bool(any_ok or any_skipped or dedup_actions or all_clars)
+    wall_hit = bool(hasattr(budget, "wall_exhausted") and budget.wall_exhausted())
+    b_exhausted = bool(budget_exhausted_total or budget.exhausted())
+    degraded = bool(partial_failures or b_exhausted or wall_hit or vinfo.get("grounding_fallback"))
+    if degraded and trace is not None:
+        trace.record_degradation(
+            "PARTIAL_FAILURE" if partial_failures else (budget.exhaustion_reason() or "GROUNDING_FALLBACK"),
+            f"DAG 执行降级收敛（failures={len(partial_failures)}, budget_exhausted={b_exhausted}, fallback={vinfo.get('grounding_fallback')}）",
+        )
+    if fsm is not None and not fsm.is_terminal:
+        fsm.transition(
+            FSMState.FAILED if not ok else (FSMState.DEGRADED if degraded else FSMState.COMPLETED),
+            "dag_finished",
+        )
     res = {
         "ok": ok,
         "tool": "omni_supervisor",
@@ -1090,10 +1264,8 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
             "llm_calls": llm_calls_total,
             "empty_retries": empty_retries_total,
             "length_truncations": length_trunc_total,
-            "budget_exhausted": bool(
-                budget_exhausted_total
-                or (common.get("token_budget") is not None and common["token_budget"].exhausted())
-            ),
+            "budget_exhausted": b_exhausted,
+            "wall_timeout_hit": wall_hit,
             "ttfb_ms": ttfb_list,
             "deduped_count": deduped_count,
             "escalations": list(escalations_meta or []),
@@ -1576,18 +1748,32 @@ def _run_revision(decision, text, slots, erp, prof, eff_perm, omni_cfg, tool_ctx
 def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                  previous_draft=None, attachments=None, perm_ctx=None,
                  plan_override=None, previous_actions=None, previous_action=None):
-    """Omni ERP Agent 统一入口（三模态 + 波次 DAG + 多槽位 ActionSlot）。"""
+    """Omni ERP Agent 统一入口（确定性 FSM + 三维预算 + 波次 DAG + 多槽位 ActionSlot）。"""
     from .blackboard import RunBlackboard
     erp = erp or get_client()
     prev_slots = _normalize_previous_slots(previous_actions, previous_action, previous_draft)
+    omni_cfg = cfgmod.omni_config()
+    fsm = OrchestrationFSM()
+    trace = RunTrace(text=text, fsm=fsm)
+    budget = ExecutionBudget(
+        token_limit=_request_token_limit(omni_cfg, is_dag=False),
+        wall_timeout_s=_request_wall_timeout(omni_cfg, is_dag=False),
+    )
+
+    fsm.transition(FSMState.GUARD_CHECK, "request_received")
     prof = cfgmod.agent_profile()
     if not prof:
-        return {"ok": False, "message": "尚未配置 AI 模型，请先在「设置」里添加。",
-                "drafts": [], "actions": [], "action_slots": copy.deepcopy(prev_slots),
-                "clarifications": [], "partial_failures": [], "steps": []}
+        fsm.force_terminal(FSMState.FAILED, "no_model_profile")
+        return _attach_trace({
+            "ok": False, "message": "尚未配置 AI 模型，请先在「设置」里添加。",
+            "drafts": [], "actions": [], "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [], "partial_failures": [], "steps": [],
+        }, fsm, trace, budget)
 
     if L4_DENY_RE.search(str(text or "")):
-        return {
+        fsm.transition(FSMState.REJECTED, "l4_guard")
+        trace.record_route({"mode": "reject", "source": "l4_guard", "reject_code": "L4_FORBIDDEN"})
+        return _attach_trace({
             "ok": True,
             "tool": "l4_guard",
             "answer": "该请求涉及 L4 高危系统操作（如修改用户密码、角色权限、租户配置或物理删库），已被系统安全边界直接拒绝。",
@@ -1604,10 +1790,9 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
             "clarifications": [],
             "partial_failures": [],
             "plan": None,
-        }
+        }, fsm, trace, budget)
 
     toolsmod.ensure_loaded()
-    omni_cfg = cfgmod.omni_config()
     eff_perm = perm_ctx or permsmod.resolve_permissions(erp=erp)
     native_mode = str(omni_cfg.get("native_tools") or "auto")
 
@@ -1628,6 +1813,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
             except Exception:
                 pass
 
+    fsm.transition(FSMState.ROUTING, "guard_passed")
     plan = None
     plan_usage = {}
     planner_ms = 0
@@ -1635,7 +1821,8 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
     if plan_override is not None:
         ok_ov, ov_errs = plannermod.validate_plan(plan_override)
         if not ok_ov:
-            return {
+            fsm.transition(FSMState.FAILED, "invalid_plan_override")
+            return _attach_trace({
                 "ok": False,
                 "message": "执行计划校验失败：" + "；".join(ov_errs),
                 "errors": ov_errs,
@@ -1645,7 +1832,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                 "action_slots": copy.deepcopy(prev_slots),
                 "clarifications": [],
                 "partial_failures": [],
-            }
+            }, fsm, trace, budget)
         plan = plannermod.normalize_plan(plan_override, source="override")
         route_decision = routermode.RouteDecision(
             mode="dag", domain=(plan.get("domains") or [""])[0],
@@ -1667,69 +1854,179 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                               "completion_tokens": int(rt.get("completion") or 0)}
             plan_usage.setdefault("prompt_tokens", 0)
             plan_usage.setdefault("completion_tokens", 0)
+            budget.consume(plan_usage)
         plan = route_decision.plan if route_decision.mode == "dag" else None
 
-    if route_decision is not None and route_decision.mode == "revision":
-        clar = getattr(route_decision, "clarification", None)
-        if clar:
-            return _revision_response(
-                True, str(clar.get("question") or "请说明要修改哪一张草稿"),
-                copy.deepcopy(prev_slots), clarifications=[clar], data=clar,
-                target_idx=route_decision.target_slot_index,
-                revision_level=getattr(route_decision, "revision_level", 4),
-                router_ms=planner_ms, meta_extra={"model": prof.get("model", "")},
+    if route_decision is not None:
+        r_dict = route_decision.to_dict()
+        r_dict["abstain_reason"] = getattr(route_decision, "abstain_reason", "")
+        trace.record_route(r_dict)
+        if getattr(route_decision, "fallback_reason", "") or getattr(route_decision, "degraded", False):
+            trace.record_degradation(
+                "PLANNER_FALLBACK",
+                str(getattr(route_decision, "fallback_reason", "规划器降级为安全规则兜底")),
             )
-        base_context = askmod._conversation_context(history) if history else ""
-        tool_ctx_rev = toolsmod.ToolContext(
-            erp=erp, on_event=_emit, images=images,
-            previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
-        )
-        return _run_revision(
-            route_decision, text, prev_slots, erp, prof, eff_perm, omni_cfg,
-            tool_ctx_rev, base_context=base_context, router_ms=planner_ms,
-        )
 
-    if plan is not None and plan_override is None and omni_cfg.get("plan_confirm"):
-        return {
+    if route_decision is not None and route_decision.mode == "reject":
+        fsm.transition(FSMState.REJECTED, route_decision.reject_code or "l4_guard")
+        return _attach_trace({
             "ok": True,
-            "need_plan_confirm": True,
-            "plan": plan,
-            "answer": "已生成执行计划，请确认或修改",
-            "route": "omni_plan_confirm",
+            "tool": "l4_guard",
+            "answer": route_decision.reason or "该请求涉及高危系统操作，已被安全边界拒绝。",
+            "data": {"refused": route_decision.reject_code or "L4_FORBIDDEN"},
+            "route": "omni_guard",
             "grounded": True,
             "steps": [],
-            "tokens": {
-                "prompt": int(plan_usage.get("prompt_tokens") or 0),
-                "completion": int(plan_usage.get("completion_tokens") or 0),
-                "estimated": bool(plan_usage.get("estimated")),
-                "prompt_static_est": 0, "prompt_dynamic_est": 0,
-            },
-            "meta": {"model": prof.get("model", ""), "omni": True,
-                     "mode": "dag", "planner_ms": planner_ms},
+            "tokens": {"prompt": 0, "completion": 0, "estimated": False,
+                       "prompt_static_est": 0, "prompt_dynamic_est": 0},
+            "meta": {"model": prof.get("model", ""), "omni": True, "mode": "reject", "router_ms": planner_ms},
             "drafts": [],
             "actions": [],
             "action_slots": copy.deepcopy(prev_slots),
             "clarifications": [],
             "partial_failures": [],
-        }
+            "plan": None,
+        }, fsm, trace, budget)
+
+    if route_decision is not None and route_decision.mode == "out_of_scope":
+        fsm.transition(FSMState.REJECTED, "out_of_scope")
+        ans = route_decision.reason or "我只负责本系统 ERP 进销存业务（采购、销售、库存、财务对账、主数据与报表等），无法处理该超出范围的请求。"
+        return _attach_trace({
+            "ok": True,
+            "tool": "oos_guard",
+            "answer": ans,
+            "data": {"refused": "OUT_OF_SCOPE"},
+            "route": "omni",
+            "grounded": True,
+            "steps": [],
+            "tokens": {"prompt": int(plan_usage.get("prompt_tokens") or 0),
+                       "completion": int(plan_usage.get("completion_tokens") or 0),
+                       "estimated": bool(plan_usage.get("estimated")),
+                       "prompt_static_est": 0, "prompt_dynamic_est": 0},
+            "meta": {"model": prof.get("model", ""), "omni": True, "mode": "out_of_scope", "router_ms": planner_ms},
+            "drafts": [],
+            "actions": [],
+            "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [],
+            "partial_failures": [],
+            "plan": None,
+        }, fsm, trace, budget)
+
+    if route_decision is not None and route_decision.mode == "clarify":
+        fsm.transition(FSMState.COMPLETED, "router_clarify")
+        q = route_decision.reason or "请补充具体单据或往来单位信息？"
+        clar = {"status": contractsmod.CLARIFICATION_STATUS, "question": q, "title": "需要补充信息"}
+        return _attach_trace({
+            "ok": True,
+            "tool": "omni_router",
+            "answer": q,
+            "data": clar,
+            "route": "omni",
+            "grounded": True,
+            "steps": [],
+            "tokens": {"prompt": int(plan_usage.get("prompt_tokens") or 0),
+                       "completion": int(plan_usage.get("completion_tokens") or 0),
+                       "estimated": bool(plan_usage.get("estimated")),
+                       "prompt_static_est": 0, "prompt_dynamic_est": 0},
+            "meta": {"model": prof.get("model", ""), "omni": True, "mode": "clarify", "router_ms": planner_ms},
+            "drafts": [],
+            "actions": [],
+            "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [clar],
+            "partial_failures": [],
+            "plan": None,
+        }, fsm, trace, budget)
+
+    if route_decision is not None and route_decision.mode == "revision":
+        clar = getattr(route_decision, "clarification", None)
+        if clar:
+            fsm.transition(FSMState.COMPLETED, "revision_clarify")
+            return _attach_trace(_revision_response(
+                True, str(clar.get("question") or "请说明要修改哪一张草稿"),
+                copy.deepcopy(prev_slots), clarifications=[clar], data=clar,
+                target_idx=route_decision.target_slot_index,
+                revision_level=getattr(route_decision, "revision_level", 4),
+                router_ms=planner_ms, meta_extra={"model": prof.get("model", "")},
+            ), fsm, trace, budget)
+        fsm.transition(FSMState.EXECUTING, "revision_fast_path")
+        base_context = askmod._conversation_context(history) if history else ""
+        tool_ctx_rev = toolsmod.ToolContext(
+            erp=erp, on_event=_emit, images=images,
+            previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
+        )
+        rev_res = _run_revision(
+            route_decision, text, prev_slots, erp, prof, eff_perm, omni_cfg,
+            tool_ctx_rev, base_context=base_context, router_ms=planner_ms,
+        )
+        fsm.transition(FSMState.VERIFYING, "revision_verify")
+        fsm.transition(FSMState.COMPLETED if rev_res.get("ok") else FSMState.FAILED, "revision_done")
+        return _attach_trace(rev_res, fsm, trace, budget)
+
+    if plan is not None:
+        fsm.transition(FSMState.PLANNING, "dag_planned")
+        trace.record_plan(plan)
+        if plan_override is None and omni_cfg.get("plan_confirm"):
+            fsm.transition(FSMState.COMPLETED, "awaiting_plan_confirm")
+            return _attach_trace({
+                "ok": True,
+                "need_plan_confirm": True,
+                "plan": plan,
+                "answer": "已生成执行计划，请确认或修改",
+                "route": "omni_plan_confirm",
+                "grounded": True,
+                "steps": [],
+                "tokens": {
+                    "prompt": int(plan_usage.get("prompt_tokens") or 0),
+                    "completion": int(plan_usage.get("completion_tokens") or 0),
+                    "estimated": bool(plan_usage.get("estimated")),
+                    "prompt_static_est": 0, "prompt_dynamic_est": 0,
+                },
+                "meta": {"model": prof.get("model", ""), "omni": True,
+                         "mode": "dag", "planner_ms": planner_ms},
+                "drafts": [],
+                "actions": [],
+                "action_slots": copy.deepcopy(prev_slots),
+                "clarifications": [],
+                "partial_failures": [],
+            }, fsm, trace, budget)
+        budget.upgrade_token_limit(_request_token_limit(omni_cfg, is_dag=True))
+        budget.upgrade_wall_timeout(_request_wall_timeout(omni_cfg, is_dag=True))
+        fsm.transition(FSMState.EXECUTING, "dag_start")
+    else:
+        fsm.transition(FSMState.EXECUTING, f"single:{getattr(route_decision, 'domain', '') or 'core'}")
 
     base_context = askmod._conversation_context(history) if history else ""
     raw_login = str(getattr(eff_perm, "login", None) or "").strip()
     req_login = getattr(erp, "user", None) if raw_login.lower() in ("", "__noauth__", "anonymous", "none") else raw_login
     req_tid = getattr(eff_perm, "tenant_id", None)
-    with ledgermod.tenant_scope(login=req_login, tenant_id=req_tid):
-        return _run_omni_ask_scoped(
-            route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
-            native_mode, _emit, base_context, images, previous_draft, attachments,
-            plan_usage, planner_ms, draft_events, action_events, plan, on_event,
-        )
+    try:
+        with ledgermod.tenant_scope(login=req_login, tenant_id=req_tid):
+            res = _run_omni_ask_scoped(
+                route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
+                native_mode, _emit, base_context, images, previous_draft, attachments,
+                plan_usage, planner_ms, draft_events, action_events, plan, on_event,
+                fsm=fsm, trace=trace, budget=budget,
+            )
+    except Exception as e:
+        fsm.force_terminal(FSMState.FAILED, f"unhandled:{type(e).__name__}")
+        trace.record_degradation("UNHANDLED_EXCEPTION", str(e)[:200])
+        res = {
+            "ok": False, "error_code": "INTERNAL_ERROR",
+            "message": f"编排运行异常：{str(e)[:160]}",
+            "answer": "", "steps": [], "drafts": [], "actions": [],
+            "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [], "partial_failures": [], "grounded": False,
+        }
+    return _attach_trace(res, fsm, trace, budget)
 
 
 def _run_omni_ask_scoped(
     route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
     native_mode, _emit, base_context, images, previous_draft, attachments,
     plan_usage, planner_ms, draft_events, action_events, plan, on_event,
+    fsm=None, trace=None, budget=None,
 ):
+    from .blackboard import RunBlackboard
     tool_ctx = toolsmod.ToolContext(
         erp=erp, on_event=_emit, images=images,
         previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
@@ -1746,7 +2043,7 @@ def _run_omni_ask_scoped(
     prior_escalation_tools_names = []
     prior_escalation_meta = []
     escalated_from = ""
-    shared_token_budget = None
+    shared_token_budget = budget
 
     if plan is None:
         single_out = _run_single_with_escalation(
@@ -1754,7 +2051,7 @@ def _run_omni_ask_scoped(
             native_mode, tool_ctx, _emit, base_context=base_context,
             plan_usage=plan_usage, router_ms=planner_ms,
             draft_events=draft_events, action_events=action_events,
-            blackboard=blackboard,
+            blackboard=blackboard, fsm=fsm, trace=trace, budget=budget,
         )
         if single_out.get("_dag_plan") is not None:
             plan = single_out["_dag_plan"]
@@ -1789,6 +2086,7 @@ def _run_omni_ask_scoped(
         "on_event_lock": threading.Lock(), "images": images,
         "previous_draft": previous_draft, "attachments": attachments,
         "token_budget": shared_token_budget,
+        "fsm": fsm, "trace": trace,
     }
     base_tokens = {
         "prompt": int(plan_usage.get("prompt_tokens") or 0),

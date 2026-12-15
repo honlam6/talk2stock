@@ -14,6 +14,7 @@
 用户在确认卡上改过的字段同时沉淀到 app/data/regression.jsonl，作为回归测试集。
 """
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -22,6 +23,11 @@ import secrets
 import sys
 import threading
 import time
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from . import config as cfgmod
 from . import llm as llmmod
@@ -96,13 +102,46 @@ def _hmac_key():
 _USED_LOCK = threading.Lock()
 
 
+@contextlib.contextmanager
+def _process_lock():
+    """跨进程文件排他锁，消除多 Worker 部署下 used_tokens 并发重放窗口。"""
+    if fcntl is None:
+        yield
+        return
+    lock_path = os.path.join(cfgmod.data_dir(), "used_tokens.lock")
+    fh = None
+    try:
+        os.makedirs(cfgmod.data_dir(), exist_ok=True)
+        fh = open(lock_path, "a+")
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    except OSError:
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
+            fh = None
+    try:
+        yield
+    finally:
+        if fh is not None:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                fh.close()
+            except OSError:
+                pass
+
+
 def _used_path():
     return os.path.join(cfgmod.data_dir(), "used_tokens.jsonl")
 
 
 def _mark_used(nonce, exp):
     """nonce 进黑名单（持久化），顺带清理已过期行，文件不无限增长。"""
-    with _USED_LOCK:
+    with _USED_LOCK, _process_lock():
         _mark_used_locked(nonce, exp)
 
 
@@ -151,13 +190,13 @@ def _is_used_locked(nonce):
 
 
 def _is_used(nonce):
-    with _USED_LOCK:
+    with _USED_LOCK, _process_lock():
         return _is_used_locked(nonce)
 
 
 def _consume_nonce(nonce, exp):
-    """原子检查并消费 nonce（防并发重放竞态 TOCTOU）。返回 True 表示首次消费成功。"""
-    with _USED_LOCK:
+    """原子检查并消费 nonce（防跨线程/跨进程并发重放竞态 TOCTOU）。返回 True 表示首次消费成功。"""
+    with _USED_LOCK, _process_lock():
         if _is_used_locked(nonce):
             return False
         _mark_used_locked(nonce, exp)

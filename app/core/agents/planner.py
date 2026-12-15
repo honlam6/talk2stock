@@ -24,11 +24,13 @@ PLANNER_PROMPT = """你是 ERP 合并式 Router + DAG Planner。一次调用同�
 可用业务域：purchase(采购单据与供应商采购分析/起草) sales(销售零售单据与客户销售分析/起草) inventory(库存与仓储作业) finance(资金账户与收付款对账/起草) master(主数据档案维护与查询) report(综合经营汇总/官方报表/最近单据) workflow(单据审核/反审核/结案/作废) analytics(仅限用户明确要求自定义SQL或跨表自由统计) system(账号权限/系统审计日志/站内消息/操作文档)
 规则：
 1. 按业务职责拆分：单域问题返回 1 步；涉及多个业务域或“先查后写”的复合请求拆成 2-4 步（读步在写步前）。“提示域”由系统规则预识别，仅作参考；若请求确属多个业务域协同，请按职责分别指派，不要将明确跨职责的读写步骤揉成单步，也不要把常规业务查询派给 analytics。
-2. 每步 goal 只写该域要做的那一部分，改写成独立完整的指令，不要复制整句原话（4-200 字）。
-3. 每步必须给 mode: "read"（只读查询）或 "write"（起草/修改/审核/作废/主数据变更）；report/analytics/system 只能是 read。
-4. 写操作只能出现在其所属域的那一步；后一步依赖前一步结果时，depends_on 写前序 step 编号，needs 写需要的事实。
-5. 若写步骤带条件（如“库存低于 10 瓶才补货”），在 optional_condition 填条件原文，否则留空字符串。
-6. 最多 4 步，depends_on 只能引用小于当前 step 的正整数，天然无环。
+2. 客户/供应商对账单属于 finance（财务域）；仅当没有具体域职责时再合并。
+3. 每步 goal 只写该域要做的那一部分，改写成独立完整的指令，不要复制整句原话（4-200 字）。
+4. 每步必须给 mode: "read"（只读查询）或 "write"（起草/修改/审核/作废/主数据变更）；report/analytics/system 只能是 read。
+5. 写操作只能出现在其所属域的那一步；后一步依赖前一步结果时，depends_on 写前序 step 编号，needs 写需要的事实。
+6. 若写步骤带条件（如“库存低于 10 瓶才补货”），在 optional_condition 填条件原文，否则留空字符串。
+7. 最多 4 步，depends_on 只能引用小于当前 step 的正整数，天然无环。
+8. 若请求完全超出 ERP 进销存业务能力范围（如查天气、写诗、股票、外部发邮件/发微信等），不要强行塞进业务域，直接输出：{{"mode":"out_of_scope","reason":"超出ERP业务范围"}}；系统身份/操作帮助咨询（如“你是谁”“怎么用”）归 system。
 只输出 JSON：
 {{"steps":[{{"step":1,"domain":"inventory","mode":"read","goal":"...","depends_on":[],"needs":[],"expected_kind":"","optional_condition":""}}]}}
 提示域（若有）：{hint_domains}
@@ -93,6 +95,9 @@ def validate_plan(plan):
     errs = []
     if not isinstance(plan, dict):
         return False, ["计划必须是 JSON 对象"]
+    top_mode = str(plan.get("mode") or "").strip().lower()
+    if top_mode in ("out_of_scope", "clarify"):
+        return True, []
     steps = plan.get("steps")
     if not isinstance(steps, list) or not steps:
         return False, ["steps 不能为空且必须是列表"]
@@ -143,6 +148,25 @@ def validate_plan(plan):
 
 def normalize_plan(plan, source="llm"):
     """将通过 validate_plan 的计划规范化为 run_omni_ask 消费格式。"""
+    top_mode = str((plan or {}).get("mode") or "").strip().lower()
+    if top_mode == "out_of_scope":
+        return {
+            "mode": "out_of_scope",
+            "reason": str((plan or {}).get("reason") or "请求超出 ERP 业务能力范围").strip(),
+            "multi_domain": False,
+            "domains": [],
+            "steps": [],
+            "source": source,
+        }
+    if top_mode == "clarify":
+        return {
+            "mode": "clarify",
+            "question": str((plan or {}).get("question") or (plan or {}).get("reason") or "请补充具体业务信息").strip(),
+            "multi_domain": False,
+            "domains": [],
+            "steps": [],
+            "source": source,
+        }
     steps_out = []
     domains = []
     for idx, st in enumerate(plan.get("steps") or [], 1):
@@ -219,7 +243,8 @@ def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_doma
         mt = int(oc.get("planner_max_tokens") or 0) or 1200
     except (TypeError, ValueError):
         mt = 1200
-    call_prof = dict(prof, temperature=0, wall_timeout=30)
+    wall_t = max(5, min(30, int(timeout or 30)))
+    call_prof = dict(prof, temperature=0, wall_timeout=wall_t)
     try:
         raw = llmmod._chat(
             call_prof, messages, force_json=True, purpose="omni_plan",
