@@ -263,16 +263,28 @@ def _master_search(args, ctx):
 
 @register_tool(
     name="draft_master_create", domain="master", risk="L1", read_only=False, permission="btn:1",
-    desc="起草新建主数据档案（商品/供应商/客户/会员/仓库/账户/经手人/收支项目/单位/分类；只出预览绝不写库）",
+    desc="起草新建主数据档案（商品/往来单位（客户/供应商/会员）/仓库/账户/经手人/收支项目/单位/分类；只出预览绝不写库）",
     args_schema={
         "type": "object",
         "properties": {
-            "entity": {"type": "string", "description": "material|supplier|depot|account|person|in_out_item|unit|category"},
-            "fields": {"type": "object", "description": "主数据字段字典"},
+            "entity": {
+                "type": "string",
+                "description": "material|supplier|depot|account|person|in_out_item|unit|category；"
+                               "客户/供应商/会员都传 entity=supplier，并用 fields.type 区分（客户必须传 type='客户'，绝不能省略）",
+            },
+            "fields": {
+                "type": "object",
+                "description": "主数据字段字典。entity=supplier 时必须包含 supplier（名称）与 type（'供应商'/'客户'/'会员'）；"
+                               "例如新建客户：{\"supplier\":\"cuhksz\",\"type\":\"客户\"}",
+            },
         },
         "required": ["entity", "fields"],
     },
-    examples=["新建一个客户叫天河商贸", "添加一个新仓库叫冷链仓", "新建商品雪碧 330ml"],
+    examples=[
+        "新建客户叫天河商贸 → entity=supplier, fields={supplier:'天河商贸', type:'客户'}",
+        "新建供应商叫宏远包装 → entity=supplier, fields={supplier:'宏远包装', type:'供应商'}",
+        "添加一个新仓库叫冷链仓 → entity=depot, fields={name:'冷链仓'}",
+    ],
     domains=["master"],
     aliases=["建档", "新增档案"],
     terminal_on_draft=True,

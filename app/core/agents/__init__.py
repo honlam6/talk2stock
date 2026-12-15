@@ -1662,6 +1662,20 @@ def _parse_revision_edits(text, slot):
         m = re.search(r"(?:把|将)?([^\s，。；,;]+?)\s*(?:换成|换为)\s*([^\s，。；,;]+)", t)
         if m and not str(m.group(2)).replace(".", "", 1).isdigit():
             edits["items"] = [{"name": m.group(2).strip()}]
+    if kind in ("master.create", "master.update") and str(payload.get("entity") or "") == "supplier":
+        # 往来单位类型纠正：「不是供应商是客户」「类型改成客户」
+        m = re.search(
+            r"(?:不是|并非|不要)\s*(?:供应商|客户|会员)?\s*[，,、\s]*"
+            r"(?:而是|是|应为|应该是|要)?\s*(供应商|客户|会员)", t)
+        if not m:
+            m = re.search(
+                r"(?:应该是|应是|类型是|类型为|(?:类型|type)?\s*(?:改成|改为|换成|设为|设成|修改为|修改成))\s*(供应商|客户|会员)",
+                t, re.I)
+        if m:
+            if kind == "master.create":
+                edits["fields"] = {"type": m.group(1)}
+            else:
+                edits["type"] = m.group(1)
     return edits
 
 

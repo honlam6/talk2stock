@@ -36,8 +36,24 @@ def _locate(entity, p, erp, kind, reason):
 
 def resolve_master_create(payload, erp=None):
     p = dict(payload or {})
-    entity = str(p.get("entity") or "").strip().lower()
+    raw_entity = str(p.get("entity") or "").strip().lower()
     raw_fields = dict(p.get("fields") or {})
+    # 客户/供应商/会员在 jshERP 共用往来单位实体（jsh_supplier），用 fields.type 区分。
+    # 兼容模型直接传 entity=customer/member 或顶层 type/name 的写法。
+    entity_aliases = {"customer": "supplier", "客户": "supplier",
+                      "member": "supplier", "会员": "supplier",
+                      "supplier": "supplier", "供应商": "supplier", "往来单位": "supplier"}
+    entity = entity_aliases.get(raw_entity, raw_entity)
+    if entity == "supplier":
+        forced_type = {"customer": "客户", "客户": "客户", "member": "会员", "会员": "会员"}.get(raw_entity)
+        if forced_type:
+            raw_fields["type"] = forced_type
+        elif not raw_fields.get("type") and p.get("type"):
+            raw_fields["type"] = p.get("type")
+        if not raw_fields.get("supplier") and not raw_fields.get("name"):
+            nm = p.get("name") or p.get("supplier")
+            if nm:
+                raw_fields["name"] = nm
     if entity not in ENTITY_LABELS:
         return make_action_draft(
             "master.create", "master", "L1", "新建主数据",
@@ -50,17 +66,21 @@ def resolve_master_create(payload, erp=None):
     fields = dict(norm["fields"])
     errors = list(norm["errors"])
     label = ENTITY_LABELS[entity]
-    if entity == "supplier" and not fields.get("supplier"):
-        errors.append("往来单位必须提供名称（supplier）与类型（type=供应商/客户/会员）")
+    if entity == "supplier":
+        if not fields.get("supplier"):
+            errors.append("往来单位必须提供名称（supplier）与类型（type=供应商/客户/会员）")
+        if not fields.get("type"):
+            errors.append("往来单位必须明确类型：新建客户请传 type=客户，供应商传 type=供应商，会员传 type=会员")
     elif entity != "supplier" and not fields.get("name"):
         errors.append(f"{label}必须提供名称（name）")
     disp = fields.get("supplier") or fields.get("name") or ""
+    disp_label = fields.get("type") if entity == "supplier" and fields.get("type") else label
     risk = "L3" if norm.get("l3") else "L1"
     return make_action_draft(
-        "master.create", "master", risk, f"新建{label}「{disp}」",
+        "master.create", "master", risk, f"新建{disp_label}「{disp}」",
         {"entity": entity, "fields": fields},
         target={"entity": entity},
-        summary=f"新建{label}：{disp}", errors=errors,
+        summary=f"新建{disp_label}：{disp}", errors=errors,
         warnings=list(norm.get("warnings") or []),
         confirm_code=_l3_confirm_code(norm),
     )

@@ -353,9 +353,16 @@ def normalize_master_fields(entity, raw_changes, erp=None, before=None, for_crea
             price_changes[canon] = value
             continue
         enum = _ENUM_FIELDS.get((ent, canon))
-        if enum and str(value).strip() and str(value).strip() not in enum:
-            out["errors"].append(f"{label}字段 {canon} 取值非法：{value}（仅支持 {'/'.join(enum)}）")
-            continue
+        if enum and str(value).strip():
+            val = str(value).strip()
+            if (ent, canon) == ("supplier", "type"):
+                val = {"supplier": "供应商", "vendor": "供应商",
+                       "customer": "客户", "client": "客户",
+                       "member": "会员"}.get(val.lower(), val)
+            if val not in enum:
+                out["errors"].append(f"{label}字段 {canon} 取值非法：{value}（仅支持 {'/'.join(enum)}）")
+                continue
+            value = val
         if canon == "name" and ent == "depot":
             nm = str(value or "").strip()
             if len(nm) > DEPOT_NAME_MAX:

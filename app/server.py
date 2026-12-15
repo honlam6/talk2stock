@@ -1056,8 +1056,9 @@ def api_ask_files(_q, body):
     try:
         history = json.loads(fields.get("history") or "[]")
         draft = json.loads(fields.get("draft") or "null")
+        previous_actions = json.loads(fields.get("previous_actions") or "null")
     except Exception:
-        history, draft = [], None
+        history, draft, previous_actions = [], None, None
     if not isinstance(history, list):
         history = []
     erp = _erp()
@@ -1069,7 +1070,7 @@ def api_ask_files(_q, body):
         text = "请识别这些附件（%s），按内容生成待确认草稿。" % names
     from core import ask as askmod
     return askmod.ask(text, erp, history=history, previous_draft=draft,
-                      attachments=items)
+                      previous_actions=previous_actions, attachments=items)
 
 
 def api_ask(_q, body):

@@ -678,6 +678,45 @@ class TestMasterSchemaK1(unittest.TestCase):
         }, erp=self.erp)
         self.assertTrue(any("不支持字段" in e for e in bad["errors"]), bad["errors"])
 
+        # 往来单位漏传 type 必须硬拦截，不能静默建成供应商/无类型档案
+        missing = actmod.resolve_action("master.create", {
+            "entity": "supplier", "fields": {"supplier": "cuhksz"},
+        }, erp=self.erp)
+        self.assertTrue(any("类型" in e for e in missing["errors"]), missing["errors"])
+
+        # entity=customer/member 别名与英文 type 值统一映射到 jshERP 的供应商/客户/会员
+        cust = actmod.resolve_action("master.create", {
+            "entity": "customer", "fields": {"name": "cuhksz"},
+        }, erp=self.erp)
+        self.assertEqual(cust["errors"], [], cust["errors"])
+        self.assertEqual(cust["payload"]["entity"], "supplier")
+        self.assertEqual(cust["payload"]["fields"]["type"], "客户")
+        self.assertIn("新建客户", cust["title"])
+
+        en_type = actmod.resolve_action("master.create", {
+            "entity": "supplier", "fields": {"supplier": "宏远包装", "type": "supplier"},
+        }, erp=self.erp)
+        self.assertEqual(en_type["errors"], [], en_type["errors"])
+        self.assertEqual(en_type["payload"]["fields"]["type"], "供应商")
+
+    def test_master_type_correction_revision(self):
+        """「不是供应商是客户」走确定性修订快路径，把往来单位 type 改对。"""
+        from core import agents as agentsmod
+        from core.agents import router as routermode
+        act = actmod.resolve_action("master.create", {
+            "entity": "supplier", "fields": {"supplier": "cuhksz", "type": "供应商"},
+        }, erp=self.erp)
+        slot = {"slot_index": 0, "kind": "master.create", "domain": "master",
+                "status": "draft", "action_draft": act}
+        target = routermode.resolve_revision_target("不是供应商是客户", [slot])
+        self.assertTrue(target["is_revision"])
+        self.assertEqual(target["target_slot_index"], 0)
+        edits = agentsmod._parse_revision_edits("不是供应商是客户", slot)
+        self.assertEqual(edits.get("fields"), {"type": "客户"})
+        new_act = actmod.patch_action(act, edits, erp=self.erp)
+        self.assertEqual(new_act["payload"]["fields"]["type"], "客户")
+        self.assertIn("新建客户", new_act["summary"])
+
 
 class TestResolverK2(unittest.TestCase):
     """K2：name / number → id 自动解析（唯一命中绑定、多命中澄清、0 命中候选错误）。"""

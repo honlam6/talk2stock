@@ -567,6 +567,17 @@ def patch_action(action_draft, edits, erp=None, omni_cfg=None):
         payload.update(ed)
     else:
         payload = dict(src_payload)
+        if kind == "master.create":
+            # 主数据字段在 payload.fields 下；修订指令（如「不是供应商是客户」）可能给
+            # {"fields": {...}} 或顶层字段，统一合并进 fields，避免写错层级被忽略。
+            fields_edit = {}
+            if isinstance(ed.get("fields"), dict):
+                fields_edit.update(ed.pop("fields"))
+            for k in list(ed.keys()):
+                if k not in ("entity", "fields"):
+                    fields_edit[k] = ed.pop(k)
+            if fields_edit:
+                payload["fields"] = dict(payload.get("fields") or {}, **fields_edit)
         old_party = str(payload.get("party") or "")
         for k, v in ed.items():
             if k == "items" and isinstance(v, list):

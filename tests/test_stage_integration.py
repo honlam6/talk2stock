@@ -150,6 +150,32 @@ class TestConversationsTraceId(unittest.TestCase):
         self.assertEqual(lean["trace_id"], "tr_1700000000000_abcd1234")
         self.assertNotIn("confirm_token", json.dumps(lean))
 
+    def test_stage_conversation_shape_persists_and_lists_in_ask_sidebar(self):
+        """舞台对话按 /api/conversations 同构写入后，/ask 侧栏能列出并读回草稿。"""
+        old_dir = convmod.CONV_DIR
+        with tempfile.TemporaryDirectory() as td:
+            convmod.CONV_DIR = os.path.join(td, "conversations")
+            try:
+                turns = [
+                    {"kind": "user", "text": "给永辉超市卖50瓶可乐"},
+                    {"kind": "answer", "answer": "草稿已生成", "route": "omni",
+                     "trace_id": "tr_1700000000000_abcd1234", "grounded": True,
+                     "drafts": [{"batch_id": "b1", "raw_text": "给永辉超市卖50瓶可乐",
+                                 "bills": [{"draft": {"biz": "sale_out", "party": "永辉超市"},
+                                            "preview": {"total": 175}, "confirm_token": "DROP"}]}],
+                     "actions": [{"action_draft": {"kind": "master.create",
+                                                   "payload": {"entity": "supplier"}},
+                                  "confirm_token": "DROP2"}]},
+                ]
+                item = convmod.upsert("local", "", "给永辉超市卖50瓶可乐", turns)
+                listed = convmod.list_items("local")
+                self.assertIn(item["id"], [x["id"] for x in listed["items"]])
+                got = convmod.get_item("local", item["id"])
+                self.assertEqual(got["turns"][1]["drafts"][0]["bills"][0]["draft"]["party"], "永辉超市")
+                self.assertNotIn("confirm_token", json.dumps(got))
+            finally:
+                convmod.CONV_DIR = old_dir
+
 
 class TestOmniStageEventsAndPersistence(unittest.TestCase):
     def setUp(self):
@@ -227,6 +253,14 @@ class TestServerStageRoutesAndSSE(unittest.TestCase):
         self.assertIn("formatStepResult", stage_html)
         self.assertIn("fd.append('file0'", stage_html)
         self.assertIn("ctype.includes('application/json')", stage_html)
+        # 舞台内直接确认草稿/动作 + 会话持久化（不再跳转 /ask）
+        self.assertIn("/api/conversations", stage_html)
+        self.assertIn("showMultiPreview", stage_html)
+        self.assertIn("data-stage-draft", stage_html)
+        self.assertIn("data-stage-action", stage_html)
+        self.assertIn("previous_actions", stage_html)
+        self.assertNotIn("前往 ERP 控制台确认执行", stage_html)
+        self.assertIn("script src=\"/common.js\"", stage_html)
 
         with open(os.path.join(web_dir, "ask.html"), encoding="utf-8") as f:
             ask_html = f.read()

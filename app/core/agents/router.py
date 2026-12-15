@@ -132,6 +132,7 @@ _ANALYTICS_RE = re.compile(
 _REVISION_VERB_RE = re.compile(
     r"(?:改成|改为|改到|调整为|调整成|换成|换为|修改为|修改成|变成|设为|设成"
     r"|补一行|加一行|删掉|删除这行|去掉这行|还是那家|改一下|改下|再补|增加一行"
+    r"|(?:不是|并非).{0,12}(?:而是|是)|应该是|应是|搞错|弄错"
     r"|把.{1,24}(?:改|换|调|删))"
 )
 _EXPLICIT_SLOT_RE = re.compile(
@@ -160,6 +161,7 @@ _FIELD_AFFINITY = (
     (re.compile(r"备注|remark"), {}),
     (re.compile(r"原因|理由|reason"), {"domains": {"workflow", "master"}}),
     (re.compile(r"档案|地址|电话|启用|停用|字段"), {"kind": "master"}),
+    (re.compile(r"供应商|客户|会员|往来单位"), {"kind": "master"}),
     (re.compile(r"明细|商品行|行项目|商品"), {"kind": "bill.create"}),
     (re.compile(r"日期|时间|oper_time|bill_time"), {}),
     (re.compile(r"收款单|付款单|转账|预付款"), {"kind": "finance.create"}),
