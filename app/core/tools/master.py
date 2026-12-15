@@ -68,6 +68,7 @@ def _master_search_sql(ent_norm, ent_label, kw_raw, ctx):
             wheres.append(
                 f"(m.name LIKE '%{like}%' OR IFNULL(m.model,'') LIKE '%{like}%' "
                 f"OR IFNULL(m.standard,'') LIKE '%{like}%' "
+                f"OR CONCAT(IFNULL(m.name,''), ' ', IFNULL(m.model,'')) LIKE '%{like}%' "
                 "OR EXISTS (SELECT 1 FROM jsh_material_extend _me "
                 "WHERE _me.material_id=m.id AND IFNULL(_me.delete_Flag,'0')!='1' "
                 f"AND IFNULL(_me.bar_code,'') LIKE '%{like}%'))"

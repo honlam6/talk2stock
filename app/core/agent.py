@@ -248,7 +248,7 @@ class _BudgetExhaustedError(RuntimeError):
 
 def _zero_tokens():
     """网关熔断时尚未产生任何用量的空 token 账。"""
-    return {"prompt": 0, "completion": 0, "estimated": False}
+    return {"prompt": 0, "completion": 0, "reasoning": 0, "estimated": False}
 
 
 def _is_empty_llm_text(raw):
@@ -500,7 +500,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
               native_tools="off", parallel_readonly=True,
               erp=None, history=None, active_actions=None,
               token_budget=None, can_escalate=True,
-              domain_rules="", prior_facts=""):
+              domain_rules="", prior_facts="", reasoning_effort=None):
     """执行一个 agent 会话。返回 {ok, answer, steps, tokens, meta}。
 
     tools: {name: {"desc": str, "args_hint": str, "run": callable(args) -> (data, note[, extra])}}
@@ -544,6 +544,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 erp=erp, history=history, active_actions=active_actions,
                 token_budget=token_budget, can_escalate=can_escalate,
                 domain_rules=domain_rules, prior_facts=prior_facts,
+                reasoning_effort=reasoning_effort,
             )
             if token_budget is not None and isinstance(res, dict):
                 res.setdefault("meta", {})["budget_consumed"] = True
@@ -567,6 +568,7 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             erp=erp, history=history, active_actions=active_actions,
             token_budget=token_budget, can_escalate=can_escalate,
             domain_rules=domain_rules, prior_facts=prior_facts,
+            reasoning_effort=reasoning_effort,
         )
         if token_budget is not None and isinstance(res, dict):
             res.setdefault("meta", {})["budget_consumed"] = True
@@ -577,22 +579,44 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             time.time(), [], prof, protocol="json_loop")
 
 
+def _agent_runtime_settings(reasoning_effort, decision_max_tokens):
+    """读取子 Agent 推理强度与决策上限配置（环境变量覆盖在 omni 开关之外亦可读）。"""
+    try:
+        oc = cfgmod.omni_config() or {}
+    except Exception:
+        oc = {}
+    eff = str(reasoning_effort or oc.get("agent_reasoning_effort") or "low").strip() or "low"
+    dmt = decision_max_tokens
+    if dmt is None:
+        try:
+            cfg_amt = int(oc.get("agent_max_tokens") or 0)
+        except (TypeError, ValueError):
+            cfg_amt = 0
+        if cfg_amt > 0:
+            dmt = cfg_amt
+    return eff, dmt
+
+
 def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     max_tokens=DEFAULT_MAX_TOKENS, context_block="", on_event=None,
                     prompt_template=None, decision_max_tokens=None, sticky_context="",
                     parallel_readonly=True, erp=None, history=None, active_actions=None,
-                    token_budget=None, can_escalate=True, domain_rules="", prior_facts=""):
+                    token_budget=None, can_escalate=True, domain_rules="", prior_facts="",
+                    reasoning_effort=None):
     """手写 JSON 动作循环（ADR-22 回落路径）：每轮一个严格 JSON 动作 + observation 回喂。
 
     R1：决策返回空文本时先提额重试 1 次，仍空则返回 ok=False / LLM_EMPTY_RESPONSE，
     绝不以 ok=True 吞掉空响应。
     """
+    eff_reasoning, decision_max_tokens = _agent_runtime_settings(reasoning_effort, decision_max_tokens)
 
     def _finish_run(*a, **kw):
-        """统一收尾：把本轮运行时指标（空响应自愈 / ttfb / prompt 估算 / 去重）写进 meta。"""
+        """统一收尾：把本轮运行时指标（空响应自愈 / ttfb / prompt 估算 / 去重 / 截断）写进 meta。"""
         res = _finish(*a, **kw)
         meta = res.setdefault("meta", {})
         meta["empty_retries"] = empty_retries
+        meta["length_truncations"] = length_truncations
+        meta["budget_exhausted"] = bool(budget_out or _budget_exhausted())
         return _enrich_result(res, ttfb_list, last_call_msgs, static_text=_static_text(),
                               deduped_count=deduped_count, clarifications=clarifications)
 
@@ -639,7 +663,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             pass
         messages.append({"role": "user", "content": line})
     steps = []
-    tokens = {"prompt": 0, "completion": 0, "estimated": False}
+    tokens = {"prompt": 0, "completion": 0, "reasoning": 0, "estimated": False}
     history_lines = []
     notes = []            # 每个成功工具的模板句（接地兜底拼接用）
     observations = []     # 所有成功观察（数字接地的合法数字池）
@@ -647,6 +671,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     budget_out = False
     llm_calls = 0
     empty_retries = 0
+    length_truncations = 0
     last_call_sig = None
     last_call_cache = None
     last_call_msgs = []            # R4：最近一次决策实际发送的消息（prompt 估算用）
@@ -662,7 +687,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         )
 
     def decide(extra=""):
-        nonlocal llm_calls, empty_retries, decision_max_tokens
+        nonlocal llm_calls, empty_retries, decision_max_tokens, length_truncations
         while True:
             if _budget_exhausted():
                 raise _BudgetExhaustedError("TOKEN_BUDGET_EXHAUSTED")
@@ -689,12 +714,15 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 ]
             last_call_msgs = call_msgs
             raw = llmmod._chat(prof, call_msgs, purpose="agent", collect=u,
-                reasoning_effort="low",   # 决策只需短 JSON：默认压低推理强度（档案显式设置优先；配合 max_tokens 封顶，见 F10/F12）
+                reasoning_effort=eff_reasoning,   # 决策默认低推理（支持按配置调档），档案显式设置优先
                 decision_max_tokens=decision_max_tokens)   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
             if u.get("ttfb_ms") is not None:
                 ttfb_list.append(int(u["ttfb_ms"]))
+            if u.get("finish_reason") == "length":
+                length_truncations += 1
             tokens["prompt"] += u.get("prompt_tokens", 0)
             tokens["completion"] += u.get("completion_tokens", 0)
+            tokens["reasoning"] += u.get("reasoning_tokens", 0)
             tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
             if token_budget is not None:
                 token_budget.consume(u)
@@ -998,7 +1026,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                       sticky_context="", parallel_readonly=True,
                       native_mode="auto", erp=None, history=None, active_actions=None,
                       token_budget=None, can_escalate=True,
-                      domain_rules="", prior_facts=""):
+                      domain_rules="", prior_facts="", reasoning_effort=None):
     """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 数字接地校验。
 
     R1：empty_turn（无 tool_calls 且 content 为空）先提额到 3000 重试 1 次；
@@ -1016,6 +1044,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         for name, t in tools.items()
     ]
     omni_cfg = _omni_runtime_cfg()
+    eff_reasoning, decision_max_tokens = _agent_runtime_settings(reasoning_effort, decision_max_tokens)
     prefix_cache = bool(omni_cfg) and bool(omni_cfg.get("compact_context", True))
     if prefix_cache:
         # R3：messages[0] 100% 静态（跨请求字节一致）；动态上下文全部落在 messages[1]
@@ -1041,10 +1070,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         {"role": "user", "content": user_first},
     ]
     steps, notes, observations = [], [], []
-    tokens = {"prompt": 0, "completion": 0, "estimated": False}
+    tokens = {"prompt": 0, "completion": 0, "reasoning": 0, "estimated": False}
     started = time.time()
     llm_calls = 0
     empty_retries = 0
+    length_truncations = 0
+    budget_out = False
     last_call_sig = None
     last_call_cache = None
     round_idx = 0
@@ -1054,10 +1085,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     clarifications = []            # R4②：ClarificationRequest 透传
 
     def _finish_run(*a, **kw):
-        """统一收尾：补齐 protocol / 空响应自愈 / ttfb / prompt 估算 / 去重计数。"""
+        """统一收尾：补齐 protocol / 空响应自愈 / ttfb / prompt 估算 / 去重计数 / 截断。"""
         res = _finish(*a, **kw)
         res["meta"]["protocol"] = "native_tools"
         res["meta"]["empty_retries"] = empty_retries
+        res["meta"]["length_truncations"] = length_truncations
+        res["meta"]["budget_exhausted"] = bool(budget_out or _budget_exhausted())
         return _enrich_result(res, ttfb_list, messages,
                               static_text=messages[0].get("content", "") if messages else "",
                               deduped_count=deduped_count, clarifications=clarifications)
@@ -1070,23 +1103,28 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
 
     while round_idx < max_steps:
         if _budget_exhausted():
+            budget_out = True
             break
         round_idx += 1
         # ---- 单轮决策（R1：空输出自愈重试不消耗有效业务步）----
         resp, tcs, content = None, [], ""
         while True:
             if _budget_exhausted():
+                budget_out = True
                 break
             u = {}
             llm_calls += 1
             resp = llmmod._chat_with_tools(
                 prof, messages, openai_tools, purpose="agent", collect=u,
-                reasoning_effort="low", decision_max_tokens=decision_max_tokens,
+                reasoning_effort=eff_reasoning, decision_max_tokens=decision_max_tokens,
             )
             if u.get("ttfb_ms") is not None:
                 ttfb_list.append(int(u["ttfb_ms"]))
+            if u.get("finish_reason") == "length":
+                length_truncations += 1
             tokens["prompt"] += u.get("prompt_tokens", 0)
             tokens["completion"] += u.get("completion_tokens", 0)
+            tokens["reasoning"] += u.get("reasoning_tokens", 0)
             tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
             if token_budget is not None:
                 token_budget.consume(u)
@@ -1119,16 +1157,19 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     erp=erp, history=history, active_actions=active_actions,
                     token_budget=token_budget, can_escalate=can_escalate,
                     domain_rules=domain_rules, prior_facts=prior_facts,
+                    reasoning_effort=eff_reasoning,
                 )
                 jt = json_out.get("tokens")
                 if isinstance(jt, dict):
                     jt["prompt"] = int(jt.get("prompt") or 0) + int(tokens.get("prompt") or 0)
                     jt["completion"] = int(jt.get("completion") or 0) + int(tokens.get("completion") or 0)
+                    jt["reasoning"] = int(jt.get("reasoning") or 0) + int(tokens.get("reasoning") or 0)
                     jt["estimated"] = bool(jt.get("estimated")) or bool(tokens.get("estimated"))
                 json_meta = json_out.setdefault("meta", {})
                 json_meta["protocol"] = "json_loop"
                 json_meta["empty_retries"] = int(json_meta.get("empty_retries") or 0) + empty_retries
                 json_meta["native_empty_retries"] = empty_retries
+                json_meta["length_truncations"] = int(json_meta.get("length_truncations") or 0) + length_truncations
                 if json_out.get("ok"):
                     return json_out
                 if json_out.get("error_code") == EMPTY_ERROR_CODE:

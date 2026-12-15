@@ -59,6 +59,7 @@ def main():
     ap.add_argument("--llm-base", default="http://127.0.0.1:3065/v1")
     ap.add_argument("--llm-model", default="hy4flash-free")
     ap.add_argument("--llm-key", default="")
+    ap.add_argument("--reasoning-effort", default="", help="可选显式覆盖档案推理强度（默认留空以使用 omni_config 角色默认值）")
     ap.add_argument("--sleep", type=float, default=1.2)
     ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args()
@@ -79,8 +80,9 @@ def main():
         "api_key": args.llm_key or os.environ.get("T2S_LLM_KEY", ""),
         "model": args.llm_model,
         "temperature": 0,
-        "reasoning_effort": "low",
     }
+    if str(args.reasoning_effort or "").strip():
+        override_prof["reasoning_effort"] = str(args.reasoning_effort).strip()
 
     orig_active, orig_agent, orig_omni = cfgmod.active_profile, cfgmod.agent_profile, cfgmod.omni_config
     cfgmod.active_profile = lambda: dict(override_prof)

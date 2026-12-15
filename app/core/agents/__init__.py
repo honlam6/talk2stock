@@ -205,7 +205,7 @@ def _sum_tokens(dst, tk):
     dst["prompt"] = int(dst.get("prompt") or 0) + int(tk.get("prompt") or 0)
     dst["completion"] = int(dst.get("completion") or 0) + int(tk.get("completion") or 0)
     dst["estimated"] = bool(dst.get("estimated")) or bool(tk.get("estimated"))
-    for k in ("prompt_static_est", "prompt_dynamic_est"):
+    for k in ("reasoning", "prompt_static_est", "prompt_dynamic_est"):
         if tk.get(k) is not None:
             dst[k] = int(dst.get(k) or 0) + int(tk.get(k) or 0)
     return dst
@@ -317,6 +317,7 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
     tot_tokens = {
         "prompt": int((plan_usage or {}).get("prompt_tokens") or 0),
         "completion": int((plan_usage or {}).get("completion_tokens") or 0),
+        "reasoning": int((plan_usage or {}).get("reasoning_tokens") or 0),
         "estimated": bool((plan_usage or {}).get("estimated")),
         "prompt_static_est": 0,
         "prompt_dynamic_est": 0,
@@ -333,6 +334,8 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
         spent=int(tot_tokens["prompt"]) + int(tot_tokens["completion"]),
     )
 
+    total_length_truncs = 1 if (plan_usage or {}).get("finish_reason") == "length" else 0
+    any_budget_exhausted = False
     while True:
         prior_block = ""
         steps_override = None
@@ -362,6 +365,8 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
         if not (last_out.get("meta") or {}).get("budget_consumed"):
             budget.consume(last_out.get("tokens") or {})
         total_llm_calls += int((last_out.get("meta") or {}).get("llm_calls") or 0)
+        total_length_truncs += int((last_out.get("meta") or {}).get("length_truncations") or 0)
+        any_budget_exhausted = any_budget_exhausted or bool((last_out.get("meta") or {}).get("budget_exhausted"))
         used_steps += int((last_out.get("meta") or {}).get("steps_used") or 0)
         total_steps.extend(last_out.get("steps") or [])
         total_obs.extend(last_out.get("observations") or [])
@@ -397,8 +402,11 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             _sum_tokens(tot_tokens, {
                 "prompt": int((esc_usage or {}).get("prompt_tokens") or 0),
                 "completion": int((esc_usage or {}).get("completion_tokens") or 0),
+                "reasoning": int((esc_usage or {}).get("reasoning_tokens") or 0),
                 "estimated": bool((esc_usage or {}).get("estimated")),
             })
+            if (esc_usage or {}).get("finish_reason") == "length":
+                total_length_truncs += 1
             budget.consume(esc_usage)
         if new_dec.mode == "dag":
             if esc_usage:
@@ -454,6 +462,8 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             {"count": int(c), "names": list(n)} for c, n in zip(tools_counts, tools_names)
         ],
         "llm_calls": total_llm_calls + (1 if esc_usage else 0),
+        "length_truncations": total_length_truncs,
+        "budget_exhausted": bool(any_budget_exhausted or budget.exhausted()),
         "escalations": escalations_meta,
         "escalated_from": getattr(cur, "escalated_from", "") or "",
     })
@@ -967,12 +977,16 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
     tot_tokens = dict(base_tokens or {
         "prompt": int((plan_usage or {}).get("prompt_tokens") or 0),
         "completion": int((plan_usage or {}).get("completion_tokens") or 0),
+        "reasoning": int((plan_usage or {}).get("reasoning_tokens") or 0),
         "estimated": bool((plan_usage or {}).get("estimated")),
     })
+    tot_tokens.setdefault("reasoning", int((plan_usage or {}).get("reasoning_tokens") or 0))
     tot_tokens.setdefault("prompt_static_est", 0)
     tot_tokens.setdefault("prompt_dynamic_est", 0)
     llm_calls_total = int(base_llm_calls or (1 if plan_usage else 0))
     empty_retries_total = 0
+    length_trunc_total = 1 if (plan_usage or {}).get("finish_reason") == "length" else 0
+    budget_exhausted_total = False
     ttfb_list = []
     deduped_count = 0
     ordered_action_events, ordered_draft_events = [], []
@@ -999,6 +1013,8 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
         rmeta = res.get("meta") or {}
         llm_calls_total += int(rmeta.get("llm_calls") or 0)
         empty_retries_total += int(rmeta.get("empty_retries") or 0)
+        length_trunc_total += int(rmeta.get("length_truncations") or 0)
+        budget_exhausted_total = budget_exhausted_total or bool(rmeta.get("budget_exhausted"))
         ttfb_list.extend(rmeta.get("ttfb_ms") or [])
         deduped_count += int(rmeta.get("deduped_count") or 0)
         ordered_action_events.extend(res.get("action_events") or [])
@@ -1061,6 +1077,11 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
             ],
             "llm_calls": llm_calls_total,
             "empty_retries": empty_retries_total,
+            "length_truncations": length_trunc_total,
+            "budget_exhausted": bool(
+                budget_exhausted_total
+                or (common.get("token_budget") is not None and common["token_budget"].exhausted())
+            ),
             "ttfb_ms": ttfb_list,
             "deduped_count": deduped_count,
             "escalations": list(escalations_meta or []),
@@ -1681,8 +1702,10 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         }
 
     base_context = askmod._conversation_context(history) if history else ""
-    req_login = getattr(eff_perm, "login", None) or getattr(erp, "user", None)
-    with ledgermod.tenant_scope(login=req_login):
+    raw_login = str(getattr(eff_perm, "login", None) or "").strip()
+    req_login = getattr(erp, "user", None) if raw_login.lower() in ("", "__noauth__", "anonymous", "none") else raw_login
+    req_tid = getattr(eff_perm, "tenant_id", None)
+    with ledgermod.tenant_scope(login=req_login, tenant_id=req_tid):
         return _run_omni_ask_scoped(
             route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
             native_mode, _emit, base_context, images, previous_draft, attachments,

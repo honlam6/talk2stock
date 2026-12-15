@@ -64,6 +64,7 @@ def _like_esc(s):
 
 
 _TENANT_CTX = contextvars.ContextVar("t2s_tenant_scope", default=None)
+_SENTINEL_LOGINS = {"", "__noauth__", "anonymous", "none", "system"}
 
 
 @contextlib.contextmanager
@@ -81,19 +82,23 @@ def tenant_scope(login=None, tenant_id=None):
 
 def tenant_subquery():
     """当前请求或配置 ERP 用户所属 tenant_id 的标量子查询（支持动态 tenant_scope）。"""
+    user = str((cfgmod.load().get("erp") or {}).get("user") or "jsh")
+    default_sql = (
+        "(SELECT tenant_id FROM jsh_user WHERE login_name='%s' ORDER BY id LIMIT 1)"
+        % _esc(user)
+    )
     scoped = _TENANT_CTX.get()
     if scoped:
         login, tid = scoped
         if tid is not None:
             return str(int(tid))
-        if login:
+        if login and login.lower() not in _SENTINEL_LOGINS and login != user:
             return (
-                "(SELECT tenant_id FROM jsh_user WHERE login_name='%s' "
-                "AND IFNULL(delete_flag,'0')!='1' ORDER BY id LIMIT 1)" % _esc(login)
+                "COALESCE(NULLIF((SELECT tenant_id FROM jsh_user WHERE login_name='%s' "
+                "AND IFNULL(delete_flag,'0')!='1' ORDER BY id LIMIT 1), 0), %s)"
+                % (_esc(login), default_sql)
             )
-    user = str((cfgmod.load().get("erp") or {}).get("user") or "jsh")
-    return ("(SELECT tenant_id FROM jsh_user WHERE login_name='%s' ORDER BY id LIMIT 1)"
-            % _esc(user))
+    return default_sql
 
 
 def _q(sql, limit=5000):

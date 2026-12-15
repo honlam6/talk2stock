@@ -90,8 +90,12 @@ DEFAULTS = {
         "l3_batch_threshold": 5,
         "webhooks": [],
         "max_wave_parallel": 6,      # WP-4 M4：DAG 波次并发上限（实测网关 1-12 稳定，硬上限 12）
-        "max_request_tokens_single": 12000,   # 单域请求总 token 预算上限（含路由/逃生重路由）
-        "max_request_tokens_dag": 20000,      # 跨域 DAG 请求总 token 预算上限（含规划与各子步）
+        "max_request_tokens_single": 24000,   # 单域请求总 token 预算上限（Matrix B 实盘最优：规避 12k/18k 边界触发）
+        "max_request_tokens_dag": 36000,      # 跨域 DAG 请求总 token 预算上限（含规划与各子步）
+        "planner_reasoning_effort": "minimal",  # Matrix A 实盘最优：18/18 (100%) 且 P50 延迟降 41%
+        "agent_reasoning_effort": "minimal",    # Matrix A 实盘最优：压缩无谓思考 token（30% vs 72%）
+        "planner_max_tokens": 0,              # 0 表示沿用默认(1200)并按推理强度自动保底
+        "agent_max_tokens": 0,                # 0 表示沿用默认(2000)并按推理强度自动保底
     },
 }
 
@@ -462,6 +466,25 @@ def omni_config(cfg=None):
         base["enabled"] = True
     elif ev in ("0", "false", "no", "off"):
         base["enabled"] = False
+    shared_eff = str(env("T2S_REASONING_EFFORT", "")).strip()
+    pe = str(env("T2S_PLANNER_REASONING_EFFORT", "")).strip() or shared_eff
+    ae = str(env("T2S_AGENT_REASONING_EFFORT", "")).strip() or shared_eff
+    if pe:
+        base["planner_reasoning_effort"] = pe
+    if ae:
+        base["agent_reasoning_effort"] = ae
+    for env_k, cfg_k in (
+        ("T2S_PLANNER_MAX_TOKENS", "planner_max_tokens"),
+        ("T2S_AGENT_MAX_TOKENS", "agent_max_tokens"),
+        ("T2S_MAX_REQUEST_TOKENS_SINGLE", "max_request_tokens_single"),
+        ("T2S_MAX_REQUEST_TOKENS_DAG", "max_request_tokens_dag"),
+    ):
+        raw_v = str(env(env_k, "")).strip()
+        if raw_v:
+            try:
+                base[cfg_k] = int(raw_v)
+            except ValueError:
+                pass
     return base
 
 

@@ -476,7 +476,10 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
             kw["context"] = ssl_context
         with urllib.request.urlopen(req, **kw) as r:
             j = json.loads(r.read().decode("utf-8", "replace"))
-            content = j["choices"][0]["message"]["content"]
+            ch = (j.get("choices") or [{}])[0] or {}
+            if isinstance(stats, dict) and ch.get("finish_reason") is not None:
+                stats["finish_reason"] = str(ch.get("finish_reason") or "")
+            content = (ch.get("message") or {}).get("content", "")
             return content, _norm_usage(j.get("usage"))
 
     # ---- SSE 流式：逐行读取 "data: {...}"，拼接 choices[0].delta.content ----
@@ -509,7 +512,10 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
             choices = obj.get("choices") or []
             if not choices:
                 continue
-            delta = choices[0].get("delta") or {}
+            ch0 = choices[0] or {}
+            if isinstance(stats, dict) and ch0.get("finish_reason") is not None:
+                stats["finish_reason"] = str(ch0.get("finish_reason") or "")
+            delta = ch0.get("delta") or {}
             piece = delta.get("content")
             if isinstance(piece, str):
                 text += piece
@@ -565,9 +571,15 @@ def _add_quirk(prof, flag):
 def _norm_usage(u):
     if isinstance(u, dict) and u.get("prompt_tokens") is not None:
         try:
-            return {"prompt_tokens": int(u.get("prompt_tokens") or 0),
-                    "completion_tokens": int(u.get("completion_tokens") or 0),
-                    "estimated": False}
+            out = {
+                "prompt_tokens": int(u.get("prompt_tokens") or 0),
+                "completion_tokens": int(u.get("completion_tokens") or 0),
+                "estimated": False,
+            }
+            det = u.get("completion_tokens_details")
+            if isinstance(det, dict) and det.get("reasoning_tokens") is not None:
+                out["reasoning_tokens"] = int(det.get("reasoning_tokens") or 0)
+            return out
         except (TypeError, ValueError):
             return None
     return None
@@ -682,6 +694,21 @@ _RESERVED_BODY_KEYS = {"model", "messages", "temperature", "stream", "response_f
                        "stream_options", "reasoning_effort", "max_tokens"}
 
 
+def _min_decision_tokens_for_effort(effort, purpose):
+    """按推理强度给规划/决策输出设置安全下限，避免思考流吃光正文空间导致 length 截断。"""
+    e = str(effort or "").strip().lower()
+    is_plan = str(purpose or "") == "omni_plan"
+    floors = {
+        "minimal": (1600, 2400),
+        "low": (1600, 2400),
+        "medium": (2800, 4096),
+        "high": (4096, 6144),
+    }
+    if e not in floors:
+        return 0
+    return floors[e][0] if is_plan else floors[e][1]
+
+
 def _base_payload(prof, messages, force_json=True, purpose="", extra_effort=None,
                   decision_max_tokens=None):
     """构造 chat 请求体：模型/温度 + 可选推理强度与档案级参数透传。
@@ -702,19 +729,22 @@ def _base_payload(prof, messages, force_json=True, purpose="", extra_effort=None
     }
     if force_json:
         payload["response_format"] = {"type": "json_object"}
+    eff = str(prof.get("reasoning_effort") or "").strip() or extra_effort
     # agent 每轮只输出一个短 JSON 动作；推理模型不设输出上限时实测会烧掉
     # 上万 token 做思考（单步 120~170 秒，甚至问答整体超时）。按 purpose 给
     # 决策类调用封顶，可用档案 agent_max_tokens 覆盖；长文本生成（parse /
     # insight）不受影响。默认值取 agent.DEFAULT_AGENT_MAX_TOKENS（2000）——
-    # hy4 默认高推理，800 连思考都装不下，正文 JSON 会被截断（F12 评测实测）。
+    # 若开启 medium/high 推理且未启用 T2S_STRICT_MAX_TOKENS=1，按强度自动保底防止被思考烧空截断。
     if purpose == "agent" or decision_max_tokens:
-        # WP-4 M1：Router/DAG Planner 以 purpose="omni_plan" + decision_max_tokens=1200 调用，
-        # 必须真正落到请求体，否则思考模型会把预算烧光（v5 R3 根因之一）。
         from . import agent as _agentmod
-        payload["max_tokens"] = int(decision_max_tokens
-                                    or prof.get("agent_max_tokens")
-                                    or _agentmod.DEFAULT_AGENT_MAX_TOKENS)
-    eff = str(prof.get("reasoning_effort") or "").strip() or extra_effort
+        explicit_prof_mt = prof.get("agent_max_tokens")
+        req_mt = int(decision_max_tokens
+                     or explicit_prof_mt
+                     or _agentmod.DEFAULT_AGENT_MAX_TOKENS)
+        if os.environ.get("T2S_STRICT_MAX_TOKENS") == "1" or (explicit_prof_mt and not eff):
+            payload["max_tokens"] = req_mt
+        else:
+            payload["max_tokens"] = max(req_mt, _min_decision_tokens_for_effort(eff, purpose))
     if eff and not _has_quirk(prof, "no_reasoning_effort"):
         payload["reasoning_effort"] = str(eff)
     if not _has_quirk(prof, "no_extra_body"):
@@ -832,6 +862,8 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
         collect.update(usage)
         if stats.get("ttfb_ms") is not None:
             collect["ttfb_ms"] = int(stats["ttfb_ms"])
+        collect["finish_reason"] = str(stats.get("finish_reason") or "")
+        collect["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0)
     return text
 
 
@@ -916,7 +948,10 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
             choices = ev.get("choices") or []
             if not choices:
                 continue
-            delta = (choices[0] or {}).get("delta") or {}
+            ch0 = choices[0] or {}
+            if isinstance(stats, dict) and ch0.get("finish_reason") is not None:
+                stats["finish_reason"] = str(ch0.get("finish_reason") or "")
+            delta = ch0.get("delta") or {}
             if delta.get("content"):
                 content_parts.append(str(delta["content"]))
             # delta.reasoning_content（思考流）只刷新活跃计时，不进正文
@@ -1026,7 +1061,10 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
         choices = j.get("choices") or []
         if not choices:
             raise NativeToolsUnsupportedError("AI 响应缺少 choices")
-        msg = (choices[0] or {}).get("message") or {}
+        ch0 = choices[0] or {}
+        if ch0.get("finish_reason") is not None:
+            stats["finish_reason"] = str(ch0.get("finish_reason") or "")
+        msg = ch0.get("message") or {}
         usage = _norm_usage(j.get("usage")) or {
             "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
             "completion_tokens": _estimate_tokens(json.dumps(msg, ensure_ascii=False)),
@@ -1056,6 +1094,8 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
         collect.update(usage)
         if stats.get("ttfb_ms") is not None:
             collect["ttfb_ms"] = int(stats["ttfb_ms"])
+        collect["finish_reason"] = str(stats.get("finish_reason") or "")
+        collect["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0)
     return {"content": str(msg.get("content") or ""), "tool_calls": tcs}
 
 

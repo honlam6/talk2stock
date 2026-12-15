@@ -9,6 +9,7 @@
 import json
 import re
 
+from .. import config as cfgmod
 from .. import llm as llmmod
 from .profiles import DOMAIN_PROFILES
 
@@ -212,11 +213,17 @@ def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_doma
         hint_domains="、".join(hints) if hints else "（无）",
     )
     messages = [{"role": "user", "content": prompt}]
+    oc = omni_cfg if isinstance(omni_cfg, dict) else cfgmod.omni_config()
+    eff = str(oc.get("planner_reasoning_effort") or "low").strip() or "low"
+    try:
+        mt = int(oc.get("planner_max_tokens") or 0) or 1200
+    except (TypeError, ValueError):
+        mt = 1200
     call_prof = dict(prof, temperature=0, wall_timeout=30)
     try:
         raw = llmmod._chat(
             call_prof, messages, force_json=True, purpose="omni_plan",
-            collect=collect, reasoning_effort="low", decision_max_tokens=1200,
+            collect=collect, reasoning_effort=eff, decision_max_tokens=mt,
         )
         if isinstance(raw, tuple):
             raw = raw[0]

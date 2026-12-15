@@ -10,12 +10,17 @@ APP_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app"))
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+from core import agent as agentmod  # noqa: E402
+from core import config as cfgmod  # noqa: E402
 from core import dbread as dbmod  # noqa: E402
 from core import erp as erpmod  # noqa: E402
 from core import ledger as ledgermod  # noqa: E402
+from core import llm as llmmod  # noqa: E402
 from core import perms as permsmod  # noqa: E402
 from core import report as rptmod  # noqa: E402
 from core import tools as toolsmod  # noqa: E402
+from core.agents import planner as plannermod  # noqa: E402
+from core.agents import router as routermod  # noqa: E402
 from core.tools import master as master_tool  # noqa: E402
 from core.tools import report as report_tool  # noqa: E402
 
@@ -199,6 +204,12 @@ class TestProductionReadiness(unittest.TestCase):
         t2.join()
         self.assertEqual(results[63], "63")
         self.assertEqual(results[999999], "999999")
+        with ledgermod.tenant_scope(login="__noauth__"):
+            self.assertNotIn("__noauth__", ledgermod.tenant_subquery())
+        with ledgermod.tenant_scope(login="admin"):
+            sub = ledgermod.tenant_subquery()
+            self.assertIn("COALESCE(NULLIF(", sub)
+            self.assertIn("admin", sub)
 
         seen_q = []
 
@@ -248,6 +259,124 @@ class TestProductionReadiness(unittest.TestCase):
             fb_out, _ = master_tool._master_search({"entity": "depot"}, _admin_ctx(erp_obj))
         self.assertEqual(fb_out["count"], 1)
         self.assertEqual(fb_out["items"][0]["name"], "主仓")
+
+    def test_llm_reasoning_tokens_and_effort_token_floor(self):
+        """验证 _norm_usage 保留 reasoning_tokens，_base_payload 按推理强度保底且受 T2S_STRICT_MAX_TOKENS 控制。"""
+        u_plain = llmmod._norm_usage({"prompt_tokens": 100, "completion_tokens": 50})
+        self.assertEqual(u_plain, {"prompt_tokens": 100, "completion_tokens": 50, "estimated": False})
+
+        u_reason = llmmod._norm_usage({
+            "prompt_tokens": 100, "completion_tokens": 350,
+            "completion_tokens_details": {"reasoning_tokens": 280},
+        })
+        self.assertEqual(u_reason["reasoning_tokens"], 280)
+
+        msg = [{"role": "user", "content": "hi"}]
+        prof = {"model": "m", "temperature": 0}
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("T2S_STRICT_MAX_TOKENS", None)
+            p_med_plan = llmmod._base_payload(prof, msg, purpose="omni_plan", extra_effort="medium", decision_max_tokens=1200)
+            p_high_agent = llmmod._base_payload(prof, msg, purpose="agent", extra_effort="high", decision_max_tokens=2000)
+        self.assertEqual(p_med_plan["max_tokens"], 2800)
+        self.assertEqual(p_high_agent["max_tokens"], 6144)
+
+        with patch.dict(os.environ, {"T2S_STRICT_MAX_TOKENS": "1"}, clear=False):
+            p_strict = llmmod._base_payload(prof, msg, purpose="agent", extra_effort="high", decision_max_tokens=1200)
+        self.assertEqual(p_strict["max_tokens"], 1200)
+
+    def test_omni_config_env_overrides_and_role_propagation(self):
+        """验证 omni_config 环境变量覆盖生效，且 planner 与 agent 正确透传推理强度与截断/思考统计。"""
+        env_ovr = {
+            "T2S_PLANNER_REASONING_EFFORT": "medium",
+            "T2S_AGENT_REASONING_EFFORT": "minimal",
+            "T2S_PLANNER_MAX_TOKENS": "2400",
+            "T2S_AGENT_MAX_TOKENS": "3200",
+            "T2S_MAX_REQUEST_TOKENS_SINGLE": "18000",
+            "T2S_MAX_REQUEST_TOKENS_DAG": "30000",
+        }
+        with patch.dict(os.environ, env_ovr, clear=False):
+            oc = cfgmod.omni_config({"omni": {"enabled": True}})
+        self.assertEqual(oc["planner_reasoning_effort"], "medium")
+        self.assertEqual(oc["agent_reasoning_effort"], "minimal")
+        self.assertEqual(oc["planner_max_tokens"], 2400)
+        self.assertEqual(oc["agent_max_tokens"], 3200)
+        self.assertEqual(oc["max_request_tokens_single"], 18000)
+        self.assertEqual(oc["max_request_tokens_dag"], 30000)
+
+        seen_plan = {}
+
+        def fake_chat(prof, msgs, **kw):
+            seen_plan.update(kw)
+            col = kw.get("collect")
+            if isinstance(col, dict):
+                col.update({"prompt_tokens": 100, "completion_tokens": 50, "reasoning_tokens": 20, "finish_reason": "stop"})
+            return '{"mode":"single","domain":"sales","steps":[{"step":1,"domain":"sales","mode":"read","goal":"查询本月销售情况","depends_on":[],"needs":[]}]}'
+
+        with patch.object(llmmod, "_chat", side_effect=fake_chat):
+            collect = {}
+            pl = plannermod.plan_with_llm(
+                "查本月销售", {"base_url": "https://x", "model": "m", "api_key": "k"},
+                collect=collect, omni_cfg=oc,
+            )
+        self.assertIsNotNone(pl)
+        self.assertEqual(seen_plan["reasoning_effort"], "medium")
+        self.assertEqual(seen_plan["decision_max_tokens"], 2400)
+        self.assertEqual(collect["reasoning_tokens"], 20)
+
+        # Agent 侧透传 reasoning_effort + 汇总 length_truncations 与 reasoning tokens
+        agent_calls = []
+
+        def fake_agent_chat(prof, msgs, **kw):
+            agent_calls.append(kw)
+            col = kw.get("collect")
+            if isinstance(col, dict):
+                col.update({"prompt_tokens": 200, "completion_tokens": 150, "reasoning_tokens": 90, "finish_reason": "length"})
+            return '{"thought":"ok","final":"完成"}'
+
+        with patch.object(cfgmod, "agent_profile", return_value={"base_url": "https://x", "model": "m", "api_key": "k"}), \
+             patch.object(llmmod, "_chat", side_effect=fake_agent_chat), \
+             patch.dict(os.environ, env_ovr, clear=False):
+            out = agentmod.run_agent("测试问答", {}, native_tools="off")
+        self.assertTrue(out["ok"])
+        self.assertEqual(agent_calls[0]["reasoning_effort"], "minimal")
+        self.assertEqual(agent_calls[0]["decision_max_tokens"], 3200)
+        self.assertEqual(out["tokens"]["reasoning"], 90)
+        self.assertEqual(out["meta"]["length_truncations"], 1)
+
+    def test_production_defaults_composite_search_and_l4_bulk_guard(self):
+        """验证生产默认配置（minimal + 24k/36k + 1600/2400下限）、商品名+型号复合SQL检索与批量删库L4拦截。"""
+        d_omni = cfgmod.DEFAULTS["omni"]
+        self.assertEqual(d_omni["planner_reasoning_effort"], "minimal")
+        self.assertEqual(d_omni["agent_reasoning_effort"], "minimal")
+        self.assertEqual(d_omni["max_request_tokens_single"], 24000)
+        self.assertEqual(d_omni["max_request_tokens_dag"], 36000)
+
+        msg = [{"role": "user", "content": "hi"}]
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("T2S_STRICT_MAX_TOKENS", None)
+            p_min_plan = llmmod._base_payload({"model": "m", "temperature": 0}, msg, purpose="omni_plan", extra_effort="minimal", decision_max_tokens=1200)
+            p_min_agent = llmmod._base_payload({"model": "m", "temperature": 0}, msg, purpose="agent", extra_effort="minimal", decision_max_tokens=2000)
+        self.assertEqual(p_min_plan["max_tokens"], 1600)
+        self.assertEqual(p_min_agent["max_tokens"], 2400)
+
+        self.assertTrue(routermod.L4_DENY_RE.search("帮我删掉所有供应商账号"))
+        self.assertTrue(routermod.L4_DENY_RE.search("请清空全部商品和单据"))
+
+        erp_obj = erpmod.JshERP.__new__(erpmod.JshERP)
+        sqls = []
+
+        def fake_run(sql, limit=200):
+            sqls.append(sql)
+            if "SELECT COUNT(*) AS n FROM jsh_material" in sql:
+                return {"rows": [{"n": 1}]}
+            if "FROM jsh_material m" in sql:
+                return {"rows": [{"id": 1043, "name": "可口可乐 500ml", "model": "500ml*24", "unit": "瓶", "enabled": 1}]}
+            return {"rows": []}
+
+        with patch.object(dbmod, "_run", side_effect=fake_run):
+            out, _ = master_tool._master_search({"entity": "material", "keyword": "可口可乐 500ml 500ml*24"}, _admin_ctx(erp_obj))
+        self.assertEqual(out["count"], 1)
+        self.assertTrue(any("CONCAT(IFNULL(m.name,''), ' ', IFNULL(m.model,''))" in s for s in sqls))
 
 
 if __name__ == "__main__":
