@@ -108,6 +108,14 @@ LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意
 {goal}"""
 
 
+_LIST_ORDINAL_RE = re.compile(r"(?:^|(?<=[。；;：:\n]))\s*\d{1,2}\.\s+(?=\S)", re.MULTILINE)
+
+
+def _strip_list_ordinals(text):
+    """剥离行首或句读后的有序列表序号前缀（如「1. 商品A」「；2. 商品B」），不碰小数或业务数字。"""
+    return _LIST_ORDINAL_RE.sub("", str(text or ""))
+
+
 def _numbers_in(text):
     """抽出文本里所有数字（含千分位/小数），按数值归一化——100.00 与 100.0 视为同一个数。
 
@@ -119,6 +127,11 @@ def _numbers_in(text):
         except ValueError:
             pass
     return out
+
+
+def _answer_numbers_in(text):
+    """从最终回答中提取数字（忽略有序列表编号前缀）。"""
+    return _numbers_in(_strip_list_ordinals(text))
 
 
 def _allow_numbers(observations):
@@ -151,7 +164,7 @@ def numeric_grounded(ans, observations, goal=None):
     allow = _allow_numbers(observations)
     if goal:
         allow |= _numbers_in(str(goal))
-    return _numbers_in(ans) <= allow
+    return _answer_numbers_in(ans) <= allow
 
 
 def _fallback_answer(notes, steps):
@@ -227,6 +240,10 @@ EMPTY_RETRY_HINT = "上轮返回为空，请立即输出 tool_calls 或明确中
 
 class _EmptyResponseError(RuntimeError):
     """网关/模型返回空响应（content 为空且没有 tool_calls）。"""
+
+
+class _BudgetExhaustedError(RuntimeError):
+    """请求级或单轮 Token 预算已耗尽。"""
 
 
 def _zero_tokens():
@@ -465,11 +482,25 @@ def _enrich_result(res, ttfb_list=None, messages=None, static_text="",
     return res
 
 
+def _build_runtime_sections(domain_rules="", prior_facts="", sticky_context=""):
+    """将业务域规则、前序核实事实与 SQL 速查格式化为独立 user 上下文段落（不污染 goal 与 system）。"""
+    parts = []
+    if domain_rules:
+        parts.append(str(domain_rules).strip())
+    if prior_facts:
+        parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + str(prior_facts).strip())
+    if sticky_context:
+        parts.append("# SQL 速查（仅在注入 sql_query 时由调用方提供）\n" + str(sticky_context).strip())
+    return parts
+
+
 def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_TOKENS,
               context_block="", on_event=None, prompt_template=None,
               decision_max_tokens=None, sticky_context="",
               native_tools="off", parallel_readonly=True,
-              erp=None, history=None, active_actions=None):
+              erp=None, history=None, active_actions=None,
+              token_budget=None, can_escalate=True,
+              domain_rules="", prior_facts=""):
     """执行一个 agent 会话。返回 {ok, answer, steps, tokens, meta}。
 
     tools: {name: {"desc": str, "args_hint": str, "run": callable(args) -> (data, note[, extra])}}
@@ -505,13 +536,18 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             [], _zero_tokens(), time.time(), [], prof, protocol="native_tools")
     if nt_mode in ("auto", "on") and has_schemas and prompt_template is None and native_capable:
         try:
-            return _run_agent_native(
+            res = _run_agent_native(
                 goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
                 context_block=context_block, on_event=on_event,
                 decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
                 parallel_readonly=parallel_readonly, native_mode=nt_mode,
                 erp=erp, history=history, active_actions=active_actions,
+                token_budget=token_budget, can_escalate=can_escalate,
+                domain_rules=domain_rules, prior_facts=prior_facts,
             )
+            if token_budget is not None and isinstance(res, dict):
+                res.setdefault("meta", {})["budget_consumed"] = True
+            return res
         except llmmod.NativeToolsUnsupportedError:
             if nt_mode == "on":
                 raise
@@ -523,13 +559,18 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
                 time.time(), [], prof, protocol="native_tools")
 
     try:
-        return _run_agent_json(
+        res = _run_agent_json(
             goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
             context_block=context_block, on_event=on_event, prompt_template=prompt_template,
             decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
             parallel_readonly=parallel_readonly,
             erp=erp, history=history, active_actions=active_actions,
+            token_budget=token_budget, can_escalate=can_escalate,
+            domain_rules=domain_rules, prior_facts=prior_facts,
         )
+        if token_budget is not None and isinstance(res, dict):
+            res.setdefault("meta", {})["budget_consumed"] = True
+        return res
     except llmmod.LLMFastFailError as e:
         return _runtime_failure(
             getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), [], _zero_tokens(),
@@ -539,7 +580,8 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
 def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     max_tokens=DEFAULT_MAX_TOKENS, context_block="", on_event=None,
                     prompt_template=None, decision_max_tokens=None, sticky_context="",
-                    parallel_readonly=True, erp=None, history=None, active_actions=None):
+                    parallel_readonly=True, erp=None, history=None, active_actions=None,
+                    token_budget=None, can_escalate=True, domain_rules="", prior_facts=""):
     """手写 JSON 动作循环（ADR-22 回落路径）：每轮一个严格 JSON 动作 + observation 回喂。
 
     R1：决策返回空文本时先提额重试 1 次，仍空则返回 ok=False / LLM_EMPTY_RESPONSE，
@@ -574,12 +616,14 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     messages = []
     if append_only:
         dyn_ctx = _compact_context_block(goal, context_block, erp, history, active_actions, omni_cfg)
+        extra_sections = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts)
         messages = [
             {"role": "system", "content": _STATIC_LOOP_SYSTEM},
             {"role": "user", "content": "\n\n".join(p for p in [
                 "# 工具目录（每轮只能调用一个）\n" + catalog,
                 "# 轮数上限\n最多 %d 轮工具调用" % max_steps,
                 dyn_ctx,
+                *extra_sections,
                 "# 用户需求\n" + str(goal),
             ] if p)},
         ]
@@ -611,9 +655,17 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     deduped_count = 0
     clarifications = []            # R4②：ClarificationRequest 透传
 
+    def _budget_exhausted():
+        return (
+            (tokens["prompt"] + tokens["completion"] >= max_tokens)
+            or (token_budget is not None and token_budget.exhausted())
+        )
+
     def decide(extra=""):
         nonlocal llm_calls, empty_retries, decision_max_tokens
         while True:
+            if _budget_exhausted():
+                raise _BudgetExhaustedError("TOKEN_BUDGET_EXHAUSTED")
             llm_calls += 1
             u = {}
             if append_only:
@@ -626,7 +678,11 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     max_steps=max_steps, goal=goal) + extra
                 # 全库表结构/主数据只在第一轮注入：后续轮保留精简核心字段速查（sticky_context），
                 # 既防止模型忘记关联列名，又避免长上下文导致推理模型过度思考。
-                ctx = context_block if not history_lines else sticky_context
+                if not history_lines:
+                    extra_ctx = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts)
+                    ctx = "\n\n".join(p for p in [context_block, *extra_ctx] if p)
+                else:
+                    ctx = sticky_context
                 call_msgs = [
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": (ctx + "\n请给出下一轮动作。").strip()},
@@ -640,6 +696,8 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             tokens["prompt"] += u.get("prompt_tokens", 0)
             tokens["completion"] += u.get("completion_tokens", 0)
             tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
+            if token_budget is not None:
+                token_budget.consume(u)
             if not _is_empty_llm_text(raw):
                 return llmmod._extract_json(raw)
             # R1 空输出自愈：先把决策输出封顶提到 3000 重试 1 次；仍空则显式失败，
@@ -652,7 +710,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
 
     for i in range(1, max_steps + 1):
-        if tokens["prompt"] + tokens["completion"] >= max_tokens:
+        if _budget_exhausted():
             budget_out = True   # token 预算耗尽，进入强制收尾
             break
         try:
@@ -674,6 +732,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
                                   llm_calls=llm_calls, empty_retries=empty_retries,
                                   protocol="json_loop")
+        except _BudgetExhaustedError:
+            budget_out = True
+            break
         except Exception as e:
             # 单轮决策失败（推理模型偶发把预算烧在思考上、正文为空）不直接放弃：
             # 把错误当观察喂回让下一轮自我纠正，步数耗尽仍可用工具模板句兜底。
@@ -693,7 +754,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             # 先校验再收尾：未接地答案不是必然降级，而是给模型一次根据
             # 工具观察修正自己的机会。仍失败才走确定性模板兜底。
             if observations and not numeric_grounded(final_text, observations, goal=goal):
-                missing = sorted(_numbers_in(final_text) - _allow_numbers(observations) - _numbers_in(str(goal or "")))[:10]
+                missing = sorted(_answer_numbers_in(final_text) - _allow_numbers(observations) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截",
                        "ungrounded_numbers": missing,
                        "correction": "只依据观察作答；删掉观察之外的数字与名称，若需总数/净额/差值请用单条 sql_query 的 SUM/COUNT 直接算出再引用，禁止心算",
@@ -722,6 +783,16 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         name = str(act.get("tool") or "").strip()
         args = act.get("args") if isinstance(act.get("args"), dict) else {}
         if name == ESCALATE_TOOL_NAME:
+            if not can_escalate:
+                obs = {"error": "重路由次数已达上限，无法再次逃生；请直接使用当前可用工具完成查证并作答"}
+                rec = {"step": i, "thought": thought, "tool": name, "args": args,
+                       "ok": False, "observation": obs}
+                _add_step(steps, rec)
+                _emit(on_event, {"type": "step", "step": rec})
+                line = _hist(i, thought, name, args, obs, ingest_fn)
+                history_lines.append(line)
+                _append_turn(act, line)
+                continue
             # R4②：单域逃生重路由——立即终止并返回当前步骤事实（ADR-24）
             sig = escalate_routing(args.get("reason"), args.get("suggested_domains"),
                                    {"step": i, "goal": str(goal)[:200]})
@@ -771,6 +842,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             else:
                 data, note = res
             ok = not (isinstance(data, dict) and data.get("error"))
+        except _BudgetExhaustedError:
+            budget_out = True
+            break
         except Exception as e:
             data, note, ok, extra = {"error": str(e)[:200]}, None, False, None
         lat = int((time.time() - t0) * 1000)
@@ -819,29 +893,30 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             return _finish_run(goal, str(note or "草稿已生成，请核对确认。"), steps, tokens, started,
                            observations, notes, prof, terminal=True, llm_calls=llm_calls)
 
-    # ---- 预算耗尽（步数 / token）：只准作答的收尾机会，不再执行任何工具 ----
-    try:
-        tail = ("\n\n# 预算已用完（%d 步 / token %d）。不许再调用工具，"
-                "只能输出：{{\"thought\":\"...\",\"final\":\"基于以上观察的回答\"}}"
-                % (max_steps, tokens["prompt"] + tokens["completion"]))
-        act = decide(tail)
-        final = act.get("final")
-        if final:
-            _add_step(steps, {"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
-                          "tool": None, "forced_final": True, "final": str(final)})
-            return _finish_run(goal, str(final), steps, tokens, started,
-                           observations, notes, prof, llm_calls=llm_calls)
-    except _EmptyResponseError:
-        return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
-                              llm_calls=llm_calls, empty_retries=empty_retries,
-                              protocol="json_loop")
-    except llmmod.LLMFastFailError as e:
-        return _runtime_failure(
-            getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
-            started, observations, prof, llm_calls=llm_calls,
-            empty_retries=empty_retries, protocol="json_loop")
-    except Exception:
-        pass
+    # ---- 预算耗尽（步数 / token）：若预算仍允许则给一次只准作答的收尾机会 ----
+    if not _budget_exhausted():
+        try:
+            tail = ("\n\n# 预算已用完（%d 步 / token %d）。不许再调用工具，"
+                    "只能输出：{{\"thought\":\"...\",\"final\":\"基于以上观察的回答\"}}"
+                    % (max_steps, tokens["prompt"] + tokens["completion"]))
+            act = decide(tail)
+            final = act.get("final")
+            if final:
+                _add_step(steps, {"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
+                              "tool": None, "forced_final": True, "final": str(final)})
+                return _finish_run(goal, str(final), steps, tokens, started,
+                               observations, notes, prof, llm_calls=llm_calls)
+        except _EmptyResponseError:
+            return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                                  llm_calls=llm_calls, empty_retries=empty_retries,
+                                  protocol="json_loop")
+        except llmmod.LLMFastFailError as e:
+            return _runtime_failure(
+                getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
+                started, observations, prof, llm_calls=llm_calls,
+                empty_retries=empty_retries, protocol="json_loop")
+        except Exception:
+            pass
 
     # ---- 收尾也失败：模板句拼接兜底，绝不空手而归（同句去重保序）----
     answer = _fallback_answer(notes, steps)
@@ -921,7 +996,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                       max_tokens=DEFAULT_MAX_TOKENS, context_block="",
                       on_event=None, decision_max_tokens=None,
                       sticky_context="", parallel_readonly=True,
-                      native_mode="auto", erp=None, history=None, active_actions=None):
+                      native_mode="auto", erp=None, history=None, active_actions=None,
+                      token_budget=None, can_escalate=True,
+                      domain_rules="", prior_facts=""):
     """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 数字接地校验。
 
     R1：empty_turn（无 tool_calls 且 content 为空）先提额到 3000 重试 1 次；
@@ -945,8 +1022,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         sys_msg = _NATIVE_SYSTEM_BASE
         dyn_parts = [_compact_context_block(goal, context_block, erp, history,
                                             active_actions, omni_cfg)]
-        if sticky_context:
-            dyn_parts.append("# SQL 速查（仅在注入 sql_query 时由调用方提供）\n" + str(sticky_context))
+        dyn_parts.extend(_build_runtime_sections(
+            domain_rules=domain_rules, prior_facts=prior_facts, sticky_context=sticky_context,
+        ))
         dyn_parts.append("# 用户需求\n" + str(goal))
         user_first = "\n\n".join(p for p in dyn_parts if p)
         ingest_fn = _ingest_obs_for_llm
@@ -954,7 +1032,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         sys_msg = _NATIVE_SYSTEM_BASE
         if sticky_context:
             sys_msg = sys_msg + "\n\n" + str(sticky_context)
-        user_first = (context_block + "\n\n# 用户需求\n" + str(goal)).strip() if context_block else str(goal)
+        extra_sections = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts)
+        user_parts = [context_block, *extra_sections, "# 用户需求\n" + str(goal) if (context_block or extra_sections) else str(goal)]
+        user_first = "\n\n".join(p for p in user_parts if p)
         ingest_fn = _truncate_obs_for_llm
     messages = [
         {"role": "system", "content": sys_msg},
@@ -982,13 +1062,21 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                               static_text=messages[0].get("content", "") if messages else "",
                               deduped_count=deduped_count, clarifications=clarifications)
 
+    def _budget_exhausted():
+        return (
+            (tokens["prompt"] + tokens["completion"] >= max_tokens)
+            or (token_budget is not None and token_budget.exhausted())
+        )
+
     while round_idx < max_steps:
-        if tokens["prompt"] + tokens["completion"] >= max_tokens:
+        if _budget_exhausted():
             break
         round_idx += 1
         # ---- 单轮决策（R1：空输出自愈重试不消耗有效业务步）----
         resp, tcs, content = None, [], ""
         while True:
+            if _budget_exhausted():
+                break
             u = {}
             llm_calls += 1
             resp = llmmod._chat_with_tools(
@@ -1000,11 +1088,13 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             tokens["prompt"] += u.get("prompt_tokens", 0)
             tokens["completion"] += u.get("completion_tokens", 0)
             tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
+            if token_budget is not None:
+                token_budget.consume(u)
             tcs = resp.get("tool_calls") or []
             content = str(resp.get("content") or "").strip()
             if tcs or content:
                 break
-            if empty_retries >= 1:
+            if empty_retries >= 1 or _budget_exhausted():
                 break
             empty_retries += 1
             decision_max_tokens = max(
@@ -1013,6 +1103,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             messages.append({"role": "user", "content": EMPTY_RETRY_HINT})
 
         if not tcs and not content:
+            # 预算已耗尽时不再追加回落 LLM 调用
+            if _budget_exhausted():
+                break
             # 第 2 次自愈：auto 模式切手写 JSON 协议再试一轮
             if native_mode == "auto":
                 spent_tok = int(tokens.get("prompt") or 0) + int(tokens.get("completion") or 0)
@@ -1024,6 +1117,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
                     parallel_readonly=parallel_readonly,
                     erp=erp, history=history, active_actions=active_actions,
+                    token_budget=token_budget, can_escalate=can_escalate,
+                    domain_rules=domain_rules, prior_facts=prior_facts,
                 )
                 jt = json_out.get("tokens")
                 if isinstance(jt, dict):
@@ -1057,7 +1152,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     raise llmmod.NativeToolsUnsupportedError("端点返回 200 但静默忽略 tools，自动回落 JSON 循环")
             g_pool = _grounding_pool(observations, steps)
             if observations and not numeric_grounded(content, g_pool, goal=goal):
-                missing = sorted(_numbers_in(content) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
+                missing = sorted(_answer_numbers_in(content) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "grounding"}
@@ -1077,7 +1172,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             return res_fin
 
         esc_tc = next((tc for tc in tcs if str(tc.get("name") or "") == ESCALATE_TOOL_NAME), None)
-        if esc_tc is not None:
+        if esc_tc is not None and can_escalate:
             # R4②：单域逃生重路由——立即终止并返回当前步骤事实（ADR-24）
             eargs = esc_tc.get("arguments") if isinstance(esc_tc.get("arguments"), dict) else {}
             sig = escalate_routing(eargs.get("reason"), eargs.get("suggested_domains"),
@@ -1106,6 +1201,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         all_ro = (
             parallel_readonly and len(tcs) > 1
             and all((tools.get(tc["name"]) or {}).get("read_only") for tc in tcs)
+            and all(str(tc.get("name") or "") != ESCALATE_TOOL_NAME for tc in tcs)
         )
         reused_flags = []
         if all_ro:
@@ -1121,7 +1217,10 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             for tc in tcs:
                 tool = tools.get(tc["name"])
                 sig = (tc["name"], json.dumps(tc.get("arguments") or {}, sort_keys=True, ensure_ascii=False))
-                if not tool:
+                if tc["name"] == ESCALATE_TOOL_NAME and not can_escalate:
+                    exec_res.append(({"error": "重路由次数已达上限，无法再次逃生；请直接使用当前可用工具完成查证并作答"}, None, None, False, 0))
+                    reused_flags.append(False)
+                elif not tool:
                     exec_res.append(({"error": f"未知工具：{tc['name']}"}, None, None, False, 0))
                     reused_flags.append(False)
                 elif last_call_sig == sig and last_call_cache is not None:

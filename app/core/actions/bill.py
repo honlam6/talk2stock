@@ -183,7 +183,7 @@ def resolve_bill_create(payload, erp=None):
     summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · {len(resolved_items)}行 · 合计 {round(total, 2)} 元"
     rev_hint = ""
     if biz == "stocktake":
-        warnings.append("jshERP 盘点为两段式流程：本单为「盘点录入」草稿（不直接改库存），确认后请到 jshERP 页面完成「盘点复盘」生效")
+        warnings.append("jshERP 盘点为两段式流程：本单为「盘点录入」草稿（不能直接修改库存），确认后请到 jshERP 页面完成「盘点复盘」生效")
         rev_hint = "盘点录入为两段式第一阶段，不直接扣减库存；提交后请到 jshERP 页面完成「盘点复盘」，未审核单可直接作废删除"
     return make_action_draft(
         "bill.create", domain, "L1", f"起草{label}", normalized,

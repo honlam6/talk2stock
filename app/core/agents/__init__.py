@@ -266,7 +266,8 @@ def _request_token_limit(omni_cfg, is_dag=False):
 # --------------------------------------------------------------------------
 def _run_single_once(decision, text, prof, erp, history, active_actions, eff_perm,
                      omni_cfg, native_mode, tool_ctx, emit, base_context="",
-                     prior_facts_block="", max_steps_override=None, max_tokens_override=None):
+                     prior_facts_block="", max_steps_override=None, max_tokens_override=None,
+                     token_budget=None, can_escalate=True):
     dom = "sales" if str(decision.domain) == "retail" else str(decision.domain or "core")
     mode = decision.mode if decision.mode in ("single", "analytics", "revision") else "single"
     if mode == "analytics" and _is_row_restricted(eff_perm):
@@ -276,8 +277,9 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
     run_tools = toolsmod.to_agent_tools(specs, tool_ctx)
     sticky = _sticky_for_specs(specs, mode)
 
-    ctx_parts = [base_context] if base_context else []
     rtxt = _rules_text(dprof)
+    compact_ctx = bool(omni_cfg.get("compact_context", True))
+    ctx_parts = [base_context] if base_context else []
     if rtxt:
         ctx_parts.append(rtxt)
     if prior_facts_block:
@@ -288,19 +290,15 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
     max_steps = int(max_steps_override) if max_steps_override is not None else base_steps
     max_tokens = int(max_tokens_override) if max_tokens_override is not None else agentmod.DEFAULT_MAX_TOKENS
     goal = text + askmod._compound_hints(text)
-    if omni_cfg.get("compact_context", True) and (rtxt or prior_facts_block):
-        extra = []
-        if rtxt:
-            extra.append(rtxt)
-        if prior_facts_block:
-            extra.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + prior_facts_block)
-        goal = goal + "\n\n" + "\n\n".join(extra)
 
     t0 = time.time()
     out = agentmod.run_agent(
         goal, run_tools, max_steps=max_steps, max_tokens=max_tokens, context_block=step_ctx,
         on_event=emit, sticky_context=sticky, native_tools=native_mode,
         erp=erp, history=history, active_actions=active_actions,
+        token_budget=token_budget, can_escalate=can_escalate,
+        domain_rules=rtxt if compact_ctx else "",
+        prior_facts=prior_facts_block if compact_ctx else "",
     )
     ms = int((time.time() - t0) * 1000)
     return out, specs, ms
@@ -340,8 +338,6 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             if budget.exhausted():
                 break
             prior_block = bb.slice_for_step([], max_chars=2400, include_escalations=True)
-            no_repeat_esc = "【重路由约束】本轮已完成重路由（已达上限），禁止再次调用 escalate_routing，请直接使用当前域工具查证并作答。"
-            prior_block = (prior_block + "\n" + no_repeat_esc).strip() if prior_block else no_repeat_esc
             cur_dom = "sales" if str(cur.domain) == "retail" else str(cur.domain or "core")
             cur_mode = cur.mode if cur.mode in ("single", "analytics", "revision") else "single"
             base_steps = 5 if cur_mode == "analytics" else max(4, int(_profile_for(cur_dom).get("max_steps") or 4))
@@ -353,13 +349,16 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
             prior_facts_block=prior_block,
             max_steps_override=steps_override,
             max_tokens_override=rem_tokens,
+            token_budget=budget,
+            can_escalate=(esc_count == 0),
         )
         last_out = out or {}
         step_ms_list.append(ms)
         tools_counts.append(len(specs))
         tools_names.append([s.name for s in specs])
         _sum_tokens(tot_tokens, last_out.get("tokens") or {})
-        budget.consume(last_out.get("tokens") or {})
+        if not (last_out.get("meta") or {}).get("budget_consumed"):
+            budget.consume(last_out.get("tokens") or {})
         total_llm_calls += int((last_out.get("meta") or {}).get("llm_calls") or 0)
         used_steps += int((last_out.get("meta") or {}).get("steps_used") or 0)
         total_steps.extend(last_out.get("steps") or [])
@@ -701,8 +700,9 @@ def _execute_dag_step(pstep, common):
         facts_block = bb.slice_for_step(deps, max_chars=2400, include_escalations=include_esc)
         prior_obs = bb.grounding_pool(deps, include_escalations=include_esc)
 
-        ctx_parts = [common.get("base_context")] if common.get("base_context") else []
         rtxt = _rules_text(dprof)
+        compact_ctx = bool(common["omni_cfg"].get("compact_context", True))
+        ctx_parts = [common.get("base_context")] if common.get("base_context") else []
         if rtxt:
             ctx_parts.append(rtxt)
         if facts_block:
@@ -714,11 +714,6 @@ def _execute_dag_step(pstep, common):
             f"【职责范围】你当前只负责「{pstep.get('agent') or dprof['title']}」分内工作（领域：{d}）；"
             f"不要越界替其他专员起草或重复查询前序已提供的事实，拿到本域结果或草稿后立即 final 总结。"
         )
-        if common["omni_cfg"].get("compact_context", True) and (rtxt or facts_block):
-            if rtxt:
-                sub_goal += "\n\n" + rtxt
-            if facts_block:
-                sub_goal += "\n\n# 前序步骤已核实的事实（可直接引用其中的数字）\n" + facts_block
         sticky = _sticky_for_specs(specs, mode)
         # 阴性条件前置判定：上游事实明确不满足 optional_condition 时直接跳过，
         # 绝不调用写工具（防止模型无视条件误起草）。
@@ -760,9 +755,12 @@ def _execute_dag_step(pstep, common):
             on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
             erp=common["erp"], history=common.get("history"),
             active_actions=common.get("active_actions"),
+            token_budget=budget, can_escalate=False,
+            domain_rules=rtxt if compact_ctx else "",
+            prior_facts=facts_block if compact_ctx else "",
         )
         ms = int((time.time() - t0) * 1000)
-        if budget is not None and isinstance(sub_out, dict):
+        if budget is not None and isinstance(sub_out, dict) and not (sub_out.get("meta") or {}).get("budget_consumed"):
             budget.consume(sub_out.get("tokens") or {})
         if not isinstance(sub_out, dict):
             sub_out = {"ok": False, "message": "子 Agent 返回格式异常"}
@@ -831,9 +829,12 @@ def _execute_dag_step(pstep, common):
                     on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
                     erp=common["erp"], history=common.get("history"),
                     active_actions=common.get("active_actions"),
+                    token_budget=budget, can_escalate=False,
+                    domain_rules=rtxt if compact_ctx else "",
+                    prior_facts=facts_block if compact_ctx else "",
                 )
                 ms += int((time.time() - t1) * 1000)
-                if budget is not None and isinstance(retry_out, dict):
+                if budget is not None and isinstance(retry_out, dict) and not (retry_out.get("meta") or {}).get("budget_consumed"):
                     budget.consume(retry_out.get("tokens") or {})
                 if not isinstance(retry_out, dict):
                     retry_out = {"ok": False, "message": "子 Agent 重试返回格式异常"}
@@ -1018,7 +1019,7 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
         if not agentmod.numeric_grounded(combined, grounding_all, goal=common.get("text")):
             grounded_all = False
             ungrounded_numbers = sorted(
-                agentmod._numbers_in(combined)
+                agentmod._answer_numbers_in(combined)
                 - agentmod._allow_numbers(grounding_all)
                 - agentmod._numbers_in(str(common.get("text") or ""))
             )

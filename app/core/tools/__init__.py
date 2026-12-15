@@ -412,12 +412,21 @@ def draft_result(action, ctx, desc_word="草稿", obs_extra=None):
                 "errors": prep.get("errors") or []}, None
     act = prep["action"]
     extra = {"action_draft": act, "confirm_token": prep["confirm_token"]}
+    rev_hint = str(act.get("reverse_hint") or "").strip()
+    warns = [str(w).strip().rstrip("。；;") for w in (act.get("warnings") or []) if str(w).strip()]
     obs = {"drafted": True, "kind": act["kind"], "risk": act["risk"],
            "summary": act["summary"], "warnings": act.get("warnings") or [],
            "needs_user_confirm": True}
+    if rev_hint:
+        obs["reverse_hint"] = rev_hint
     if obs_extra:
         obs.update(obs_extra)
-    return obs, f"已生成{desc_word}（待人工确认）：{act['summary']}。", extra
+    note = f"已生成{desc_word}（待人工确认）：{act['summary']}。"
+    if warns:
+        note += " 注意：" + "；".join(warns[:3]) + "。"
+    if rev_hint and (act.get("risk") == "L3" or act.get("kind") in ("order.close", "bill.void", "finance.void")):
+        note += f" 风险提示：{rev_hint}。"
+    return obs, note, extra
 
 
 def clamp_rest_args(ctx, depot="", party="", is_customer=False):

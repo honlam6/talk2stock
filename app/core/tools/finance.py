@@ -167,8 +167,20 @@ def _unpaid_bills(args, ctx):
         rows = _unpaid_rows_scoped(ctx)
         if party:
             rows = [r for r in rows if party in str(r.get("organ_name") or "")]
+        recv_rows = [r for r in rows if str(r.get("sub_type") or "") in ("销售", "零售")]
+        pay_rows = [r for r in rows if str(r.get("sub_type") or "") == "采购"]
+        recv_tot = round(sum(float(r.get("unpaid") or 0) for r in recv_rows), 2)
+        pay_tot = round(sum(float(r.get("unpaid") or 0) for r in pay_rows), 2)
         tot = round(sum(float(r.get("unpaid") or 0) for r in rows), 2)
-        return {"count": len(rows), "total_unpaid": tot, "rows": rows[:30]}, f"共 {len(rows)} 张未结清欠款单，合计 {tot} 元。"
+        return {
+            "count": len(rows),
+            "total_unpaid": tot,
+            "receivable_count": len(recv_rows),
+            "receivable_total": recv_tot,
+            "payable_count": len(pay_rows),
+            "payable_total": pay_tot,
+            "rows": rows[:30],
+        }, f"共 {len(rows)} 张未结清欠款单，合计 {tot} 元（应收 {len(recv_rows)} 张 {recv_tot} 元，应付 {len(pay_rows)} 张 {pay_tot} 元）。"
     except Exception as e:
         return {"error": f"欠款明细查询失败：{str(e)[:120]}"}, None
 

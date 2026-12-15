@@ -456,19 +456,46 @@ class TestV6LiveClosureFixes(unittest.TestCase):
             "title": "起草盘点录入单",
             "summary": "新建盘点录入单 · 1行 · 合计 0.0 元",
             "payload": {"biz": "stocktake", "depot": "总仓", "rows": [{"name": "可乐", "qty": 999}]},
-            "warnings": [],
+            "warnings": ["jshERP 盘点为两段式流程：本单为「盘点录入」草稿（不能直接修改库存），确认后请到 jshERP 页面完成「盘点复盘」生效"],
             "errors": [],
             "reverse_hint": "需盘点复盘",
         }
         ctx = toolsmod.ToolContext(erp=None, perm_ctx=None)
         with mock.patch.object(billact, "resolve_bill_create", return_value=fake_action), \
              mock.patch("core.gate.issue_v2", return_value="tok_1"):
-            _obs, note, extra = toolsmod.REGISTRY.get("draft_stocktake").handler(
+            obs, note, extra = toolsmod.REGISTRY.get("draft_stocktake").handler(
                 {"depot": "总仓", "items": [{"name": "可乐", "actual_qty": 999}]}, ctx
             )
         self.assertIn("不能直接修改库存", note)
         self.assertIn("盘点复盘", note)
+        self.assertEqual(obs.get("reverse_hint"), "需盘点复盘")
         self.assertIn("action_draft", extra)
+
+    def test_draft_result_universally_surfaces_warnings_and_l3_reverse_hint(self):
+        from core import perms as permsmod
+        fake_l3 = {
+            "id": "act_l3",
+            "kind": "bill.void",
+            "domain": "workflow",
+            "risk": "L3",
+            "title": "作废单据",
+            "summary": "作废单据 XS001",
+            "payload": {"number": "XS001", "reason": "录错"},
+            "before": {"number": "XS001", "status": "0"},
+            "reason": "录错",
+            "confirm_code": "XS001",
+            "warnings": ["作废将不可恢复"],
+            "errors": [],
+            "reverse_hint": "逻辑删除无 REST 恢复接口",
+        }
+        adm = permsmod.PermissionContext(login="jsh", role="admin")
+        ctx = toolsmod.ToolContext(erp=None, perm_ctx=adm)
+        with mock.patch.object(cfgmod, "omni_config", return_value={"enabled": True, "write_levels": ["L1", "L2"], "allow_l3_admin": True}), \
+             mock.patch("core.gate.issue_v2", return_value="tok_l3"):
+            obs, note, _extra = toolsmod.draft_result(fake_l3, ctx, "删单草稿")
+        self.assertIn("注意：作废将不可恢复", note)
+        self.assertIn("风险提示：逻辑删除无 REST 恢复接口", note)
+        self.assertEqual(obs.get("reverse_hint"), "逻辑删除无 REST 恢复接口")
 
     def test_parallel_dag_wave_splits_token_budget(self):
         toolsmod.ensure_loaded()
@@ -518,7 +545,7 @@ class TestV6LiveClosureFixes(unittest.TestCase):
         report_ro = {s.name for s in toolsmod.REGISTRY.for_domain("report", perm_ctx=adm, omni_cfg=cfg, include_writes=False)}
         self.assertIn("query_bills", report_ro)
 
-    def test_reroute_injects_no_repeat_escalation_notice(self):
+    def test_reroute_passes_can_escalate_and_runtime_blocks_second_escape(self):
         toolsmod.ensure_loaded()
         from core import perms as permsmod
         adm = permsmod.PermissionContext(login="jsh", role="admin")
@@ -529,12 +556,12 @@ class TestV6LiveClosureFixes(unittest.TestCase):
 
         dec1 = routermod.RouteDecision(mode="single", domain="report", domains=["report"], source="fast_rule")
         dec2 = routermod.RouteDecision(mode="single", domain="analytics", domains=["analytics"], source="escalation")
-        prior_blocks = []
+        can_esc_flags = []
 
         def fake_single_once(decision, text, prof, erp, history, active_actions, eff_perm,
                              omni_cfg, native_mode, tool_ctx, emit, **kw):
-            prior_blocks.append(kw.get("prior_facts_block") or "")
-            if len(prior_blocks) == 1:
+            can_esc_flags.append(kw.get("can_escalate"))
+            if len(can_esc_flags) == 1:
                 return ({
                     "ok": True, "answer": "", "steps": [], "observations": [],
                     "tokens": {"prompt": 100, "completion": 20}, "meta": {"llm_calls": 1, "steps_used": 1},
@@ -552,9 +579,127 @@ class TestV6LiveClosureFixes(unittest.TestCase):
                 {"enabled": True}, "off", toolsmod.ToolContext(), lambda e: None,
             )
         self.assertTrue(out["response"]["ok"])
-        self.assertEqual(len(prior_blocks), 2)
-        self.assertEqual(prior_blocks[0], "")
-        self.assertIn("禁止再次调用 escalate_routing", prior_blocks[1])
+        self.assertEqual(can_esc_flags, [True, False])
+
+        # 运行时硬拒二次逃生（native & json 双路径均继续循环并用真工具作答，不退化为「查询了 1 步」）
+        tools = {
+            "escalate_routing": {
+                "desc": "逃生", "read_only": True, "internal": True,
+                "args_schema": {"type": "object", "properties": {"reason": {"type": "string"}}},
+                "run": lambda a: ({"escalated": True}, "esc"),
+            },
+            "query_bills": {
+                "desc": "查单据", "read_only": True,
+                "args_schema": {"type": "object", "properties": {}},
+                "run": lambda a: ({"total_count": 9}, "共 9 张单。"),
+            },
+        }
+        with mock.patch.object(cfgmod, "agent_profile", return_value={"base_url": "http://mock/v1", "model": "m"}):
+            with mock.patch.object(llmmod, "_chat_with_tools", side_effect=[
+                {"content": "", "tool_calls": [{"id": "c1", "name": "escalate_routing", "arguments": {"reason": "x"}}]},
+                {"content": "", "tool_calls": [{"id": "c2", "name": "query_bills", "arguments": {}}]},
+                {"content": "一共录了 9 张单。", "tool_calls": []},
+            ]):
+                res_nat = agentmod.run_agent("一共录了多少张单", tools, max_steps=4, native_tools="on", can_escalate=False)
+            self.assertTrue(res_nat["ok"])
+            self.assertEqual(res_nat["answer"], "一共录了 9 张单。")
+            self.assertIsNone(res_nat.get("escalate_routing"))
+            self.assertFalse(res_nat["steps"][0]["ok"])
+
+            with mock.patch.object(llmmod, "_chat", side_effect=[
+                '{"thought":"t1","tool":"escalate_routing","args":{"reason":"x"}}',
+                '{"thought":"t2","tool":"query_bills","args":{}}',
+                '{"thought":"done","final":"一共录了 9 张单。"}',
+            ]):
+                res_json = agentmod.run_agent("一共录了多少张单", tools, max_steps=4, native_tools="off", can_escalate=False)
+            self.assertTrue(res_json["ok"])
+            self.assertEqual(res_json["answer"], "一共录了 9 张单。")
+            self.assertIsNone(res_json.get("escalate_routing"))
+            self.assertFalse(res_json["steps"][0]["ok"])
+
+    def test_domain_rules_isolated_from_goal_and_grounding(self):
+        from core import context_builder as ctxmod
+        tools = {
+            "stock_query": {
+                "desc": "查库存", "read_only": True,
+                "args_schema": {"type": "object", "properties": {"material": {"type": "string"}}},
+                "run": lambda a: ({"total": 52}, "可乐库存 52 瓶。"),
+            },
+        }
+        seen_query = {}
+
+        def fake_compact(erp, query, *a, **kw):
+            seen_query["q"] = query
+            return "# 当前日期与默认设置\n今天：2026-12-15"
+
+        with mock.patch.object(cfgmod, "agent_profile", return_value={"base_url": "http://mock/v1", "model": "m"}), \
+             mock.patch.object(cfgmod, "omni_config", return_value={"enabled": True, "compact_context": True}), \
+             mock.patch.object(ctxmod, "build_compact_context", side_effect=fake_compact), \
+             mock.patch.object(llmmod, "_chat_with_tools", side_effect=[
+                 {"content": "", "tool_calls": [{"id": "c1", "name": "stock_query", "arguments": {"material": "可乐"}}]},
+                 {"content": "可乐库存 52 瓶，规则编号 777。", "tool_calls": []},
+             ]):
+            res = agentmod.run_agent(
+                "可乐还有多少", tools, max_steps=2, native_tools="on",
+                domain_rules="# 你的职责\n- 规则编号 777：不要编造",
+                prior_facts="前序库存 10 瓶",
+            )
+        # domain_rules 不得污染 compact_context 匹配查询，也不得把 777 泄漏进 numeric_grounded 的 goal 白名单
+        self.assertEqual(seen_query["q"], "可乐还有多少")
+        self.assertFalse(res["steps"][1]["ok"])
+        self.assertEqual(res["steps"][1]["correction"], "grounding")
+        self.assertNotIn("777", res["answer"])
+
+    def test_numeric_grounded_ignores_ordered_list_ordinals_universally(self):
+        obs = [{"items": [{"name": "农夫山泉", "amt": 848.0}, {"name": "可乐", "amt": 200.0}]}]
+        self.assertTrue(agentmod.numeric_grounded("1. 农夫山泉 848 元\n2. 可乐 200 元。", obs))
+        self.assertTrue(agentmod.numeric_grounded("排行：1. 农夫山泉 848 元；2. 可乐 200 元。", obs))
+        self.assertFalse(agentmod.numeric_grounded("1. 农夫山泉 999 元\n2. 可乐 200 元。", obs))
+
+    def test_run_agent_enforces_shared_token_budget_realtime(self):
+        budget = agentsmod._TokenBudget(limit=1000, spent=0)
+        tools = {
+            "stock_query": {
+                "desc": "查库存", "read_only": True,
+                "args_schema": {"type": "object", "properties": {}},
+                "run": lambda a: ({"total": 10}, "库存 10 瓶。"),
+            },
+        }
+        calls = []
+
+        def fake_chat_tools(prof, messages, openai_tools, **kw):
+            calls.append(1)
+            kw["collect"].update({"prompt_tokens": 900, "completion_tokens": 200})
+            return {"content": "", "tool_calls": [{"id": "c1", "name": "stock_query", "arguments": {}}]}
+
+        with mock.patch.object(cfgmod, "agent_profile", return_value={"base_url": "http://mock/v1", "model": "m"}), \
+             mock.patch.object(llmmod, "_chat_with_tools", side_effect=fake_chat_tools):
+            res = agentmod.run_agent("查库存", tools, max_steps=4, native_tools="on", token_budget=budget)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(budget.exhausted())
+        self.assertEqual(budget.spent, 1100)
+        self.assertTrue(res["meta"].get("budget_consumed"))
+        self.assertIn("10", res["answer"])
+
+    def test_unpaid_bills_splits_receivable_and_payable(self):
+        toolsmod.ensure_loaded()
+        from core import perms as permsmod
+        from core.tools import finance as fintools
+        adm = permsmod.PermissionContext(login="jsh", role="admin")
+        ctx = toolsmod.ToolContext(erp=None, perm_ctx=adm)
+        fake_rows = [
+            {"id": 1, "number": "XS001", "sub_type": "销售", "organ_name": "永辉超市", "unpaid": 100.0},
+            {"id": 2, "number": "CG001", "sub_type": "采购", "organ_name": "玖龙纸业", "unpaid": 330.0},
+        ]
+        with mock.patch.object(fintools, "_unpaid_rows_scoped", return_value=fake_rows):
+            data, note = toolsmod.REGISTRY.get("unpaid_bills").handler({}, ctx)
+        self.assertEqual(data["receivable_count"], 1)
+        self.assertEqual(data["receivable_total"], 100.0)
+        self.assertEqual(data["payable_count"], 1)
+        self.assertEqual(data["payable_total"], 330.0)
+        self.assertEqual(data["total_unpaid"], 430.0)
+        self.assertIn("应收 1 张 100.0 元", note)
+        self.assertIn("应付 1 张 330.0 元", note)
 
 
 if __name__ == "__main__":
