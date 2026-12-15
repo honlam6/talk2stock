@@ -2870,3 +2870,20 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 18px 0; }
   }
   .agent-shimmer-bar::after { animation: none !important; width: 100%; opacity: .5; }
 }
+
+/* ================= 内嵌模式（演示舞台左侧复用同一套对话实现） ================= */
+html.embed-stage body.agent-page { height: 100dvh; }
+html.embed-stage .chat-side,
+html.embed-stage .chat-side-mask,
+html.embed-stage .agent-header { display: none !important; }
+html.embed-stage .chat-app { display: block; height: 100dvh; background: transparent; }
+html.embed-stage .chat-app > .agent-shell { height: 100dvh; min-height: 0; }
+html.embed-stage .agent-main { padding: 0; }
+html.embed-stage .agent-log { width: 100%; padding: 12px 12px 8px; gap: 16px; }
+html.embed-stage .agent-dock { width: 100%; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+html.embed-stage .agent-welcome { padding-top: 4px; }
+html.embed-stage .agent-cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); text-align: left; }
+html.embed-stage .agent-cap-grid .cap-fill { display: none; }
+html.embed-stage .agent-cap-foot { justify-content: center; }
+html.embed-stage .agent-draft-card { max-width: 100%; }
+html.embed-stage .agent-turn-main { max-width: calc(100% - 50px); }

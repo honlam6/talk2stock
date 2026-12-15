@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f4f1e8">
 <title>Talk2Stock · ERP Agent</title>
+<script>try{if(new URLSearchParams(location.search).get('embed'))document.documentElement.classList.add('embed-stage');}catch(e){}</script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="agent-page">
@@ -56,6 +57,7 @@
 const $id = id => document.getElementById(id);
 const log = $id('log'), q = $id('q'), send = $id('send');
 const KEY = 't2s_agent_v2';
+const EMBED = new URLSearchParams(location.search).get('embed') || '';
 const STAGE_CH_NAME = 'talk2stock_omni_sync';
 const stageChan = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel(STAGE_CH_NAME) : null;
 function emitStage(evt) {
@@ -67,6 +69,10 @@ function emitStage(evt) {
 }
 function openStageReplay(traceId) {
   if (!traceId) return;
+  if (EMBED) {
+    try { window.parent.postMessage({ type: 't2s:replay', trace_id: traceId }, '*'); } catch (_) {}
+    return;
+  }
   emitStage({ type: 'replay_trace', trace_id: traceId });
   window.open('/stage?trace_id=' + encodeURIComponent(traceId), 't2s_stage');
 }
@@ -479,7 +485,7 @@ function welcome() {
     + '<span class="am-ring" aria-hidden="true"></span>'
     + '<span class="am-portrait" id="heroAgent" role="img" aria-label="Talk2Stock ERP Agent">' + avatarHTML('agent') + '</span>'
     + '</div>'
-    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · Omni ERP Agent v6</span>'
+    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · ERP Omni Agent</span>'
     + '<h1>今天，先处理哪件事？</h1>'
     + '<p class="am-lede">54 工具多域协同 · 报表分析一键导出 · 14 类草稿可视化编辑与分级确认</p>'
     + '</div>'
@@ -1269,6 +1275,7 @@ async function doAsk(text, planOverride) {
     if (ctype.includes('application/json')) {
       const jr = await resp.json();
       if (!jr.ok) throw new Error(jr.message || '请求未完成');
+      emitStage({ type: 'done', result: jr });
       finishWorking(jr, jr.drafts || [], jr.actions || [], jr.plan || null, text); completed = true;
     } else {
     if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
@@ -1297,9 +1304,9 @@ async function doAsk(text, planOverride) {
     if (currentBubble) currentBubble.article.remove(); currentBubble = null;
     const stopped = controller && controller._stopped;
     const msg = stopped ? '已停止。已生成的内容不会自动写入。' : e.name === 'AbortError' ? '等待超时。可重试，或缩小这次任务。' : e.message;
-    turns.push({kind:'answer',answer:msg,error:true,steps:[]}); save(); persist();
+    turns.push({kind:'answer',answer:msg,error:true,steps:[]}); save(); persist(); emitStage({ type: 'error', message: msg });
     if (!gotAny && !stopped && e.name !== 'AbortError' && !images.length && !/登录|未配置 AI 模型/.test(msg || '')) {
-      try { const fbBody = {text,images,history:historyPayload(),draft:currentDraftPayload(),previous_actions:previousActionsPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
+      try { const fbBody = {text,images,history:historyPayload(),draft:currentDraftPayload(),previous_actions:previousActionsPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); emitStage({ type: 'done', result: r }); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
       catch (fallback) {
         if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
         if (currentBubble) currentBubble.article.remove(); currentBubble = null;
@@ -1414,6 +1421,20 @@ sideMask.onclick = closeSide;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSide(); });
 try { if (localStorage.getItem('t2s_side_collapsed') === '1') document.querySelector('.chat-app').classList.add('side-collapsed'); } catch (_) {}
 api('/api/master').then(() => { const p = document.querySelector('.agent-presence'); if (p) { p.textContent = 'ERP 在线'; p.classList.add('is-online'); } }).catch(() => { const p = document.querySelector('.agent-presence'); if (p) { p.textContent = 'ERP 待连接'; p.classList.add('is-offline'); } });
+// 内嵌舞台模式：由舞台页 postMessage 控制新对话/聚焦草稿，复用同一套聊天与确认逻辑
+if (EMBED) {
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 't2s:new-chat') { newChat(); }
+    else if (d.type === 't2s:focus-draft') {
+      const cards = document.querySelectorAll('.agent-unified-card, .agent-draft-card, .agent-clarify-card');
+      const card = cards.length ? cards[cards.length - 1] : null;
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      else q.focus({ preventScroll: true });
+    }
+  });
+}
 // 启动：默认停留在干净欢迎页；历史对话仍加载到左侧边栏，仅显式带 ?conv= 时打开对应会话
 (async function boot() {
   try { await loadConvs(); } catch (_) { renderSide(); }

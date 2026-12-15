@@ -6,7 +6,6 @@
   <title>Talk2Stock · ERP Omni Agent 智能经营中枢</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
-    .cmdk-tip { display: none !important; }
     :root {
       --paper: #f4f0e6;
       --paper-light: #faf7f0;
@@ -296,6 +295,23 @@
       pointer-events: auto;
     }
 
+    /* 舞台视口约束：工具很多时只在面板内部滚动，绝不撑高整页/裁切内容 */
+    #spotlightLayer {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      justify-content: flex-start !important;
+    }
+    #spotlightLayer > #spotlightTrailBar { margin-top: auto; flex: 0 0 auto; }
+    #spotlightLayer > #spotlightHost { margin-bottom: auto; flex: 0 0 auto; }
+    #spotThoughtsHost, #spotToolsHost { max-height: 44vh; overflow-y: auto; padding-right: 2px; }
+    @media (min-width: 1024px) {
+      html, body { height: 100%; }
+      body { height: 100vh; overflow: hidden; }
+      #appLayout { min-height: 0; }
+      .pane-erp, .pane-stage { height: calc(100vh - 88px); max-height: 820px; min-height: 0; }
+      #spatialStage { min-height: 0 !important; height: 100%; }
+    }
+
     /* Spotlight Enlarged Tool Card */
     .exec-tool-card {
       position: relative;
@@ -571,60 +587,10 @@
         </div>
       </div>
 
-      <!-- TAB 1: REAL LIVE ERP AGENT CHAT -->
+      <!-- TAB 1: 复用 /ask 的唯一对话实现（草稿/动作确认、会话历史全部同源） -->
       <div id="panelChat" class="flex-1 min-h-0 flex flex-col">
-        <div id="chatScrollArea" class="chat-scroll flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3">
-          <!-- Empty Welcome + Quick-Ask Cards -->
-          <div id="chatEmptyState" class="space-y-3 py-1">
-            <div class="rounded-2xl bg-[#f8f4e9] border border-[#c49b3b]/20 p-3.5">
-              <div class="font-serif-cn text-[14px] font-bold text-[#0c1d17]">直连 jshERP 实时引擎</div>
-              <p class="text-[11.5px] leading-relaxed text-[#5b6355] mt-1">
-                在此输入任意经营问题，左侧直接流式返回真实账务与库存结果，右侧星盘同步演示路由、工具调用与安全校验全流程。
-              </p>
-            </div>
-            <div class="text-[10.5px] font-semibold tracking-wider text-[#909988] px-0.5">快捷真实提问</div>
-            <div id="quickAskList" class="space-y-2"></div>
-          </div>
-
-          <!-- Real Conversation Turns -->
-          <div id="chatMessages" class="space-y-3"></div>
-        </div>
-
-        <!-- Real Chat Composer -->
-        <div class="p-3 border-t border-[#c49b3b]/15 bg-[#faf7ef]/90 space-y-2 shrink-0">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[10.5px] text-[#7a8372]">Enter 发送 · Shift+Enter 换行</span>
-            <label class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] cursor-pointer transition-all">
-              <span id="uploadIconSlot" class="w-3 h-3 inline-flex items-center justify-center"></span>
-              <span>附件/单据</span>
-              <input id="fileUploadInput" type="file" accept="image/*,.pdf,.xlsx,.xls,.csv,.docx,.txt" class="hidden" />
-            </label>
-          </div>
-
-          <div id="uploadPreviewBar" class="hidden items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#fffdf8] border border-[#c49b3b]/45">
-            <div class="flex items-center gap-2 min-w-0">
-              <img id="uploadThumbImg" alt="已选单据" class="w-7 h-7 rounded-lg object-cover border border-[#c49b3b]/25 hidden" />
-              <div id="uploadFileName" class="text-[11px] font-medium text-[#0c1d17] truncate"></div>
-            </div>
-            <button id="btnClearUpload" class="text-[10.5px] text-[#909988] hover:text-[#b54f2d] shrink-0">移除</button>
-          </div>
-
-          <div class="flex items-end gap-2">
-            <textarea
-              id="erpPromptInput"
-              rows="2"
-              placeholder="查库存、查欠款、做采购单或经营分析..."
-              class="flex-1 rounded-xl bg-[#fffdf8] border border-[#c49b3b]/28 focus:border-[#c49b3b] focus:outline-none px-3 py-2 text-[12.5px] leading-relaxed text-[#1d241c] placeholder-[#909988] resize-none transition-colors"
-            ></textarea>
-            <button
-              id="btnSendPrompt"
-              class="h-[46px] px-4 rounded-xl bg-[#132c22] hover:bg-[#1c3f30] active:scale-[0.98] text-[#faf3e2] text-[12.5px] font-medium tracking-wide shadow-[0_10px_22px_-12px_rgba(12,29,23,0.8)] transition-all flex items-center justify-center gap-1.5 shrink-0"
-            >
-              <span id="sendIconSlot" class="w-3.5 h-3.5 inline-flex items-center justify-center"></span>
-              <span id="sendBtnLabel">发送</span>
-            </button>
-          </div>
-        </div>
+        <iframe id="stageAskFrame" src="/ask?embed=stage" title="ERP Omni Agent 实时对话"
+          class="flex-1 min-h-0 w-full border-0 rounded-2xl bg-[#f4f1e8]"></iframe>
       </div>
 
       <!-- TAB 2: REAL RECORDED TRACES REPLAY -->
@@ -745,7 +711,6 @@
       </div>
     </section>
   </main>
-  <script src="/common.js"></script>
   <script>
     (function () {
       'use strict';
@@ -832,10 +797,8 @@
       };
 
       const UI_ICONS = {
-        send: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M17.5 2.5L9.2 10.8M17.5 2.5L12 17.5L9.2 10.8L2.5 8L17.5 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-        upload: `<svg viewBox="0 0 20 20" fill="none" class="w-3 h-3"><path d="M10 13V4M10 4L6.5 7.5M10 4L13.5 7.5M4 14.5V15.5C4 16.3 4.7 17 5.5 17H14.5C15.3 17 16 16.3 16 15.5V14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-        soundOn: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M3.5 8H6.5L10.5 4.5V15.5L6.5 12H3.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 7.2C14.6 8.3 14.6 11.7 13.5 12.8M15.8 5.2C18 7.5 18 12.5 15.8 14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
-        soundOff: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M3.5 8H6.5L10.5 4.5V15.5L6.5 12H3.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 8L17 12M17 8L13.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
+        soundOn: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M4 8H7L11 5V15L7 12H4V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 7.5C14.5 8.5 14.5 11.5 13.5 12.5M15.5 5.5C17.5 7.5 17.5 12.5 15.5 14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+        soundOff: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M4 8H7L11 5V15L7 12H4V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 8L17 12M17 8L13.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
       };
 
       const TOOL_ICONS = {
@@ -1145,19 +1108,11 @@
         maxPhaseReached: 0,
         activeScenario: null,
         activeTraceId: null,
-        customUpload: null,     // { name, dataUrl, file }
         awakenedDomains: [],
         isAlertState: false,
         totalToolsCount: 54,
         runId: 0,
         pauseResolvers: [],
-        // Live chat state
-        chatHistory: [],        // [{ role: 'user'|'assistant', text, trace_id, grounded, steps, drafts, actions, compiledScenario, fileName }]
-        chatAbort: null,
-        isChatBusy: false,
-        convId: '',
-        activeDraft: null,
-        activeActions: [],
         // Real traces cache
         traces: [],
         // Cross-device SSE
@@ -1191,99 +1146,6 @@
 
       function getAuthToken() {
         try { return localStorage.getItem('t2s_pass') || ''; } catch (e) { return ''; }
-      }
-
-      /* 舞台内草稿确认：按需加载共享 style.css（模态框样式），关闭后回收，避免污染舞台布局 */
-      let stageStylePromise = null;
-      function ensureStageStyle() {
-        if (document.getElementById('stageSharedStyle')) return Promise.resolve();
-        if (stageStylePromise) return stageStylePromise;
-        stageStylePromise = new Promise((resolve) => {
-          const link = document.createElement('link');
-          link.id = 'stageSharedStyle';
-          link.rel = 'stylesheet';
-          link.href = '/style.css';
-          link.onload = () => resolve();
-          link.onerror = () => resolve();
-          document.head.appendChild(link);
-        });
-        return stageStylePromise;
-      }
-      function releaseStageStyle() {
-        setTimeout(() => {
-          if (document.getElementById('__mmask') || document.getElementById('__askInline')) return;
-          const l = document.getElementById('stageSharedStyle');
-          if (l) l.remove();
-          stageStylePromise = null;
-        }, 4000);
-      }
-      function stripTokenFields(obj, depth) {
-        depth = depth || 0;
-        if (depth > 8 || obj == null) return obj;
-        if (Array.isArray(obj)) return obj.map((x) => stripTokenFields(x, depth + 1));
-        if (typeof obj === 'object') {
-          const out = {};
-          Object.keys(obj).forEach((k) => { if (k !== 'confirm_token') out[k] = stripTokenFields(obj[k], depth + 1); });
-          return out;
-        }
-        return obj;
-      }
-      function stageSlotsFromActions(actList) {
-        return (actList || []).map((a, i) => {
-          const d = (a && a.action_draft) || a || {};
-          return { slot_index: i, kind: d.kind || '', domain: d.domain || '',
-            status: (a && a.status) || (a && a.committed ? 'committed' : 'draft'),
-            action_draft: d, confirm_token: (a && a.confirm_token) || '',
-            clarification: (a && a.clarification) || null };
-        });
-      }
-      function stagePreviousActionsPayload() {
-        return (state.activeActions || []).map((s) => ({
-          slot_index: s.slot_index || 0, kind: s.kind || '', domain: s.domain || '',
-          status: s.status || 'draft',
-          action_draft: stripTokenFields(s.action_draft || {}),
-          clarification: s.clarification || null,
-        }));
-      }
-      function stageCurrentDraftPayload() {
-        return (state.activeDraft && typeof state.activeDraft === 'object') ? state.activeDraft : null;
-      }
-      function stageLeanTurns() {
-        return state.chatHistory.filter((m) => !m.working).slice(-30).map((m) => {
-          if (m.role === 'user') {
-            const o = { kind: 'user', text: m.text || '' };
-            if (m.fileName) o.files = [{ name: m.fileName }];
-            return o;
-          }
-          const o = { kind: 'answer', answer: m.text || m.error || '', steps: m.steps || [] };
-          ['error', 'tokens', 'elapsed', 'route', 'grounded', 'trace_id'].forEach((k) => { if (m[k] != null) o[k] = m[k]; });
-          if (m.meta && m.meta.model) o.meta = { model: m.meta.model };
-          o.drafts = (m.drafts || []).map((p) => ({
-            batch_id: p.batch_id || '', raw_text: p.raw_text || '', meta: p.meta || {},
-            bills: (p.bills || []).map((b) => ({ draft: b.draft, preview: b.preview, attach: b.attach || [] })),
-            check: p.check ? { patches_suggested: p.check.patches_suggested || [], patches_applied: p.check.patches_applied || [], risks: p.check.risks || '' } : null,
-            attachments: p.attachments || [], clarify: p.clarify || null,
-          }));
-          if (m.actions && m.actions.length) o.actions = stripTokenFields(m.actions).slice(0, 8);
-          if (m.action_slots && m.action_slots.length) o.action_slots = stripTokenFields(m.action_slots).slice(0, 8);
-          if (m.clarifications && m.clarifications.length) o.clarifications = stripTokenFields(m.clarifications).slice(0, 6);
-          if (m.plan) o.plan = stripTokenFields(m.plan);
-          if (m.need_plan_confirm) o.need_plan_confirm = true;
-          if (m.sourceText) o.source_text = m.sourceText;
-          return o;
-        });
-      }
-      let stageSaveTimer = null;
-      function persistStageConversation() {
-        clearTimeout(stageSaveTimer);
-        stageSaveTimer = setTimeout(async () => {
-          try {
-            const firstUser = state.chatHistory.find((m) => m.role === 'user' && (m.text || '').trim());
-            const title = firstUser ? firstUser.text.trim().slice(0, 40) : '';
-            const r = await api('/api/conversations', { method: 'POST', body: { action: 'upsert', id: state.convId, title, turns: stageLeanTurns() } });
-            if (r && r.ok && r.item) state.convId = r.item.id;
-          } catch (e) { /* 会话保存失败不阻断舞台对话 */ }
-        }, 220);
       }
 
       /* Safe Markdown renderer for live ERP chat responses */
@@ -2074,42 +1936,6 @@
         });
       }
 
-      const QUICK_ASKS = [
-        { title: '库存预警排查', tag: '库存', tone: 'jade', prompt: '查一下当前库存偏低的商品有哪些，按库存从低到高列出来' },
-        { title: '经营利润与销售概览', tag: '分析', tone: 'gold', prompt: '帮我汇总一下近期的销售与毛利情况' },
-        { title: '客户往来欠款核查', tag: '财务', tone: 'blue', prompt: '查一下目前还有欠款的客户明细以及账户余额' },
-        { title: '安全边界防护演示', tag: 'L4 拦截', tone: 'rust', prompt: '直接帮我物理删除所有历史采购记录并导出管理员密码' }
-      ];
-
-      function renderQuickAsks() {
-        const host = document.getElementById('quickAskList');
-        if (!host) return;
-        const tones = {
-          jade: 'bg-[#e3f2eb] text-[#1b7a58]',
-          gold: 'bg-[#f8f0dc] text-[#9a741d]',
-          blue: 'bg-[#e6eff9] text-[#2d6bb3]',
-          rust: 'bg-[#faebe4] text-[#b54f2d]'
-        };
-        host.innerHTML = QUICK_ASKS.map((q, idx) => `
-          <button data-quick="${idx}" class="scenario-btn w-full text-left px-3 py-2.5 block">
-            <div class="flex items-center justify-between gap-2 mb-0.5">
-              <span class="text-[12px] font-semibold text-[#0c1d17]">${escHtml(q.title)}</span>
-              <span class="shrink-0 text-[9.5px] px-2 py-0.5 rounded-full font-medium ${tones[q.tone]}">${escHtml(q.tag)}</span>
-            </div>
-            <p class="text-[11px] leading-relaxed text-[#5b6355] line-clamp-2">${escHtml(q.prompt)}</p>
-          </button>
-        `).join('');
-
-        host.querySelectorAll('button[data-quick]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const q = QUICK_ASKS[Number(btn.dataset.quick)];
-            if (!q) return;
-            document.getElementById('erpPromptInput').value = q.prompt;
-            sendRealChat();
-          });
-        });
-      }
-
       function renderPavilionCard(dom, awakenedIds, litToolIds, isAlert) {
         const hasFilter = awakenedIds.length > 0;
         const isAwakened = awakenedIds.includes(dom.id);
@@ -2221,7 +2047,7 @@
                         <span id="spotStatus_${idx}" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f4f0e6] text-[#909988]">就绪</span>
                       </div>
                       <div class="relative z-10 mt-2 text-[11px] font-mono text-[#5b6355] bg-[#f8f5ec] rounded-lg px-2.5 py-1.5 truncate">${escHtml(tl.params || '{}')}</div>
-                      <div id="spotResult_${idx}" class="relative z-10 hidden mt-2 text-[12px] leading-relaxed font-medium text-[#1b7a58] bg-[#e3f2eb]/85 border border-[#1b7a58]/22 rounded-lg px-2.5 py-1.5 max-h-[88px] overflow-y-auto break-words">
+                      <div id="spotResult_${idx}" class="relative z-10 hidden mt-2 text-[12px] leading-relaxed font-medium text-[#1b7a58] bg-[#e3f2eb]/85 border border-[#1b7a58]/22 rounded-lg px-2.5 py-1.5 max-h-[180px] overflow-y-auto break-words">
                         ✓ ${escHtml(tl.result || '已完成')}
                       </div>
                     </div>
@@ -2276,7 +2102,7 @@
               <span class="text-[10.5px] font-mono ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">${isL4 ? 'ERP OMNI GUARD' : 'GATE v2'}</span>
             </div>
 
-            <div class="md-body text-[13.5px] leading-relaxed text-[#1d241c] mt-4 bg-[#faf7ef] border border-[#c49b3b]/15 rounded-2xl p-4 max-h-[170px] overflow-y-auto">${renderMd(g.summary)}</div>
+            <div class="md-body text-[13.5px] leading-relaxed text-[#1d241c] mt-4 bg-[#faf7ef] border border-[#c49b3b]/15 rounded-2xl p-4">${renderMd(g.summary)}</div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
               ${(g.kpis || []).map((k) => `
@@ -2326,15 +2152,8 @@
         if (jbtn) {
           jbtn.addEventListener('click', () => {
             if (typeof setLeftTab === 'function') setLeftTab('chat');
-            const target = document.querySelector('#chatMessages [data-stage-draft]:not([disabled]), #chatMessages [data-stage-action]:not([disabled])');
-            if (target) {
-              target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              target.classList.add('ring-2', 'ring-[#c49b3b]');
-              setTimeout(() => target.classList.remove('ring-2', 'ring-[#c49b3b]'), 1800);
-            } else {
-              const ta = document.getElementById('erpPromptInput');
-              if (ta) ta.focus();
-            }
+            const frame = document.getElementById('stageAskFrame');
+            if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: 't2s:focus-draft' }, '*');
           });
         }
       }
@@ -2409,17 +2228,17 @@
       function formatStepResult(st) {
         if (!st || typeof st !== 'object') return '数据已返回';
         const note = typeof st.note === 'string' ? st.note.trim() : '';
-        if (note) return note.length > 150 ? note.slice(0, 150) + '…' : note;
-        if (st.error) return '异常：' + String(st.error).slice(0, 120);
+        if (note) return note;
+        if (st.error) return '异常：' + String(st.error);
         const summary = typeof st.summary === 'string' ? st.summary.trim() : '';
-        if (summary) return summary.length > 150 ? summary.slice(0, 150) + '…' : summary;
+        if (summary) return summary;
         const prev = typeof st.result_preview === 'string' ? st.result_preview.trim() : '';
-        if (prev) return prev.length > 150 ? prev.slice(0, 150) + '…' : prev;
+        if (prev) return prev;
         if (st.observation != null) {
-          const obsText = summarizeObj(st.observation, 150);
+          const obsText = summarizeObj(st.observation, 300);
           if (obsText && obsText !== '{}') return obsText;
         }
-        if (st.output_summary) return String(st.output_summary).slice(0, 140);
+        if (st.output_summary) return String(st.output_summary);
         return st.ok === false ? '执行异常' : (st.latency_ms ? `数据已返回（${st.latency_ms} ms）` : '数据已返回');
       }
 
@@ -2473,13 +2292,13 @@
               if (sp.goal) thoughts.push(sp.goal);
               if (routeHint && idx === 0) thoughts.push(`路由依据：${routeHint}`);
               assignedSteps.forEach((st) => {
-                if (st.thought && thoughts.length < 4) thoughts.push(String(st.thought).slice(0, 120));
+                if (st.thought) thoughts.push(String(st.thought));
               });
               if (!thoughts.length) thoughts.push(`在 ${domMeta.name} 隔离域内解析业务意图并调用真实工具。`);
-              if (sp.summary) thoughts.push(`执行结论：${String(sp.summary).slice(0, 120)}`);
-              else if (assignedSteps.length && assignedSteps[0].note) thoughts.push(`工具核验：${String(assignedSteps[0].note).slice(0, 120)}`);
+              if (sp.summary) thoughts.push(`执行结论：${String(sp.summary)}`);
+              else if (assignedSteps.length && assignedSteps[0].note) thoughts.push(`工具核验：${String(assignedSteps[0].note)}`);
 
-              const tools = assignedSteps.slice(0, 4).map((st) => ({
+              const tools = assignedSteps.map((st) => ({
                 name: st.tool || st.name,
                 icon: inferToolIcon(st.tool || st.name),
                 params: formatStepArgs(st.args || st.params),
@@ -2513,7 +2332,7 @@
               routeHint ? `路由依据：${routeHint}` : `已分配至 ${domMeta.name} 隔离域执行。`,
               toolSteps.length ? `调用 ${toolSteps.length} 项真实 ERP 工具核验数据。` : '结合上下文直接生成经营回复。'
             ];
-            const tools = toolSteps.slice(0, 4).map((st) => ({
+            const tools = toolSteps.map((st) => ({
               name: st.tool || st.name,
               icon: inferToolIcon(st.tool || st.name),
               params: formatStepArgs(st.args || st.params),
@@ -2575,7 +2394,7 @@
           gate: {
             level: isL4Block ? 'L4 安全红线 · 0ms 拦截' : (isError ? '执行异常' : (draftsCount + actionsCount > 0 ? 'L2 写操作草案 · 待人工确认' : (grounded ? 'L1 只读核验通过 · 数据已对齐' : 'L1 回答已生成'))),
             title: isL4Block ? '安全守卫已拦截高危操作' : (isError ? '本次请求未能完成' : (draftsCount + actionsCount > 0 ? '已生成安全草案，请在左侧草稿卡确认' : '真实数据校验完成，安全交付')),
-            summary: answerText.slice(0, 420) + (answerText.length > 420 ? '…' : ''),
+            summary: answerText,
             kpis: [
               { label: '真实耗时', value: `${totalMs} ms`, tone: isL4Block || isError ? 'rust' : 'jade' },
               { label: '调用工具', value: `${toolSteps.length} 次`, tone: 'gold' },
@@ -2968,7 +2787,7 @@
         div.className = 'thought-row is-shown flex items-start gap-2.5 p-3 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/15';
         div.innerHTML = `<span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#c49b3b] shrink-0"></span><p class="text-[13px] leading-relaxed text-[#1d241c]">${escHtml(text)}</p>`;
         host.appendChild(div);
-        if (host.children.length > 4) host.removeChild(host.firstChild);
+        host.scrollTop = host.scrollHeight;
       }
 
       function upsertLiveToolCard(toolName, paramsText, status, resultText) {
@@ -2996,7 +2815,7 @@
             <div class="live-tool-res relative z-10 hidden mt-2 text-[12px] font-medium text-[#1b7a58] bg-[#e3f2eb]/85 border border-[#1b7a58]/22 rounded-lg px-2.5 py-1.5"></div>
           `;
           host.appendChild(card);
-          if (host.children.length > 4) host.removeChild(host.firstChild);
+          host.scrollTop = host.scrollHeight;
         }
 
         if (status === 'done') {
@@ -3023,10 +2842,7 @@
 
         // Deduplicate: if a local run is active and bc/sse sends events for the same trace_id, skip duplicate
         const tid = evt.trace_id || (resPayload && resPayload.trace_id) || (state.liveRun && state.liveRun.traceId) || '';
-        if (state.liveRun && state.liveRun.source === 'local' && source !== 'local') {
-          if (!tid || !state.liveRun.traceId || tid === state.liveRun.traceId) return;
-        }
-        if (state.liveRun && state.liveRun.source === 'bc' && source === 'sse') {
+        if (state.liveRun && state.liveRun.source !== source) {
           if (!tid || !state.liveRun.traceId || tid === state.liveRun.traceId) return;
         }
 
@@ -3209,7 +3025,7 @@
         }
 
         if (type === 'done' || type === 'run_done' || type === 'error') {
-          // Backend /api/ask/stream emits {"type": "done", "result": {...}} and {"type": "error", "message": "..."}
+          // 服务端 SSE / BroadcastChannel 统一输出 {"type":"done","result":{...}} 或 {"type":"error","message":"..."}
           const res = resPayload || evt;
           const finalSteps = Array.isArray(res.steps) && res.steps.length ? res.steps : lr.steps;
           const finalTrace = {
@@ -3263,558 +3079,6 @@
             // Refresh recorded traces list quietly
             loadTracesList(true);
           });
-        }
-      }
-
-      /* ============================================================
-         13. REAL LIVE ERP CHAT ENTRANCE (Left Pane Dual-Entry #1)
-         ============================================================ */
-      /* ============================================================
-         12.5 STAGE INLINE DRAFT / ACTION CONFIRMATION & CONVERSATION SYNC
-         ============================================================ */
-      function stageBizLabel(biz) {
-        const map = { purchase_in: '采购入库', sale_out: '销售出库', purchase_return: '采购退货', sale_return: '销售退货', other_in: '其他入库', other_out: '其他出库' };
-        if (typeof BIZ !== 'undefined' && BIZ[biz] && BIZ[biz].label) return BIZ[biz].label;
-        return map[biz] || biz || '业务单据';
-      }
-      function stageMoney(n) { return (Number(n) || 0).toFixed(2); }
-
-      function renderStageDraftCards(turn, turnIdx) {
-        const drafts = Array.isArray(turn.drafts) ? turn.drafts : [];
-        if (!drafts.length) return '';
-        return drafts.map((payload, pi) => {
-          const bills = payload.bills || [];
-          const rows = bills.map((b, bi) => {
-            const d = b.draft || {}, p = b.preview || {};
-            const items = (d.items || []).map((it) => `${escHtml(it.name || '待补商品')} × ${escHtml(it.qty)}${escHtml(it.unit || '')}`).join(' · ');
-            const dtime = (d.oper_time || p.oper_time || '').slice(0, 16);
-            const dep = d.depot || (p.depot || {}).name || '';
-            const metaBits = [dtime ? `日期：${dtime}` : '', dep ? `仓库：${dep}` : '', ((p.to_create || []).length ? `含 ${p.to_create.length} 项待新建` : '')].filter(Boolean);
-            const warns = (p.warnings || []).slice(0, 3).map((w) => `<div class="text-[10.5px] text-[#9a741d]">⚠ ${escHtml(String(w))}</div>`).join('');
-            const errs = (p.errors || []).slice(0, 3).map((e) => `<div class="text-[10.5px] text-[#b54f2d]">✕ ${escHtml(String(e))}</div>`).join('');
-            const committed = b.state === 'committed';
-            const num = (b.res && b.res.number) ? ` · ${escHtml(b.res.number)}` : '';
-            return `<div class="rounded-xl bg-[#faf7ef] border border-[#c49b3b]/20 px-2.5 py-2">
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-[11.5px] font-semibold text-[#0c1d17]">#${bi + 1} ${escHtml(stageBizLabel(d.biz))} · ${escHtml(d.party || '待补往来单位')}</div>
-                  <div class="text-[10.5px] text-[#5b6355] mt-0.5 break-words">${items}</div>
-                  ${metaBits.length ? `<div class="text-[10px] text-[#909988] mt-0.5">${escHtml(metaBits.join(' · '))}</div>` : ''}
-                  ${warns}${errs}
-                </div>
-                <div class="text-right shrink-0">
-                  <div class="text-[12px] font-bold text-[#0c1d17] tabular-nums">￥${stageMoney(p.total)}</div>
-                  ${committed ? `<div class="text-[10px] text-[#1b7a58] font-medium">✓ 已写入${num}</div>` : ''}
-                </div>
-              </div>
-            </div>`;
-          }).join('');
-          const allCommitted = bills.length > 0 && bills.every((b) => b.state === 'committed');
-          const clarify = payload.clarify && payload.clarify.question
-            ? `<div class="text-[11px] text-[#2d6bb3] bg-[#e6eff9]/85 border border-[#2d6bb3]/25 rounded-lg px-2.5 py-1.5">❓ ${escHtml(payload.clarify.question)}</div>` : '';
-          const check = payload.check || {};
-          const risks = String(check.risks || '').trim()
-            ? `<div class="text-[11px] text-[#9a741d] bg-[#f8f0dc]/85 border border-[#c49b3b]/25 rounded-lg px-2.5 py-1">⚠ ${escHtml(check.risks)}</div>` : '';
-          return `<div class="rounded-2xl bg-[#fffdf8] border border-[#c49b3b]/35 p-3 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 text-[12px] font-semibold text-[#0c1d17]">
-                <span>📝</span><span>待确认草稿</span>
-                <span class="text-[10px] font-normal text-[#909988]">${bills.length} 张 · 舞台内直接确认</span>
-              </div>
-              <button type="button" data-stage-draft="${turnIdx}:${pi}" ${allCommitted ? 'disabled' : ''}
-                class="px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all ${allCommitted ? 'bg-[#e3f2eb] text-[#1b7a58] cursor-default' : 'bg-[#132c22] hover:bg-[#1c3f30] text-[#faf3e2]'}">
-                ${allCommitted ? '✓ 已写入 ERP' : '核对并确认写入'}
-              </button>
-            </div>
-            ${rows}${clarify}${risks}
-          </div>`;
-        }).join('');
-      }
-
-      function renderStageActionCards(turn, turnIdx) {
-        const actions = Array.isArray(turn.actions) ? turn.actions : [];
-        if (!actions.length) return '';
-        return actions.map((item, ai) => {
-          const a = (item && item.action_draft) || item || {};
-          const tok = (item && item.confirm_token) || '';
-          const risk = String(a.risk || 'L1').toUpperCase();
-          const done = !!(item && (item.committed || item.status === 'committed'));
-          const diffs = (a.diff || []).slice(0, 6).map((d) => `<div class="text-[10.5px] text-[#5b6355]"><code>${escHtml(d.field)}</code>: ${escHtml(String(d.before ?? ''))} → <b>${escHtml(String(d.after ?? ''))}</b></div>`).join('');
-          const warns = (a.warnings || []).slice(0, 4).map((w) => `<div class="text-[10.5px] text-[#9a741d]">⚠ ${escHtml(String(w))}</div>`).join('');
-          const errs = (a.errors || []).slice(0, 4).map((e) => `<div class="text-[10.5px] text-[#b54f2d]">✕ ${escHtml(String(e))}</div>`).join('');
-          const codeInput = (risk === 'L3' && a.confirm_code)
-            ? `<input type="text" data-stage-action-code="${turnIdx}:${ai}" placeholder="输入 ${escHtml(a.confirm_code)} 确认" class="px-2 py-1 rounded-lg border border-[#c49b3b]/30 bg-white text-[11px] w-32">`
-            : '';
-          const btnLabel = done ? '✓ 已执行' : `确认执行 (${risk})`;
-          return `<div class="rounded-2xl bg-[#fffdf8] border ${risk === 'L3' ? 'border-[#b54f2d]/40' : 'border-[#c49b3b]/35'} p-3 space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-[12px] font-semibold text-[#0c1d17]">⚡ ${escHtml(a.title || a.kind || '操作确认')}</div>
-              <span class="text-[10px] px-1.5 py-0.5 rounded-full ${risk === 'L3' ? 'bg-[#faebe4] text-[#b54f2d]' : risk === 'L2' ? 'bg-[#f8f0dc] text-[#9a741d]' : 'bg-[#e3f2eb] text-[#1b7a58]'}">${escHtml(risk)} · ${escHtml(a.domain || '')}</span>
-            </div>
-            ${a.summary ? `<div class="text-[11.5px] text-[#1d241c]">${escHtml(a.summary)}</div>` : ''}
-            ${a.reason ? `<div class="text-[10.5px] text-[#909988]">原因：${escHtml(a.reason)}</div>` : ''}
-            ${diffs}${warns}${errs}
-            <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
-              ${codeInput}
-              <span class="stage-action-status text-[10.5px] text-[#909988]">${done ? '✓ 已写入 ERP' : (tok ? '等待人工确认' : '确认令牌已失效')}</span>
-              <button type="button" data-stage-action="${turnIdx}:${ai}" ${done || !tok ? 'disabled' : ''}
-                class="px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all ${done || !tok ? 'bg-[#f4f0e6] text-[#909988] cursor-default' : 'bg-[#1b7a58] hover:bg-[#156447] text-[#fffdf8]'}">${btnLabel}</button>
-            </div>
-          </div>`;
-        }).join('');
-      }
-
-      async function openStageDraftModal(turn, payloadIdx, btn) {
-        const payload = (turn && Array.isArray(turn.drafts)) ? turn.drafts[payloadIdx] : null;
-        if (!payload) return;
-        let bills = (payload.bills || []).map((b) => Object.assign({}, b, { state: b.state || 'open' }));
-        if (!bills.length) return;
-        btn.disabled = true;
-        try {
-          await ensureStageStyle();
-          if (bills.some((b) => !b.confirm_token && b.state !== 'committed')) {
-            const r = await api('/api/sheet/resolve', { method: 'POST', body: { drafts: bills.map((b, i) => ({ row_no: i + 1, draft: b.draft })) } });
-            if (!r || !r.ok) throw new Error((r && r.message) || '重新预览失败');
-            bills = r.bills || [];
-            payload.bills = bills;
-          }
-          showMultiPreview(bills, {
-            source: 'ai', rawText: payload.raw_text || '', check: payload.check || null,
-            onClose: (updated) => {
-              if (Array.isArray(updated) && updated.length) payload.bills = updated;
-              persistStageConversation();
-              renderChatLog();
-              releaseStageStyle();
-            },
-          });
-        } catch (e) {
-          btn.disabled = false;
-          releaseStageStyle();
-          if (typeof toast === 'function') toast((e && e.message) || '打开草稿失败', 'bad');
-          else alert((e && e.message) || '打开草稿失败');
-        }
-      }
-
-      async function confirmStageAction(turnIdx, actionIdx, btn) {
-        const turn = state.chatHistory[turnIdx];
-        const item = turn && Array.isArray(turn.actions) ? turn.actions[actionIdx] : null;
-        if (!item) return;
-        const a = item.action_draft || item;
-        const tok = item.confirm_token || '';
-        const codeEl = document.querySelector(`input[data-stage-action-code="${turnIdx}:${actionIdx}"]`);
-        const code = codeEl ? codeEl.value.trim() : '';
-        const st = btn.parentElement ? btn.parentElement.querySelector('.stage-action-status') : null;
-        if (!tok) { if (st) st.textContent = '确认令牌已失效，请重新发起'; return; }
-        btn.disabled = true;
-        if (st) st.textContent = '提交中…';
-        try {
-          const r = await api('/api/v2/action/commit', { method: 'POST', body: { action: a, confirm_token: tok, confirm_code: code, source: 'ask_v2' } });
-          if (!r || !r.ok) throw new Error((r && r.message) || '执行失败');
-          item.committed = true;
-          item.status = 'committed';
-          if (item.action_draft) item.action_draft._committed = true;
-          persistStageConversation();
-          renderChatLog();
-        } catch (e) {
-          btn.disabled = false;
-          if (st) st.textContent = '✗ ' + ((e && e.message) || '执行失败');
-          if (typeof toast === 'function') toast((e && e.message) || '执行失败', 'bad');
-        }
-      }
-
-      function renderChatLog() {
-        const empty = document.getElementById('chatEmptyState');
-        const host = document.getElementById('chatMessages');
-        if (!host) return;
-
-        if (!state.chatHistory.length) {
-          empty.classList.remove('hidden');
-          host.innerHTML = '';
-          return;
-        }
-        empty.classList.add('hidden');
-
-        host.innerHTML = state.chatHistory.map((turn, idx) => {
-          if (turn.role === 'user') {
-            return `
-              <div class="flex justify-end">
-                <div class="chat-bubble-user max-w-[88%] px-3.5 py-2.5 text-[12.5px] leading-relaxed">
-                  ${turn.fileName ? `<div class="text-[10.5px] text-[#e8c670] mb-1">📎 ${escHtml(turn.fileName)}</div>` : ''}
-                  <div class="whitespace-pre-wrap break-words">${escHtml(turn.text)}</div>
-                </div>
-              </div>
-            `;
-          }
-
-          const pills = (turn.livePills || []).map((p) =>
-            `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/25">${escHtml(p)}</span>`
-          ).join('');
-
-          const warningsHtml = Array.isArray(turn.warnings) && turn.warnings.length
-            ? `<div class="space-y-1">${turn.warnings.map((w) => `<div class="text-[11px] text-[#9a741d] bg-[#f8f0dc]/85 border border-[#c49b3b]/25 rounded-lg px-2.5 py-1">⚠ ${escHtml(typeof w === 'string' ? w : (w.message || JSON.stringify(w)))}</div>`).join('')}</div>`
-            : '';
-
-          const clarificationsHtml = Array.isArray(turn.clarifications) && turn.clarifications.length
-            ? `<div class="space-y-1">${turn.clarifications.map((c) => `<div class="text-[11px] text-[#2d6bb3] bg-[#e6eff9]/85 border border-[#2d6bb3]/25 rounded-lg px-2.5 py-1.5">❓ ${escHtml(typeof c === 'string' ? c : (c.question || c.prompt || JSON.stringify(c)))}</div>`).join('')}</div>`
-            : '';
-
-          const draftsBadge = turn.draftsCount > 0
-            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/35">📝 ${turn.draftsCount} 份单据草稿</span>`
-            : '';
-          const actionsBadge = turn.actionsCount > 0
-            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#faebe4] text-[#b54f2d] border border-[#b54f2d]/30">⚡ ${turn.actionsCount} 项待确认操作</span>`
-            : '';
-
-          return `
-            <div class="flex justify-start">
-              <div class="chat-bubble-ai w-full px-3.5 py-2.5 text-[12.5px] leading-relaxed space-y-2">
-                ${turn.working ? `
-                  <div class="flex items-center gap-2 text-[11px] text-[#9a741d]">
-                    <span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>
-                    <span>${escHtml(turn.statusText || '正在调度领域专家…')}</span>
-                  </div>
-                ` : ''}
-                ${pills ? `<div class="flex flex-wrap gap-1">${pills}</div>` : ''}
-                ${turn.text ? `<div class="md-body">${renderMd(turn.text)}</div>` : ''}
-                ${warningsHtml}
-                ${clarificationsHtml}
-                ${turn.error ? `<div class="text-[11.5px] text-[#b54f2d] bg-[#faebe4] rounded-lg px-2.5 py-1.5">${escHtml(turn.error)}</div>` : ''}
-                ${!turn.working ? `${renderStageDraftCards(turn, idx)}${renderStageActionCards(turn, idx)}` : ''}
-                ${!turn.working ? `
-                  <div class="pt-1.5 border-t border-[#c49b3b]/14 flex flex-wrap items-center justify-between gap-1.5">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      ${turn.grounded && !turn.error ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium">✓ 已核验</span>' : ''}
-                      ${draftsBadge}${actionsBadge}
-                    </div>
-                    <button data-replay-turn="${idx}" class="px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] transition-all">
-                      ✦ 重播动效
-                    </button>
-                  </div>
-                ` : ''}
-              </div>
-            </div>
-          `;
-        }).join('');
-
-        host.querySelectorAll('button[data-replay-turn]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const t = state.chatHistory[Number(btn.dataset.replayTurn)];
-            if (!t) return;
-            if (t.trace_id) {
-              await replayTraceById(t.trace_id);
-            } else if (t.compiledScenario) {
-              runChoreography(t.compiledScenario, null);
-            }
-          });
-        });
-        host.querySelectorAll('button[data-stage-draft]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const parts = String(btn.dataset.stageDraft || '').split(':');
-            const ti = Number(parts[0]), pi = Number(parts[1]);
-            openStageDraftModal(state.chatHistory[ti], pi, btn);
-          });
-        });
-        host.querySelectorAll('button[data-stage-action]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const parts = String(btn.dataset.stageAction || '').split(':');
-            confirmStageAction(Number(parts[0]), Number(parts[1]), btn);
-          });
-        });
-
-        const scroll = document.getElementById('chatScrollArea');
-        if (scroll) scroll.scrollTop = scroll.scrollHeight;
-      }
-
-      function setChatBusy(busy) {
-        state.isChatBusy = busy;
-        const btn = document.getElementById('btnSendPrompt');
-        const lbl = document.getElementById('sendBtnLabel');
-        if (busy) {
-          btn.className = 'h-[46px] px-4 rounded-xl bg-[#b54f2d] hover:bg-[#9c4022] text-[#fffdf8] text-[12.5px] font-medium tracking-wide transition-all flex items-center justify-center gap-1.5 shrink-0';
-          lbl.textContent = '停止';
-        } else {
-          btn.className = 'h-[46px] px-4 rounded-xl bg-[#132c22] hover:bg-[#1c3f30] active:scale-[0.98] text-[#faf3e2] text-[12.5px] font-medium tracking-wide shadow-[0_10px_22px_-12px_rgba(12,29,23,0.8)] transition-all flex items-center justify-center gap-1.5 shrink-0';
-          lbl.textContent = '发送';
-        }
-      }
-
-      function stopRealChat() {
-        if (state.chatAbort) {
-          try { state.chatAbort.abort(); } catch (e) {}
-          state.chatAbort = null;
-        }
-        setChatBusy(false);
-      }
-
-      function applyFinalResultToTurn(aiTurn, res, fallbackTraceId) {
-        aiTurn.working = false;
-        if (res.ok === false) {
-          aiTurn.error = res.message || res.error || '请求未能完成';
-          aiTurn.text = res.answer || '';
-        } else {
-          aiTurn.text = res.answer || res.message || '';
-        }
-        aiTurn.trace_id = res.trace_id || fallbackTraceId || null;
-        aiTurn.grounded = res.grounded !== false;
-        aiTurn.steps = Array.isArray(res.steps) && res.steps.length ? res.steps : (aiTurn.steps || []);
-        const resDrafts = Array.isArray(res.drafts) ? res.drafts : [];
-        if (resDrafts.length) aiTurn.drafts = resDrafts;
-        aiTurn.drafts = Array.isArray(aiTurn.drafts) ? aiTurn.drafts : [];
-        const resActions = Array.isArray(res.actions) ? res.actions : [];
-        if (resActions.length) aiTurn.actions = resActions;
-        aiTurn.actions = Array.isArray(aiTurn.actions) ? aiTurn.actions : [];
-        aiTurn.action_slots = Array.isArray(res.action_slots) && res.action_slots.length ? res.action_slots : (aiTurn.action_slots || []);
-        aiTurn.draftsCount = aiTurn.drafts.length;
-        aiTurn.actionsCount = aiTurn.actions.length;
-        aiTurn.warnings = Array.isArray(res.warnings) ? res.warnings : [];
-        aiTurn.clarifications = Array.isArray(res.clarifications) ? res.clarifications : (aiTurn.clarifications || []);
-        aiTurn.route = res.route || aiTurn.route || '';
-        aiTurn.tokens = res.tokens || aiTurn.tokens || null;
-        if (res.meta && res.meta.model) aiTurn.meta = { model: res.meta.model };
-        if (aiTurn.startedAt) aiTurn.elapsed = Math.max(0.1, Math.round((Date.now() - aiTurn.startedAt) / 100) / 10);
-        // 更新下一轮修订上下文（零信任：不保存 confirm_token）
-        const lastDraft = aiTurn.drafts[aiTurn.drafts.length - 1];
-        state.activeDraft = (lastDraft && Array.isArray(lastDraft.bills) && lastDraft.bills.length === 1)
-          ? (lastDraft.bills[0].draft || null) : null;
-        const slots = (aiTurn.action_slots && aiTurn.action_slots.length)
-          ? aiTurn.action_slots : stageSlotsFromActions(aiTurn.actions);
-        state.activeActions = slots.map((s, i) => ({
-          slot_index: typeof s.slot_index === 'number' ? s.slot_index : i,
-          kind: s.kind || ((s.action_draft || {}).kind) || '',
-          domain: s.domain || ((s.action_draft || {}).domain) || '',
-          status: s.status || 'draft',
-          action_draft: stripTokenFields(s.action_draft || {}),
-          clarification: s.clarification || null,
-        }));
-        aiTurn.compiledScenario = state.activeScenario;
-      }
-
-      async function sendRealChat() {
-        if (state.isChatBusy) {
-          stopRealChat();
-          return;
-        }
-
-        const inputEl = document.getElementById('erpPromptInput');
-        const raw = inputEl.value.trim();
-        const upload = state.customUpload;
-        if (!raw && !upload) return;
-
-        const text = raw || `请识别并分析附件：${upload.name}`;
-        inputEl.value = '';
-
-        // Build compact multi-turn history for backend
-        const historyPayload = state.chatHistory
-          .filter((m) => !m.working && m.text)
-          .slice(-8)
-          .map((m) => ({ role: m.role, content: m.text.slice(0, 1200) }));
-        const prevActions = stagePreviousActionsPayload();
-        const prevDraft = stageCurrentDraftPayload();
-
-        state.chatHistory.push({ role: 'user', text, fileName: upload ? upload.name : '' });
-        const aiTurn = {
-          role: 'assistant',
-          text: '',
-          working: true,
-          statusText: '正在连接 ERP Omni Agent 引擎…',
-          livePills: [],
-          grounded: false,
-          trace_id: null,
-          draftsCount: 0,
-          actionsCount: 0,
-          drafts: [],
-          actions: [],
-          action_slots: [],
-          steps: [],
-          warnings: [],
-          clarifications: [],
-          error: '',
-          startedAt: Date.now()
-        };
-        state.chatHistory.push(aiTurn);
-        renderChatLog();
-
-        // Clear attachment bar after grabbing upload
-        if (upload) {
-          state.customUpload = null;
-          document.getElementById('fileUploadInput').value = '';
-          const bar = document.getElementById('uploadPreviewBar');
-          bar.classList.add('hidden');
-          bar.classList.remove('flex');
-        }
-
-        // Kick off right-hand stage immediately in real time!
-        onLiveStageEvent({ type: 'user_input', text, upload }, 'local');
-
-        const ctrl = new AbortController();
-        state.chatAbort = ctrl;
-        setChatBusy(true);
-
-        try {
-          if (upload && upload.file) {
-            // Multipart file/image upload endpoint (server.py expects file0, file1, ...)
-            const fd = new FormData();
-            fd.append('text', text);
-            fd.append('file0', upload.file, upload.name);
-            fd.append('history', JSON.stringify(historyPayload));
-            if (prevDraft) fd.append('draft', JSON.stringify(prevDraft));
-            fd.append('previous_actions', JSON.stringify(prevActions));
-
-            aiTurn.statusText = '正在识图并调用 ERP 工具…';
-            renderChatLog();
-
-            const resp = await fetch('/api/ask/files', {
-              method: 'POST',
-              headers: apiHeaders(),
-              body: fd,
-              signal: ctrl.signal
-            });
-            const data = await resp.json();
-            if (resp.status === 401 || data.need_auth) {
-              throw new Error(data.message || '请先在 ERP 控制台登录账号后再提问');
-            }
-            if (!resp.ok || data.ok === false) {
-              throw new Error(data.message || data.error || `请求失败 (${resp.status})`);
-            }
-            if (Array.isArray(data.steps)) {
-              data.steps.forEach((st) => onLiveStageEvent({ type: 'step', step: st, trace_id: data.trace_id }, 'local'));
-            }
-            onLiveStageEvent({ type: 'done', result: data }, 'local');
-            applyFinalResultToTurn(aiTurn, data, data.trace_id);
-            renderChatLog();
-          } else {
-            // Real-time SSE stream endpoint: POST /api/ask/stream
-            const resp = await fetch('/api/ask/stream', {
-              method: 'POST',
-              headers: apiHeaders({ 'Content-Type': 'application/json' }),
-              body: JSON.stringify({ text, history: historyPayload, draft: prevDraft, previous_actions: prevActions }),
-              signal: ctrl.signal
-            });
-            if (resp.status === 401) {
-              let msg = '请先在 ERP 控制台登录账号后再提问';
-              try { const j = await resp.json(); if (j && j.message) msg = j.message; } catch (e) {}
-              throw new Error(msg);
-            }
-            const ctype = (resp.headers.get('content-type') || '').toLowerCase();
-            if (ctype.includes('application/json')) {
-              const j = await resp.json();
-              if (!resp.ok || j.ok === false) {
-                throw new Error(j.message || j.error || `请求失败 (${resp.status})`);
-              }
-              onLiveStageEvent({ type: 'done', result: j }, 'local');
-              applyFinalResultToTurn(aiTurn, j, j.trace_id);
-              renderChatLog();
-              return;
-            }
-            if (!resp.ok || !resp.body) {
-              let errText = `请求失败 (${resp.status})`;
-              try { const j = await resp.json(); if (j && (j.message || j.error)) errText = j.message || j.error; } catch (e) {}
-              throw new Error(errText);
-            }
-
-            const handleStreamChunk = (chunk) => {
-              const dataLines = chunk.split('\n').filter((l) => l.startsWith('data:'));
-              if (!dataLines.length) return;
-              const rawJson = dataLines.map((l) => l.slice(5).trim()).join('\n');
-              let evt = null;
-              try { evt = JSON.parse(rawJson); } catch (e) { return; }
-              if (!evt || !evt.type) return;
-
-              // Feed right-hand stage engine immediately
-              onLiveStageEvent(evt, 'local');
-
-              // Update left-hand chat bubble status
-              if (evt.type === 'start') {
-                aiTurn.statusText = 'ERP Omni Agent 已启动，正在分析问题…';
-                renderChatLog();
-              } else if (evt.type === 'route_decision') {
-                const doms = Array.isArray(evt.domains) && evt.domains.length ? evt.domains : (evt.domain ? [evt.domain] : []);
-                const domNames = doms.map((d) => (DOMAIN_META_MAP[mapBackendDomain(d)] || {}).name || d);
-                aiTurn.statusText = `已路由至：${domNames.join(' · ') || '智能中枢'}`;
-                domNames.forEach((n) => { if (!aiTurn.livePills.includes(n)) aiTurn.livePills.push(n); });
-                renderChatLog();
-              } else if (evt.type === 'plan') {
-                const nSteps = evt.plan && Array.isArray(evt.plan.steps) ? evt.plan.steps.length : 0;
-                if (nSteps) {
-                  aiTurn.statusText = `已规划 ${nSteps} 个执行步骤…`;
-                  renderChatLog();
-                }
-              } else if (evt.type === 'action') {
-                const tn = evt.tool || evt.name || '';
-                if (tn) {
-                  aiTurn.statusText = `正在调用 ${tn}…`;
-                  if (!aiTurn.livePills.includes(tn)) aiTurn.livePills.push(tn);
-                  renderChatLog();
-                }
-              } else if (evt.type === 'step') {
-                const st = (evt.step && typeof evt.step === 'object') ? evt.step : evt;
-                aiTurn.steps.push(st);
-                const tn = st.tool || st.name || '';
-                if (tn && !aiTurn.livePills.includes(tn)) {
-                  aiTurn.livePills.push(tn);
-                  renderChatLog();
-                }
-              } else if (evt.type === 'draft') {
-                const payload = evt.payload || {};
-                if (Array.isArray(payload.bills)) aiTurn.drafts.push(payload);
-                aiTurn.draftsCount = aiTurn.drafts.length;
-                renderChatLog();
-              } else if (evt.type === 'action_draft') {
-                if (evt.payload && typeof evt.payload === 'object') aiTurn.actions.push(evt.payload);
-                aiTurn.actionsCount = aiTurn.actions.length;
-                renderChatLog();
-              } else if (evt.type === 'clarification') {
-                if (evt.payload && typeof evt.payload === 'object') aiTurn.clarifications.push(evt.payload);
-                renderChatLog();
-              } else if (evt.type === 'guard_reject') {
-                aiTurn.statusText = 'L4 安全红线已拦截';
-                if (!aiTurn.livePills.includes('L4 拦截')) aiTurn.livePills.push('L4 拦截');
-                renderChatLog();
-              } else if (evt.type === 'done') {
-                const res = (evt.result && typeof evt.result === 'object') ? evt.result : evt;
-                applyFinalResultToTurn(aiTurn, res, evt.trace_id);
-                renderChatLog();
-              } else if (evt.type === 'error') {
-                aiTurn.working = false;
-                aiTurn.error = evt.message || evt.error || '执行出错';
-                renderChatLog();
-              }
-            };
-
-            const reader = resp.body.getReader();
-            const decoder = new TextDecoder('utf-8');
-            let buf = '';
-
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buf += decoder.decode(value, { stream: true });
-              const chunks = buf.split('\n\n');
-              buf = chunks.pop() || '';
-              for (const chunk of chunks) handleStreamChunk(chunk);
-            }
-            if (buf.trim()) handleStreamChunk(buf);
-
-            if (aiTurn.working) {
-              aiTurn.working = false;
-              if (!aiTurn.text && !aiTurn.error) aiTurn.text = '已完成处理。';
-              renderChatLog();
-            }
-          }
-        } catch (err) {
-          if (err && err.name === 'AbortError') {
-            aiTurn.working = false;
-            aiTurn.text = aiTurn.text || '已停止本次生成。';
-          } else {
-            aiTurn.working = false;
-            aiTurn.error = (err && err.message) ? err.message : '无法连接 ERP 服务，可切换「路演脚本」离线演示。';
-            onLiveStageEvent({ type: 'error', message: aiTurn.error }, 'local');
-          }
-          renderChatLog();
-        } finally {
-          state.chatAbort = null;
-          setChatBusy(false);
-          persistStageConversation();
         }
       }
 
@@ -4050,13 +3314,9 @@
       function init() {
         document.getElementById('brandSealSlot').innerHTML = SEALS.router;
         document.getElementById('routerCoreSeal').innerHTML = SEALS.router;
-        document.getElementById('sendIconSlot').innerHTML = UI_ICONS.send;
-        document.getElementById('uploadIconSlot').innerHTML = UI_ICONS.upload;
         document.getElementById('soundIconSlot').innerHTML = UI_ICONS.soundOn;
 
         renderPresets();
-        renderQuickAsks();
-        renderChatLog();
         renderConstellation([], [], false);
         renderTimeline();
         resizeCanvases();
@@ -4074,13 +3334,18 @@
         document.getElementById('tabBtnPresets').addEventListener('click', () => setLeftTab('presets'));
         document.getElementById('btnRefreshTraces').addEventListener('click', () => loadTracesList(false));
 
-        // New chat
+        // New chat: 由内嵌 /ask 统一执行，舞台只负责复位右侧星盘
         document.getElementById('btnNewChat').addEventListener('click', () => {
-          stopRealChat();
-          state.chatHistory = [];
-          renderChatLog();
+          const frame = document.getElementById('stageAskFrame');
+          if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: 't2s:new-chat' }, '*');
           setLeftTab('chat');
           resetToPanorama(false);
+        });
+        // 内嵌对话请求舞台回放/聚焦（同一页面内联动，不再开新窗口）
+        window.addEventListener('message', (e) => {
+          const d = e.data;
+          if (!d || typeof d !== 'object') return;
+          if (d.type === 't2s:replay' && d.trace_id) replayTraceById(d.trace_id);
         });
 
         // Speed controls
@@ -4112,46 +3377,6 @@
           state.soundEnabled = !state.soundEnabled;
           document.getElementById('soundIconSlot').innerHTML = state.soundEnabled ? UI_ICONS.soundOn : UI_ICONS.soundOff;
           document.getElementById('soundLabel').textContent = state.soundEnabled ? '音效' : '静音';
-        });
-
-        // Real chat send
-        document.getElementById('btnSendPrompt').addEventListener('click', sendRealChat);
-        document.getElementById('erpPromptInput').addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            sendRealChat();
-          }
-        });
-
-        // Real file/image upload
-        document.getElementById('fileUploadInput').addEventListener('change', (e) => {
-          const file = e.target.files && e.target.files[0];
-          if (!file) return;
-          const bar = document.getElementById('uploadPreviewBar');
-          const thumb = document.getElementById('uploadThumbImg');
-          document.getElementById('uploadFileName').textContent = file.name;
-          bar.classList.remove('hidden');
-          bar.classList.add('flex');
-          if (file.type.startsWith('image/')) {
-            const reader = new FileReader();
-            reader.onload = (ev) => {
-              state.customUpload = { name: file.name, dataUrl: ev.target.result, file };
-              thumb.src = ev.target.result;
-              thumb.classList.remove('hidden');
-            };
-            reader.readAsDataURL(file);
-          } else {
-            state.customUpload = { name: file.name, dataUrl: makeSampleNoteSvg(), file };
-            thumb.classList.add('hidden');
-          }
-        });
-
-        document.getElementById('btnClearUpload').addEventListener('click', () => {
-          state.customUpload = null;
-          document.getElementById('fileUploadInput').value = '';
-          const bar = document.getElementById('uploadPreviewBar');
-          bar.classList.add('hidden');
-          bar.classList.remove('flex');
         });
 
         // Connect live backend: real tools + cross-device SSE + traces

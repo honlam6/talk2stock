@@ -16,6 +16,7 @@ import re
 import time
 
 from .. import contracts as contractsmod
+from ..actions.schema import SUPPLIER_TYPE_VALUES
 from . import planner as plannermod
 from .profiles import DOMAIN_PROFILES
 
@@ -161,7 +162,7 @@ _FIELD_AFFINITY = (
     (re.compile(r"备注|remark"), {}),
     (re.compile(r"原因|理由|reason"), {"domains": {"workflow", "master"}}),
     (re.compile(r"档案|地址|电话|启用|停用|字段"), {"kind": "master"}),
-    (re.compile(r"供应商|客户|会员|往来单位"), {"kind": "master"}),
+    (re.compile("|".join(SUPPLIER_TYPE_VALUES) + r"|往来单位"), {"kind": "master"}),
     (re.compile(r"明细|商品行|行项目|商品"), {"kind": "bill.create"}),
     (re.compile(r"日期|时间|oper_time|bill_time"), {}),
     (re.compile(r"收款单|付款单|转账|预付款"), {"kind": "finance.create"}),

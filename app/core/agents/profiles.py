@@ -8,6 +8,7 @@
 - Mode A 由 `ToolRegistry.for_domain(..., include_escape=True)` 自动挂载
   `escalate_routing`，发现错域时立即逃生重路由（≤1 次）。
 """
+from ..actions.schema import MASTER_ENTITY_PROMPT_RULE
 
 DOMAIN_PROFILES = {
     "purchase": {
@@ -85,8 +86,7 @@ DOMAIN_PROFILES = {
         "write_tools": {"draft_master_create", "draft_master_update", "draft_master_toggle"},
         "escape_tool": "escalate_routing",
         "rules": [
-            "支持的主数据实体：商品（material）、往来单位（supplier：客户/供应商/会员）、仓库（depot）、账户（account）、经手人（person）、收支项目（in_out_item）、计量单位（unit）、商品分类（category）。",
-            "客户/供应商/会员在 ERP 共用往来单位（entity=supplier），必须用 fields.type 区分：用户说客户必须传 type='客户'，供应商传 type='供应商'，会员传 type='会员'；禁止漏传 type 或把客户建成供应商。",
+            MASTER_ENTITY_PROMPT_RULE,
             "仓库名称最长 20 个字符（jsh_depot.name 上限）；新建商品需包含计量单位/条码信息，缺失时澄清。",
             "修改（master.update）与启停（master.toggle）为 L2 操作，必须填写原因；支持传 name 或 id 自动解析，禁止编造 ID。",
             "字段必须遵循 MASTER_FIELD_SCHEMAS 白名单，禁止写入只读计算字段或未知字段；多单位商品改价缺 unit/barCode 必须返回 ClarificationRequest。",

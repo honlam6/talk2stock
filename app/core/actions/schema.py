@@ -170,8 +170,102 @@ MASTER_FIELD_SCHEMAS = {
 
 ENTITY_LABELS = {k: v["label"] for k, v in MASTER_FIELD_SCHEMAS.items()}
 
+# --------------------------------------------------------------------------
+# 主数据实体语义模型（单一事实来源）
+# jshERP 中「客户 / 供应商 / 会员」共用 jsh_supplier 存储实体，靠 type 区分。
+# 工具 schema、prompt 规则、入参规范化、草稿标题全部从这里派生，禁止各层各写一套。
+# --------------------------------------------------------------------------
+SUPPLIER_ENTITY = "supplier"
+SUPPLIER_TYPE_VALUES = ("供应商", "客户", "会员")
+SUPPLIER_TYPE_ALIASES = {
+    "supplier": "供应商", "vendor": "供应商", "供应商": "供应商",
+    "customer": "客户", "client": "客户", "客户": "客户",
+    "member": "会员", "会员": "会员",
+}
+MASTER_ENTITY_ALIASES = {
+    "supplier": (SUPPLIER_ENTITY, None), "供应商": (SUPPLIER_ENTITY, None),
+    "往来单位": (SUPPLIER_ENTITY, None),
+    "customer": (SUPPLIER_ENTITY, "客户"), "client": (SUPPLIER_ENTITY, "客户"),
+    "客户": (SUPPLIER_ENTITY, "客户"),
+    "member": (SUPPLIER_ENTITY, "会员"), "会员": (SUPPLIER_ENTITY, "会员"),
+}
+
+
+def canonical_master_entity(raw_entity):
+    """把外部实体名规范化为 (存储实体, 强制 type)；未知实体原样返回。"""
+    raw = str(raw_entity or "").strip().lower()
+    return MASTER_ENTITY_ALIASES.get(raw, (raw, None))
+
+
+def normalize_supplier_type(value):
+    val = str(value or "").strip()
+    return SUPPLIER_TYPE_ALIASES.get(val.lower(), val)
+
+
+def master_display_label(entity, fields):
+    """草稿展示用实体标签：往来单位优先展示客户/供应商/会员类型。"""
+    if entity == SUPPLIER_ENTITY:
+        t = (fields or {}).get("type")
+        if t:
+            return t
+    return ENTITY_LABELS.get(entity, entity)
+
+
+def validate_master_required(entity, fields):
+    """新建主数据必填字段校验（按实体类型统一出口）。"""
+    fields = fields or {}
+    if entity == SUPPLIER_ENTITY:
+        errs = []
+        if not fields.get("supplier"):
+            errs.append("往来单位必须提供名称（supplier）")
+        if not fields.get("type"):
+            errs.append(
+                "往来单位必须明确类型（type=" + "/".join(SUPPLIER_TYPE_VALUES) +
+                "）；新建客户请传 type=客户，供应商传 type=供应商，会员传 type=会员"
+            )
+        return errs
+    if entity in ENTITY_LABELS and not fields.get("name"):
+        return [f"{ENTITY_LABELS[entity]}必须提供名称（name）"]
+    return []
+
+
+MASTER_ENTITY_IDS = "material|supplier|depot|account|person|in_out_item|unit|category"
+_MASTER_TYPE_ENUM = "/".join(SUPPLIER_TYPE_VALUES)
+
+MASTER_CREATE_ARGS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "entity": {
+            "type": "string",
+            "description": (
+                f"{MASTER_ENTITY_IDS}；客户/供应商/会员都传 entity=supplier，"
+                f"并用 fields.type 区分（{_MASTER_TYPE_ENUM}）"
+            ),
+        },
+        "fields": {
+            "type": "object",
+            "description": (
+                f"主数据字段字典；entity=supplier 必须包含 supplier（名称）与 type（{_MASTER_TYPE_ENUM}）；"
+                "例如新建客户：{\"supplier\":\"cuhksz\",\"type\":\"客户\"}"
+            ),
+        },
+    },
+    "required": ["entity", "fields"],
+}
+MASTER_CREATE_EXAMPLES = [
+    f"新建客户叫天河商贸 → entity=supplier, fields={{supplier:'天河商贸', type:'{SUPPLIER_TYPE_VALUES[1]}'}}",
+    f"新建供应商叫宏远包装 → entity=supplier, fields={{supplier:'宏远包装', type:'{SUPPLIER_TYPE_VALUES[0]}'}}",
+    "添加一个新仓库叫冷链仓 → entity=depot, fields={name:'冷链仓'}",
+]
+MASTER_ENTITY_PROMPT_RULE = (
+    "支持的主数据实体：商品（material）、往来单位（supplier：客户/供应商/会员）、仓库（depot）、"
+    "账户（account）、经手人（person）、收支项目（in_out_item）、计量单位（unit）、商品分类（category）。"
+    f"客户/供应商/会员共用往来单位实体，必须用 fields.type 区分（{_MASTER_TYPE_ENUM}）；"
+    "用户说客户必须传 entity=supplier, fields.type='客户'，供应商传 type='供应商'，会员传 type='会员'；禁止漏传 type 或把客户建成供应商。"
+)
+
 _ENUM_FIELDS = {
-    ("supplier", "type"): ("供应商", "客户", "会员"),
+    (SUPPLIER_ENTITY, "type"): SUPPLIER_TYPE_VALUES,
     ("person", "type"): ("业务员", "财务员"),
     ("in_out_item", "type"): ("收入", "支出"),
 }
@@ -355,10 +449,8 @@ def normalize_master_fields(entity, raw_changes, erp=None, before=None, for_crea
         enum = _ENUM_FIELDS.get((ent, canon))
         if enum and str(value).strip():
             val = str(value).strip()
-            if (ent, canon) == ("supplier", "type"):
-                val = {"supplier": "供应商", "vendor": "供应商",
-                       "customer": "客户", "client": "客户",
-                       "member": "会员"}.get(val.lower(), val)
+            if (ent, canon) == (SUPPLIER_ENTITY, "type"):
+                val = normalize_supplier_type(val)
             if val not in enum:
                 out["errors"].append(f"{label}字段 {canon} 取值非法：{value}（仅支持 {'/'.join(enum)}）")
                 continue

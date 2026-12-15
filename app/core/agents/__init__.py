@@ -26,6 +26,7 @@ from .. import gate as gatemod
 from .. import ledger as ledgermod
 from .. import perms as permsmod
 from .. import tools as toolsmod
+from ..actions.schema import SUPPLIER_TYPE_VALUES
 from ..erp import get_client
 from ..runtime import (
     ExecutionBudget,
@@ -1664,12 +1665,13 @@ def _parse_revision_edits(text, slot):
             edits["items"] = [{"name": m.group(2).strip()}]
     if kind in ("master.create", "master.update") and str(payload.get("entity") or "") == "supplier":
         # 往来单位类型纠正：「不是供应商是客户」「类型改成客户」
+        type_pat = "|".join(SUPPLIER_TYPE_VALUES)
         m = re.search(
-            r"(?:不是|并非|不要)\s*(?:供应商|客户|会员)?\s*[，,、\s]*"
-            r"(?:而是|是|应为|应该是|要)?\s*(供应商|客户|会员)", t)
+            rf"(?:不是|并非|不要)\s*(?:{type_pat})?\s*[，,、\s]*"
+            rf"(?:而是|是|应为|应该是|要)?\s*({type_pat})", t)
         if not m:
             m = re.search(
-                r"(?:应该是|应是|类型是|类型为|(?:类型|type)?\s*(?:改成|改为|换成|设为|设成|修改为|修改成))\s*(供应商|客户|会员)",
+                rf"(?:应该是|应是|类型是|类型为|(?:类型|type)?\s*(?:改成|改为|换成|设为|设成|修改为|修改成))\s*({type_pat})",
                 t, re.I)
         if m:
             if kind == "master.create":

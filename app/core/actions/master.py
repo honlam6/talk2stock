@@ -7,7 +7,13 @@ K1：所有用户字段必须先过 `schema.normalize_master_fields()`（Java ca
 from ..erp import get_client
 from .base import compute_diff, make_action_draft, master_before_snapshot
 from .resolver import master_clarification, resolve_master_target
-from .schema import ENTITY_LABELS, normalize_master_fields
+from .schema import (
+    ENTITY_LABELS,
+    canonical_master_entity,
+    master_display_label,
+    normalize_master_fields,
+    validate_master_required,
+)
 
 
 def _l3_confirm_code(norm):
@@ -36,16 +42,12 @@ def _locate(entity, p, erp, kind, reason):
 
 def resolve_master_create(payload, erp=None):
     p = dict(payload or {})
-    raw_entity = str(p.get("entity") or "").strip().lower()
+    raw_entity = p.get("entity")
     raw_fields = dict(p.get("fields") or {})
     # 客户/供应商/会员在 jshERP 共用往来单位实体（jsh_supplier），用 fields.type 区分。
-    # 兼容模型直接传 entity=customer/member 或顶层 type/name 的写法。
-    entity_aliases = {"customer": "supplier", "客户": "supplier",
-                      "member": "supplier", "会员": "supplier",
-                      "supplier": "supplier", "供应商": "supplier", "往来单位": "supplier"}
-    entity = entity_aliases.get(raw_entity, raw_entity)
+    # 实体别名/强制 type 统一来自 schema 单一事实来源。
+    entity, forced_type = canonical_master_entity(raw_entity)
     if entity == "supplier":
-        forced_type = {"customer": "客户", "客户": "客户", "member": "会员", "会员": "会员"}.get(raw_entity)
         if forced_type:
             raw_fields["type"] = forced_type
         elif not raw_fields.get("type") and p.get("type"):
@@ -65,16 +67,9 @@ def resolve_master_create(payload, erp=None):
         return norm["clarification"]
     fields = dict(norm["fields"])
     errors = list(norm["errors"])
-    label = ENTITY_LABELS[entity]
-    if entity == "supplier":
-        if not fields.get("supplier"):
-            errors.append("往来单位必须提供名称（supplier）与类型（type=供应商/客户/会员）")
-        if not fields.get("type"):
-            errors.append("往来单位必须明确类型：新建客户请传 type=客户，供应商传 type=供应商，会员传 type=会员")
-    elif entity != "supplier" and not fields.get("name"):
-        errors.append(f"{label}必须提供名称（name）")
+    errors.extend(validate_master_required(entity, fields))
     disp = fields.get("supplier") or fields.get("name") or ""
-    disp_label = fields.get("type") if entity == "supplier" and fields.get("type") else label
+    disp_label = master_display_label(entity, fields)
     risk = "L3" if norm.get("l3") else "L1"
     return make_action_draft(
         "master.create", "master", risk, f"新建{disp_label}「{disp}」",
@@ -89,7 +84,7 @@ def resolve_master_create(payload, erp=None):
 def resolve_master_update(payload, erp=None):
     erp = erp or get_client()
     p = dict(payload or {})
-    entity = str(p.get("entity") or "").strip().lower()
+    entity, _ = canonical_master_entity(p.get("entity"))
     rid = p.get("id")
     raw_changes = dict(p.get("changes") or {})
     reason = str(p.get("reason") or "修改主数据档案").strip()
@@ -149,7 +144,7 @@ def resolve_master_update(payload, erp=None):
 def resolve_master_toggle(payload, erp=None):
     erp = erp or get_client()
     p = dict(payload or {})
-    entity = str(p.get("entity") or "").strip().lower()
+    entity, _ = canonical_master_entity(p.get("entity"))
     rid = p.get("id")
     enabled = bool(p.get("enabled"))
     reason = str(p.get("reason") or ("启用档案" if enabled else "停用档案")).strip()
