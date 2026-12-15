@@ -133,7 +133,7 @@ v6 把「模型负责判断」和「程序负责正确性」拆解到确定性�
 
 ```bash
 python3 -m py_compile $(find app eval -name '*.py')
-python3 -m unittest discover -s tests -q          # 585/585 OK
+python3 -m unittest discover -s tests -q          # 588/588 OK
 python3 tests/test_production_chaos.py           # 14/14 混沌与故障注入全绿
 node tests/js/action_editor_core.test.js         # TOTAL 896 PASS 896 FAIL 0
 python3 eval/defense_redteam_v2.py --offline     # 34/34（0 未授权写入）
@@ -142,7 +142,7 @@ bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
 ```
 
 - **离线回归（`bash eval/run_v6_regression.sh` + 混沌测试）**：
-  - `unittest` **585/585 OK**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **54 工具 / 0 错**、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
+  - `unittest` **588/588 OK**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **54 工具 / 0 错**、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
 - **实盘验证（`deepseek/deepseek-v4.1-flash-1214` + 本地 jshERP）**：
   - 跨域 DAG 30 条：**30/30（100.0%）**，重复草稿 0、降级 0、基建报错 0，P50 7.3s / P95 10.4s，均耗 10,959 tok；
   - 自然语言写单 90 条：**89/90（98.9%）**（≥97.0% 门槛），幻觉 0、基建报错 0，P50 2.0s / P95 6.3s，均耗 4,250 tok（歧义审核 `w5_082` 修复后定向复测 **4/4 = 100%**）；
@@ -268,7 +268,7 @@ bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
 │   └── deploy/              #   docker-compose.yml + Dockerfile + nginx.conf
 ├── docs/                    # 设计 / 部署运维 / 接口清单 / 失败案例 / Omni v6 方案与检查清单
 ├── eval/                    # 冻结语料 + 跑分脚本（run.py / run_ask.py / run_multi_eval.py / stress_scale.py）
-├── tests/                   # 585 项 unittest + 14 项混沌测试（test_production_chaos.py）+ 896 项 JS 状态机测试
+├── tests/                   # 588 项 unittest + 14 项混沌测试（test_production_chaos.py）+ 896 项 JS 状态机测试
 ├── start-all.sh             # 一键拉起：容器 + ERP 四容器 + Talk2Stock 服务
 ├── verify-local.sh          # 端到端验证：运行时 → 容器 → HTTP → 登录 → AI 链路
 └── LICENSE                  # MIT（仅覆盖自研部分）
@@ -639,7 +639,7 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 - ~~token 用量台账~~：usage.jsonl 精确计量 + 设置页成本条 + /api/usage。
 - ~~主数据候选匹配~~：匹配失败时给 top3 相似候选，确认卡上点选后自动重新预览。
 - ~~单位换算与含税口径~~：商品建档带 `unitId`，`unit` 传用户单位，后端 `DepotItemService` 按单位组 ratio 自动折算 `basicNumber`；行级 `tax_rate` 落 `taxRate / taxMoney / taxLastMoney`，含税/未税口径跟随 ERP 的 `materialPriceTaxFlag`。
-- ~~CI / 离线回归~~：Python 编译检查、`unittest` **585 项全绿**、混沌与故障注入 **14/14 全绿**、前端状态机 JS 单测 **896/896 PASS**、内联 JS `node --check`、54 工具注册表自检；Omni v6 实盘（`deepseek/deepseek-v4.1-flash-1214`）跨域 DAG **30/30 (100%)**、写单 **89/90 (98.9%)**、问答 **33/34 (97.1%)**、红队 **6/6**、生产规模 **6/6 (2,500 SKU / 12,109 单)**。
+- ~~CI / 离线回归~~：Python 编译检查、`unittest` **588 项全绿**、混沌与故障注入 **14/14 全绿**、前端状态机 JS 单测 **896/896 PASS**、内联 JS `node --check`、54 工具注册表自检；Omni v6 实盘（`deepseek/deepseek-v4.1-flash-1214`）跨域 DAG **30/30 (100%)**、写单 **89/90 (98.9%)**、问答 **33/34 (97.1%)**、红队 **6/6**、生产规模 **6/6 (2,500 SKU / 12,109 单)**。
 - ~~Omni v6 商业级确定性运行时重构（2026-12-15 合入 `main`）~~：显式 `RunFSM` 状态机、三维预算熔断（步数 / 12K·20K Token 池 / 墙钟）、六级工具中间件（含嵌套 Schema 预校验、熔断器、线程超时隔离、只读退避重重试与写工具 0 重试）、`VerificationGate`、跨进程 `flock` 防重放闸门、DAG 上游短路与复杂度自适应推理档位（ADR-30）。
 - ~~业务闭环补齐（2026-11-25 ~ 11-26）~~：采购建议扣减在途订单（`procurement._SQL_PENDING`）与多单位采购价基本单位折算；多单位商品双条码保护（防止副单位建单覆写基本单位成本价导致库存货值失真）；表单「记账」默认实付归零；近 30 分钟相似单据防重提示（`core/dedupe.py`）；会话令牌可吊销（登出/管理员踢人，`session_epoch.json`）；批量失败单重试（自动换新令牌）；已写入单据一键生成反向草稿（`core/reverse.py`，原单不动）；看板单据总数改 DB 精确计数；ADR-16 事实与建议分离、终结型工具立即退出与确定性预检快路径。
 - ~~公网部署~~：云服务器实例 <http://111.91.30.23:8090/>，systemd 守护 + 鉴权开启，见[生产部署与运维](#生产部署与运维)。
