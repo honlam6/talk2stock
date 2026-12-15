@@ -19,7 +19,7 @@ from ..contracts import (  # noqa: F401  （按原名再导出，向后兼容）
 )
 
 REVERSE_HINTS = {
-    "bill.create": "未审核：可作废删除；已审核：先反审核，或用红冲单冲销（reverse.py）",
+    "bill.create": "未审核：可作废删除；已审核：先反审核，或用红冲单冲销",
     "finance.create": "未审核：可删除；已审核：先反审核再删除",
     "master.create": "可以停用（toggle），不支持物理删除",
     "bill.update": "再改一次，把 diff 里的 before 值改回去",

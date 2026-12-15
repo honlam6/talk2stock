@@ -19,6 +19,7 @@
       <a href="/dashboard"><span class="csn-ico">◫</span>经营看板</a>
       <a href="/tasks"><span class="csn-ico">☑</span>任务中心</a>
       <a href="/new"><span class="csn-ico">▤</span>录单工具</a>
+      <a href="/stage" target="t2s_stage"><span class="csn-ico">✦</span>演示舞台</a>
       <a href="/settings"><span class="csn-ico">⚙</span>系统设置</a>
     </nav>
     <div class="chat-side-actions"><button class="chat-side-new" id="sideNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
@@ -30,9 +31,9 @@
   <div class="agent-shell">
   <header class="agent-header">
     <div class="agent-brand"><button class="agent-menu" id="menuBtn" title="展开导航与历史" aria-label="展开导航与历史" aria-expanded="false">☰</button><span class="agent-mark" id="brandMark" title="Talk2Stock · ERP Agent"></span><strong>ERP Agent</strong><span class="agent-presence">正在连接 ERP</span></div>
-    <div class="agent-header-actions"><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋</button><button type="button" class="header-cmd-btn" id="headerCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button><a href="/tasks" title="任务中心" aria-label="任务中心"><span class="ha-ico">☑</span><span class="ha-txt">任务</span></a><a href="/dashboard" title="经营看板" aria-label="经营看板"><span class="ha-ico">◫</span><span class="ha-txt">看板</span></a><a href="/settings" title="模型与账号设置" aria-label="模型与账号设置"><span class="ha-ico">⚙</span><span class="ha-txt">设置</span></a></div>
+    <div class="agent-header-actions"><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋</button><button type="button" class="header-cmd-btn" id="headerCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button><a href="/stage" target="t2s_stage" title="演示舞台 · 双屏实时可视化" aria-label="演示舞台"><span class="ha-ico">✦</span><span class="ha-txt">舞台</span></a><a href="/tasks" title="任务中心" aria-label="任务中心"><span class="ha-ico">☑</span><span class="ha-txt">任务</span></a><a href="/dashboard" title="经营看板" aria-label="经营看板"><span class="ha-ico">◫</span><span class="ha-txt">看板</span></a><a href="/settings" title="模型与账号设置" aria-label="模型与账号设置"><span class="ha-ico">⚙</span><span class="ha-txt">设置</span></a></div>
   </header>
-  <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div></main>
+  <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div><button type="button" class="agent-scroll-down" id="scrollDownBtn" aria-label="回到底部" title="回到底部" hidden>↓</button></main>
   <footer class="agent-dock">
     <div class="agent-composer" id="composer">
       <button class="agent-icon" id="plus" title="添加图片或表格" aria-label="添加图片或表格" aria-expanded="false">＋</button>
@@ -55,8 +56,224 @@
 const $id = id => document.getElementById(id);
 const log = $id('log'), q = $id('q'), send = $id('send');
 const KEY = 't2s_agent_v2';
-const TOOL_LABEL = {stock_query:'查询库存',low_stock:'检查库存预警',today_stats:'汇总今日经营',month_stats:'汇总本月经营',debts:'核算应收应付',account_balance:'核对账户余额',ops_summary:'统计待办单据',recent_bills:'查看近期单据',stock_value:'计算库存货值',master_count:'统计档案',search_docs:'查阅操作指引',search_history:'检索历史',query_bills:'查询单据明细',procurement_suggest:'计算补货建议',sql_query:'核对业务数据',db_schema:'核对数据结构',draft_order:'生成与校验草稿',stock_check:'校验可用库存',last_price:'参考最近成交价',habit_defaults:'参考录入习惯',party_history:'核对往来记录',submit_verdict:'整理校验结论',response_review:'检查回答',decide:'重新思考'};
-const TOOL_VERB = {stock_query:'正在查库存',low_stock:'正在看库存预警',today_stats:'正在汇总今日经营',month_stats:'正在汇总本月经营',debts:'正在核算欠款',account_balance:'正在核对资金账户余额',ops_summary:'正在统计待审核与待收付款',recent_bills:'正在查近期单据',stock_value:'正在计算库存货值',master_count:'正在统计档案',search_docs:'正在查操作指引',search_history:'正在找历史记录',query_bills:'正在查单据',procurement_suggest:'正在核对库存与销量',sql_query:'正在核对业务数据',draft_order:'正在整理并校验草稿',stock_check:'正在校验库存',last_price:'正在核对历史价格',habit_defaults:'正在参考录入习惯',party_history:'正在核对往来记录',submit_verdict:'正在整理校验结论'};
+const STAGE_CH_NAME = 'talk2stock_omni_sync';
+const stageChan = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel(STAGE_CH_NAME) : null;
+function emitStage(evt) {
+  if (!stageChan || !evt) return;
+  try {
+    const clean = (window.ActionEditorCore && ActionEditorCore.stripTokens) ? ActionEditorCore.stripTokens(evt) : evt;
+    stageChan.postMessage(Object.assign({ source: 'ask', ts: Date.now() }, clean));
+  } catch (_) {}
+}
+function openStageReplay(traceId) {
+  if (!traceId) return;
+  emitStage({ type: 'replay_trace', trace_id: traceId });
+  window.open('/stage?trace_id=' + encodeURIComponent(traceId), 't2s_stage');
+}
+const TOOL_LABEL = {
+  // 核心 & 统计
+  today_stats:'汇总今日经营', month_stats:'汇总本月经营', query_bills:'查询单据明细',
+  recent_bills:'查看近期单据', search_history:'检索历史单据', sql_query:'核对业务数据',
+  db_schema:'核对数据结构', draft_order:'起草出入库单', escalate_routing:'切换专家域',
+  // 采购 & 销售 & 零售
+  purchase_orders:'查询采购订单', draft_purchase_order:'起草采购/请购单',
+  order_fulfillment:'核对订单履约', draft_order_to_bill:'订单转出入库单',
+  procurement_suggest:'计算智能补货建议', sales_orders:'查询销售订单',
+  draft_sales_order:'起草销售/零售单', retail_summary:'汇总零售与会员',
+  // 仓储
+  stock_query:'查询库存', low_stock:'检查库存预警', stock_value:'计算库存货值',
+  stock_warning_detail:'核对安全库存上下限', stock_trace:'追溯出入库流水',
+  allocation_records:'查询调拨记录', assemble_records:'查询组装/拆卸单',
+  draft_transfer:'起草仓库调拨单', draft_assemble:'起草组装/拆卸单',
+  draft_stocktake:'起草盘点录入单',
+  // 财务
+  debts:'核算应收应付', account_balance:'核对账户余额', unpaid_bills:'查询未结清单据',
+  financial_bills:'查询财务单据', party_statement:'核对往来对账单',
+  draft_finance:'起草财务单据', draft_finance_update:'修改财务单据',
+  // 主数据
+  master_count:'统计主数据档案', master_search:'检索主数据档案',
+  draft_master_create:'起草新建档案', draft_master_update:'起草修改档案',
+  draft_master_toggle:'起草启停用档案',
+  // 报表 & 导出
+  report_inout_summary:'汇总进销存', report_profit:'核算商品毛利',
+  report_party_rank:'统计往来排行', report_official:'调用官方标准报表',
+  export_report:'导出报表文件',
+  // 流程 & 系统
+  ops_summary:'统计待办单据', bill_detail:'查询单据详情',
+  draft_bill_update:'起草修改单据', draft_bill_audit:'起草审核/反审核',
+  draft_bill_void:'起草作废单据', draft_order_close:'起草强制结案',
+  search_docs:'查阅操作指引', my_permissions:'核对账号权限',
+  system_logs:'查询系统审计日志', system_messages:'查看站内预警消息',
+  // 校验/兼容
+  stock_check:'校验可用库存', last_price:'参考最近成交价', habit_defaults:'参考录入习惯',
+  party_history:'核对往来记录', submit_verdict:'整理校验结论', response_review:'检查回答', decide:'思考规划'
+};
+const TOOL_VERB = {
+  today_stats:'正在汇总今日经营', month_stats:'正在汇总本月经营', query_bills:'正在查单据明细',
+  recent_bills:'正在查近期单据', search_history:'正在检索历史记录', sql_query:'正在核对业务数据',
+  db_schema:'正在查看数据结构', draft_order:'正在起草并校验单据', escalate_routing:'正在切换业务域重新核对',
+  purchase_orders:'正在查采购订单进度', draft_purchase_order:'正在起草采购/请购单',
+  order_fulfillment:'正在核对订单履约差额', draft_order_to_bill:'正在按订单生成出入库草稿',
+  procurement_suggest:'正在测算智能补货建议', sales_orders:'正在查销售订单',
+  draft_sales_order:'正在起草销售/零售单', retail_summary:'正在汇总零售与会员数据',
+  stock_query:'正在查实时库存', low_stock:'正在排查库存预警', stock_value:'正在计算库存总货值',
+  stock_warning_detail:'正在核对各仓安全库存上下限', stock_trace:'正在追溯商品出入库流水',
+  allocation_records:'正在查调拨记录', assemble_records:'正在查组装拆卸单',
+  draft_transfer:'正在起草调拨单', draft_assemble:'正在起草组装/拆卸单',
+  draft_stocktake:'正在起草盘点录入单',
+  debts:'正在核算应收应付欠款', account_balance:'正在核对结算账户余额', unpaid_bills:'正在查未结清应收应付',
+  financial_bills:'正在查财务单据', party_statement:'正在生成往来对账单',
+  draft_finance:'正在起草财务单据', draft_finance_update:'正在起草财务单修改',
+  master_count:'正在统计档案数量', master_search:'正在检索主数据档案',
+  draft_master_create:'正在起草新建档案', draft_master_update:'正在起草档案变更',
+  draft_master_toggle:'正在起草档案启停用',
+  report_inout_summary:'正在汇总期间进销存', report_profit:'正在核算销售毛利',
+  report_party_rank:'正在计算往来净额排行', report_official:'正在调取 ERP 标准报表',
+  export_report:'正在生成导出文件',
+  ops_summary:'正在统计待审核与待结算', bill_detail:'正在查单据完整明细',
+  draft_bill_update:'正在起草单据修改', draft_bill_audit:'正在起草审核/反审核',
+  draft_bill_void:'正在起草作废单据', draft_order_close:'正在起草订单结案',
+  search_docs:'正在查阅操作指引', my_permissions:'正在核对当前账号权限',
+  system_logs:'正在查系统审计日志', system_messages:'正在查看站内预警消息',
+  stock_check:'正在校验库存', last_price:'正在核对历史成交价', habit_defaults:'正在参考录入习惯',
+  party_history:'正在核对往来记录', submit_verdict:'正在整理校验结论'
+};
+
+/* ---- 零依赖安全 Markdown 渲染器（表格 / 标题 / 列表 / 代码 / 下载链接） ---- */
+function mdInline(s) {
+  let out = esc(s);
+  const codes = [];
+  out = out.replace(/`([^`\n]+)`/g, (_, c) => {
+    const i = codes.length;
+    codes.push('<code class="md-code">' + c + '</code>');
+    return '\x00C' + i + '\x00';
+  });
+  // Markdown 链接 [label](url)，仅放行相对路径 /api/... 或 http(s)://
+  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
+    if (!/^(\/api\/|https?:\/\/)/i.test(href)) return label;
+    const isExp = /^\/api\/(?:v2\/)?exports\//i.test(href);
+    return '<a class="' + (isExp ? 'md-download' : 'md-link') + '" href="' + href + '" target="_blank" rel="noopener noreferrer">' + (isExp ? '⬇ ' : '') + label + '</a>';
+  });
+  // 裸露的 /api/exports/ 或 /api/v2/exports/ 路径自动转为下载按钮
+  out = out.replace(/(^|[\s（(：:])(\/api\/(?:v2\/)?exports\/[^\s）),，。；;<>"]+)/g, (_, pre, href) => {
+    const fname = decodeURIComponent(href.split('/').pop() || '下载报表');
+    return pre + '<a class="md-download" href="' + href + '" target="_blank" rel="noopener noreferrer">⬇ ' + fname + '</a>';
+  });
+  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  // 仅匹配独立词组斜体，绝不误伤 ERP 商品规格里的乘号（如 3层*24包*10箱 / 1.2m*100m）
+  out = out.replace(/(^|[\s（(「【，,；;：:])\*([^\s*][^*\n]*?[^\s*])\*(?=$|[\s）)」】，,。；;：:!?！？])/g, '$1<em>$2</em>');
+  out = out.replace(/\x00C(\d+)\x00/g, (_, i) => codes[+i] || '');
+  return out;
+}
+function isTableSep(line) {
+  return /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line || '');
+}
+function parseTableAligns(line) {
+  return splitTableRow(line).map(c => {
+    const l = c.startsWith(':'), r = c.endsWith(':');
+    return l && r ? 'center' : (r ? 'right' : 'left');
+  });
+}
+function splitTableRow(line) {
+  let t = (line || '').trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|')) t = t.slice(0, -1);
+  return t.split('|').map(c => c.trim());
+}
+function renderMarkdown(raw) {
+  const src = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  if (!src) return '';
+  const blocks = [];
+  const fenced = [];
+  const text = src.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const i = fenced.length;
+    const body = code.replace(/\n$/, '');
+    fenced.push('<div class="md-pre-wrap"><button type="button" class="md-copy-btn" data-copy-code="1">复制</button><pre class="md-pre"><code>' + esc(body) + '</code></pre></div>');
+    return '\n\x00F' + i + '\x00\n';
+  });
+  const lines = text.split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fm = line.trim().match(/^\x00F(\d+)\x00$/);
+    if (fm) { blocks.push(fenced[+fm[1]] || ''); i++; continue; }
+    // 标题
+    const hm = line.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      const lvl = Math.min(4, Math.max(2, hm[1].length + 1));
+      blocks.push('<h' + lvl + ' class="md-h md-h' + hm[1].length + '">' + mdInline(hm[2].trim()) + '</h' + lvl + '>');
+      i++; continue;
+    }
+    // 分割线
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { blocks.push('<hr class="md-hr">'); i++; continue; }
+    // GFM 表格
+    if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = splitTableRow(line);
+      const aligns = parseTableAligns(lines[i + 1]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      const ths = head.map((c, ci) => '<th style="text-align:' + (aligns[ci] || 'left') + '">' + mdInline(c) + '</th>').join('');
+      const trs = rows.map(r => '<tr>' + head.map((_, ci) => {
+        const rawCell = r[ci] || '';
+        const isNum = /^[¥￥+-]?\d[\d,]*(?:\.\d+)?[%元卷箱瓶件个单次条]?$/.test(rawCell.replace(/\*\*/g, '').trim());
+        const align = aligns[ci] && aligns[ci] !== 'left' ? aligns[ci] : (isNum ? 'right' : 'left');
+        return '<td class="' + (isNum ? 'md-num' : '') + '" style="text-align:' + align + '">' + mdInline(rawCell) + '</td>';
+      }).join('') + '</tr>').join('');
+      blocks.push('<div class="md-table-wrap"><table class="md-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>');
+      continue;
+    }
+    // 无序列表
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push('<li>' + mdInline(lines[i].replace(/^\s*[-*•]\s+/, '')) + '</li>');
+        i++;
+      }
+      blocks.push('<ul class="md-list">' + items.join('') + '</ul>');
+      continue;
+    }
+    // 有序列表
+    if (/^\s*\d+[.、]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.、]\s+/.test(lines[i])) {
+        items.push('<li>' + mdInline(lines[i].replace(/^\s*\d+[.、]\s+/, '')) + '</li>');
+        i++;
+      }
+      blocks.push('<ol class="md-list">' + items.join('') + '</ol>');
+      continue;
+    }
+    // 引用块
+    if (/^\s*>\s?/.test(line)) {
+      const qLines = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        qLines.push(mdInline(lines[i].replace(/^\s*>\s?/, '')));
+        i++;
+      }
+      blocks.push('<blockquote class="md-quote">' + qLines.join('<br>') + '</blockquote>');
+      continue;
+    }
+    // 普通段落
+    const pLines = [];
+    while (i < lines.length && lines[i].trim()
+      && !/^(#{1,4})\s+/.test(lines[i])
+      && !/^\s*([-*_])\1{2,}\s*$/.test(lines[i])
+      && !/^\s*[-*•]\s+/.test(lines[i])
+      && !/^\s*\d+[.、]\s+/.test(lines[i])
+      && !/^\s*>\s?/.test(lines[i])
+      && !/^\x00F\d+\x00$/.test(lines[i].trim())
+      && !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
+      pLines.push(mdInline(lines[i]));
+      i++;
+    }
+    blocks.push('<p class="md-p">' + pLines.join('<br>') + '</p>');
+  }
+  return blocks.join('');
+}
 
 /* ---- 像素头像：40×40 手绘 rect，整数倍缩放（聊天 40px / 欢迎页 160px） ---- */
 const AV_IMG = { agent: '/avatars/agent-cat-v3.jpg', user: '/avatars/user-bear-v2.jpg' };
@@ -123,7 +340,7 @@ function leanTurns() {
   return turns.slice(-30).map(t => {
     if (t.kind === 'user') { const o = {kind: 'user', text: t.text}; if (t.files) o.files = t.files.map(f => ({name: f.name, type: f.type || ''})); return o; }
     const o = {kind: 'answer', answer: t.answer, steps: t.steps || []};
-    ['error', 'tokens', 'elapsed', 'route', 'grounded'].forEach(k => { if (t[k] != null) o[k] = t[k]; });
+    ['error', 'tokens', 'elapsed', 'route', 'grounded', 'trace_id'].forEach(k => { if (t[k] != null) o[k] = t[k]; });
     if (t.meta && t.meta.model) o.meta = {model: t.meta.model};
     o.drafts = (t.drafts || []).map(p => ({batch_id: p.batch_id, raw_text: p.raw_text, meta: p.meta,
       bills: (p.bills || []).map(b => ({draft: b.draft, preview: b.preview, attach: b.attach || []})),
@@ -153,7 +370,7 @@ async function openConv(id) {
   try {
     const r = await api('/api/conversations?id=' + encodeURIComponent(id));
     if (!r.ok || !r.item) throw new Error(r.message || '会话读取失败');
-    currentId = id; turns = r.item.turns || []; activeDraft = null;
+    currentId = id; turns = r.item.turns || []; activeDraft = null; activeActions = [];
     $id('draftState').textContent = '草稿确认后写入';
     renderHistory(); renderSide(); ctxNote(); closeSide();
     try { sessionStorage.removeItem(KEY); } catch (_) {}
@@ -216,14 +433,22 @@ function restore() {
   }
 }
 function node(cls, text) { const d = document.createElement('div'); d.className = cls; if (text != null) d.textContent = text; return d; }
-function scrollEnd(smooth = true) { $id('main').scrollTo({top:$id('main').scrollHeight,behavior:smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth':'auto'}); }
+let scrollRaf = 0;
+function scrollEnd(smooth = true) {
+  if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    const m = $id('main');
+    if (m) m.scrollTo({top:m.scrollHeight,behavior:smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth':'auto'});
+  });
+}
 const CAPS = [
-  {ico:'◔', t:'经营体检', d:'采销差额、账户余额与待办汇总', q:'帮我做一次今日与本月经营体检：汇总采销差额、各结算账户实时余额，以及待审核和待收付款单据情况'},
-  {ico:'↻', t:'智能补货', d:'预警排查 + 30天销量测算货值', q:'排查低于安全库存和负库存的商品，结合近30天销量计算建议采购量，并汇总当前库存总货值'},
-  {ico:'✦', t:'多单起草', d:'一句话拆单 + 核价验库存', q:'向佛山广塑原膜材料有限公司采购 BOPP 透明印刷膜 25μm 10卷（按上次进价）；同时卖给顺德美的配套包装厂 PE 家电蓝色保护膜 50μm 2箱单价756元，帮我核价验库存并生成草稿'},
-  {ico:'¥', t:'账款风控', d:'应收应付排行与待结算单据', q:'核算目前谁欠我钱、我欠谁钱，按金额列出重点往来欠款，并说明有多少张待收款和待付款单据'},
-  {ico:'▦', t:'经营排行', d:'SQL 取证 + 扣除退货净额排名', q:'统计本月采购额和销售额前5的往来单位与畅销商品，扣除退货后按净额排名'},
-  {ico:'▤', t:'往来对账', d:'指定单位全量单据与退货净额', q:'查询佛山广塑原膜材料有限公司的全部采购与退货单据，核对总单数、退货金额和净采购额，并列出最近几笔明细'},
+  {ico:'◔', t:'经营体检', d:'今日与本月采销、余额与待办', q:'帮我做一次今日与本月经营体检：汇总采销净额、各结算账户实时余额，以及待审核和待收付款单据情况', send:true},
+  {ico:'▦', t:'毛利与导出', d:'商品毛利排行 + 一键导出 Excel', q:'统计本月各商品的销售收入、参考成本和毛利排行，并帮我导出成 Excel 报表文件', send:true},
+  {ico:'✦', t:'多单起草', d:'一句话拆单核价 · 可修改后发送', q:'向美宜佳商贸采购可口可乐 500ml 20瓶（按上次进价）；同时卖给永辉超市农夫山泉 550ml 10瓶单价2元，帮我核价验库存并生成草稿', send:false},
+  {ico:'⚡', t:'审核与改单', d:'查待审单据 · 起草审核或修改', q:'查一下最近未审核的出入库单和财务单有哪些，列出单号、往来单位和金额，我挑单据让你起草审核或修改', send:true},
+  {ico:'¥', t:'账款与收付', d:'应收应付排行与未结清核销明细', q:'核算目前谁欠我钱、我欠谁钱，列出重点往来欠款排行和未结清的应收应付单据明细', send:true},
+  {ico:'↻', t:'预警与补货', d:'安全库存排查 + 30天销量补货', q:'排查低于安全库存和负库存的商品，结合近30天销量计算建议补货量，并汇总当前库存总货值', send:true},
 ];
 let prefillTimer = null;
 function prefillInput(text, triggerEl) {
@@ -254,18 +479,18 @@ function welcome() {
     + '<span class="am-ring" aria-hidden="true"></span>'
     + '<span class="am-portrait" id="heroAgent" role="img" aria-label="Talk2Stock ERP Agent">' + avatarHTML('agent') + '</span>'
     + '</div>'
-    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · ERP Agent</span>'
+    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · Omni ERP Agent v6</span>'
     + '<h1>今天，先处理哪件事？</h1>'
-    + '<p class="am-lede">多步取证核对真实账本 · 一句话拆单核价 · 写库前人工确认</p>'
+    + '<p class="am-lede">54 工具多域协同 · 报表分析一键导出 · 14 类草稿可视化编辑与分级确认</p>'
     + '</div>'
-    + '<div class="agent-cap-grid">' + CAPS.map(c =>
-      '<button type="button" data-q="' + esc(c.q) + '">'
-      + '<span class="cap-top"><span class="cap-ico">' + c.ico + '</span><b>' + c.t + '</b><span class="cap-fill">填入 ↵</span></span>'
+    + '<div class="agent-cap-grid">' + CAPS.map((c, idx) =>
+      '<button type="button" data-q="' + esc(c.q) + '" data-send="' + (c.send ? '1' : '0') + '" style="--cap-i:' + idx + '">'
+      + '<span class="cap-top"><span class="cap-ico">' + c.ico + '</span><b>' + c.t + '</b><span class="cap-fill">' + (c.send ? '直达 →' : '填入可改') + '</span></span>'
       + '<small>' + c.d + '</small></button>').join('') + '</div>'
     + '<div class="agent-cap-foot">'
     + '<button type="button" class="cap-util" id="welcomeUpload">▧ 拍单据 / 传文件</button>'
     + '<button type="button" class="cap-util" id="welcomeImport">▦ Excel / CSV 批量导入</button>'
-    + '<span class="agent-cap-note">点击卡片预填到输入框，修改后再发送</span>'
+    + '<span class="agent-cap-note">点查询卡直接执行，点起草卡预填后可自由修改</span>'
     + '</div></section>';
   const wu = $id('welcomeUpload'), wi = $id('welcomeImport');
   if (wu) wu.onclick = () => $id('imageFile').click();
@@ -298,7 +523,7 @@ function editTurn(i) {
   if (!t || t.kind !== 'user') return;
   q.value = t.text || '';
   turns = turns.slice(0, i);
-  activeDraft = null;
+  activeDraft = null; activeActions = [];
   $id('draftState').textContent = '草稿确认后写入';
   renderHistory(); ctxNote(); resizeInput(); q.focus({preventScroll:true});
   persist();
@@ -318,26 +543,37 @@ async function copyText(text, btn) {
 function argBrief(s) {
   const a = (s && s.args) || {};
   const out = [];
-  ['biz','party','name','qty','unit','depot','keyword','text','days','limit'].forEach(k => {
+  ['number','biz','sub_type','entity','party','name','qty','unit','depot','report_type','status','keyword','text','days','limit'].forEach(k => {
     const v = a[k];
     if (v == null || v === '') return;
     out.push(String(v));
   });
-  return out.slice(0, 3).join(' · ').slice(0, 44);
+  return out.slice(0, 3).join(' · ').slice(0, 48);
 }
 function fmtTok(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
 function runMeta(t) {
   const parts = [];
+  if (t.elapsed) parts.push(t.elapsed + 's');
+  if (t.steps && t.steps.length) parts.push(t.steps.length + ' 步');
+  return parts.join(' · ');
+}
+function runMetaTitle(t) {
+  const parts = [];
+  const modeMap = {dag: '多域协同', revision: '草稿续改', single: '单域直达'};
+  if (t.meta && t.meta.mode && modeMap[t.meta.mode]) parts.push(modeMap[t.meta.mode]);
   const model = ((t.meta && t.meta.model) || '').split('/').pop();
   if (model) parts.push(model);
-  if (t.steps && t.steps.length) parts.push(t.steps.length + ' 步');
-  if (t.elapsed) parts.push(t.elapsed + 's');
   const tk = t.tokens ? (Number(t.tokens.prompt || 0) + Number(t.tokens.completion || 0)) : 0;
-  if (tk) parts.push(fmtTok(tk) + ' tok');
+  if (tk) parts.push(fmtTok(tk) + ' tokens');
   return parts.join(' · ');
 }
 function isStepErr(s) {
   return Boolean(s && (s.ok === false || (s.observation && typeof s.observation === 'object' && s.observation.error)));
+}
+function stepObsPreview(obs) {
+  if (obs == null) return '';
+  if (typeof obs === 'string') return obs.slice(0, 2000);
+  try { return JSON.stringify(obs, null, 2).slice(0, 2400); } catch (_) { return String(obs).slice(0, 1200); }
 }
 function stepView(s, idx) {
   const detail = document.createElement('details');
@@ -346,16 +582,17 @@ function stepView(s, idx) {
   const label = TOOL_LABEL[s.tool] || s.tool || (s.correction ? '自我校验' : (err ? '未完成' : '思考'));
   const brief = argBrief(s);
   const summary = document.createElement('summary');
-  summary.innerHTML = '<span class="agent-step-idx">' + (idx != null ? idx : '') + '</span>'
+  summary.innerHTML = '<span class="agent-step-idx">' + (idx != null ? idx : '·') + '</span>'
     + '<span class="agent-step-dot"></span><span class="agent-step-name">' + esc(label) + '</span>'
-    + (brief ? '<em class="agent-step-args">' + esc(brief) + '</em>' : '')
+    + (brief ? '<em class="agent-step-args" title="' + esc(brief) + '">' + esc(brief) + '</em>' : '')
     + (s.latency_ms ? '<time>' + s.latency_ms + 'ms</time>' : '')
-    + '<span class="agent-step-caret">⌄</span>';
+    + '<span class="agent-step-caret" aria-hidden="true">⌄</span>';
   const body = node('agent-step-body');
   if (s.correction) body.appendChild(node('agent-thought', '自我校验：回答里出现观察之外的数字，已拦截并让模型按证据重答。'));
   if (s.thought) body.appendChild(node('agent-thought', '判断：' + s.thought));
+  if (s.note) body.appendChild(node('agent-thought', '说明：' + s.note));
   const obs = s.observation && typeof s.observation === 'object' ? (s.observation.error || s.observation) : s.observation;
-  if (obs != null) { const pre = document.createElement('pre'); pre.textContent = (typeof obs === 'string' ? obs : JSON.stringify(obs, null, 2)).slice(0,3000); body.appendChild(pre); }
+  if (obs != null) { const pre = document.createElement('pre'); pre.textContent = stepObsPreview(obs); body.appendChild(pre); }
   else if (s.error) body.appendChild(node('agent-thought', String(s.error)));
   detail.append(summary,body); return detail;
 }
@@ -392,60 +629,120 @@ function retryTurn(t) {
   save(); persist(); renderHistory();
   retryAsk(user);
 }
-function answerView(t) {
-  const row = node('agent-turn agent-turn-ai');
+function clarificationCardView(clars) {
+  const wrap = node('agent-draft-card agent-clarify-card');
+  const head = node('agent-draft-head');
+  head.innerHTML = '<span class="agent-draft-icon">?</span><strong>需要补充信息</strong><span>' + clars.length + ' 项待确认</span>';
+  wrap.appendChild(head);
+  clars.forEach(c => {
+    const box = node('agent-clarify-item');
+    if (c.question) box.appendChild(node('agent-clarify-q', c.question));
+    const fields = (c.missing_fields || []).map(f => (f && typeof f === 'object') ? (f.label || f.field || '') : String(f || '')).filter(Boolean);
+    if (fields.length) box.appendChild(node('agent-clarify-fields', '待补充字段：' + fields.join('、')));
+    const cands = c.candidates || [];
+    if (cands.length) {
+      const row = node('agent-clarify-chips');
+      cands.slice(0, 8).forEach(cand => {
+        const label = typeof cand === 'string' ? cand : (cand.label || cand.name || cand.number || JSON.stringify(cand));
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'ae-btn ae-btn-chip'; btn.textContent = label;
+        btn.onclick = () => prefillInput(label, btn);
+        row.appendChild(btn);
+      });
+      box.appendChild(row);
+    }
+    const suggs = c.suggestions || [];
+    if (suggs.length) {
+      const row = node('agent-clarify-chips');
+      suggs.slice(0, 6).forEach(sg => {
+        const val = sg.value !== undefined ? sg.value : sg.suggested;
+        const txt = (sg.label || sg.field || '参考') + '：' + val + (sg.reason ? '（' + sg.reason + '）' : '');
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'ae-btn ae-btn-chip'; btn.textContent = '采用 ' + txt;
+        btn.onclick = () => prefillInput(String(val), btn);
+        row.appendChild(btn);
+      });
+      box.appendChild(row);
+    }
+    wrap.appendChild(box);
+  });
+  return wrap;
+}
+function buildTraceEl(t, allSteps) {
+  const trace = document.createElement('details');
+  trace.className = 'agent-trace';
+  const bad = allSteps.filter(s => isStepErr(s)).length;
+  trace.open = !!(t.error && bad);
+  const summary = document.createElement('summary');
+  const fixed = allSteps.filter(s => s.correction).length;
+  summary.innerHTML = '<span class="agent-trace-icon">✦</span><span class="agent-trace-label">已核对 ' + allSteps.length + ' 步'
+    + (bad ? '（' + bad + ' 步异常）' : '') + (fixed ? '（自检 ' + fixed + ' 次）' : '')
+    + (t.elapsed ? ' · ' + t.elapsed + 's' : '') + '</span><span class="agent-trace-more" aria-hidden="true"></span>';
+  trace.appendChild(summary);
+  const box = node('agent-trace-list');
+  if (t.plan && Array.isArray(t.plan.steps) && t.plan.steps.length && (!t.need_plan_confirm || t.plan_executed)) {
+    const pnote = node('agent-trace-plan');
+    pnote.innerHTML = '<span>协同路线：</span>' + t.plan.steps.map(s => esc(s.agent || s.domain || '')).join(' → ');
+    box.appendChild(pnote);
+  }
+  allSteps.forEach((s, i) => box.appendChild(stepView(s, i + 1)));
+  trace.appendChild(box);
+  return trace;
+}
+function answerView(t, _idx, isFresh) {
+  const row = node('agent-turn agent-turn-ai' + (isFresh ? ' is-fresh' : ''));
   const body = node('agent-answer'); if (t.error) body.classList.add('agent-error');
-  body.appendChild(node('agent-answer-text',t.answer || t.message || '这次没有完成，请换个说法再试。'));
+  const allSteps = t.steps || [];
+  if (!t.error && allSteps.length) {
+    body.appendChild(buildTraceEl(t, allSteps));
+  }
+  const ansText = t.answer || t.message || '这次没有完成，请换个说法再试。';
+  const ansEl = node('agent-answer-text');
+  if (t.error) ansEl.textContent = ansText;
+  else { ansEl.classList.add('is-md'); ansEl.innerHTML = renderMarkdown(ansText); }
+  body.appendChild(ansEl);
   if (t.error) {
     const retry = document.createElement('button');
     retry.type = 'button'; retry.className = 'agent-retry'; retry.textContent = '↻ 重试';
     retry.setAttribute('aria-label', '重试这次提问');
     retry.onclick = () => retryTurn(t);
     body.appendChild(retry);
+    if (allSteps.length) body.appendChild(buildTraceEl(t, allSteps));
   }
-  if (t.plan && Array.isArray(t.plan.steps) && t.plan.steps.length) {
-    if (t.need_plan_confirm && !t.plan_executed) {
-      body.appendChild(planEditorView(t));
-    } else {
-      const pbox = node('agent-sugg-note');
-      const title = '📋 跨域执行计划（' + (t.plan.domains || []).join(' → ') + '）：';
-      const items = t.plan.steps.map(s => '[' + s.step + '] ' + esc(s.agent || s.domain) + '：' + esc(s.goal || '')).join('<br>');
-      pbox.innerHTML = '<strong>' + esc(title) + '</strong><br>' + items;
-      body.appendChild(pbox);
-    }
+  if (t.warnings && t.warnings.length) {
+    body.appendChild(node('agent-risk-note', '⚠ ' + t.warnings.join('；')));
   }
-  const allSteps = t.steps || [];
-  if (allSteps.length) {
-    const trace = document.createElement('details');
-    trace.className = 'agent-trace';
-    trace.open = true;   // 过程就是产品：默认展开，可收起
-    const summary = document.createElement('summary');
-    const bad = allSteps.filter(s => isStepErr(s)).length;
-    const fixed = allSteps.filter(s => s.correction).length;
-    summary.innerHTML = '<span class="agent-trace-icon">⚙</span><span>执行过程 · ' + allSteps.length + ' 步'
-      + (bad ? '（' + bad + ' 步被纠正）' : '') + (fixed ? '（自检拦截 ' + fixed + ' 次）' : '')
-      + (t.elapsed ? ' · ' + t.elapsed + 's' : '') + '</span><span class="agent-trace-more" aria-hidden="true"></span>';
-    trace.appendChild(summary);
-    const box = node('agent-trace-list'); allSteps.forEach((s, i) => box.appendChild(stepView(s, i + 1))); trace.appendChild(box);
-    body.appendChild(trace);
+  if (t.plan && Array.isArray(t.plan.steps) && t.plan.steps.length && t.need_plan_confirm && !t.plan_executed) {
+    body.appendChild(planEditorView(t));
   }
-  (t.drafts || []).forEach(p => body.appendChild(draftView(p,t)));
+  const draftsList = t.drafts || [];
   const acts = t.actions || [];
-  if (acts.length) {
-    const isV6 = a => { const d = (a && a.action_draft) || a || {}; return !!d.kind && ActionEditorCore.ACTION_KINDS.indexOf(d.kind) >= 0; };
-    const v6 = acts.filter(isV6);
-    if (v6.length) body.appendChild(actionWorkspaceView(v6, t));
-    acts.filter(a => !isV6(a)).forEach(a => body.appendChild(actionCardView(a, t)));
+  if (draftsList.length || acts.length) {
+    body.appendChild(unifiedConfirmView(draftsList, acts, t));
+  } else if (t.clarifications && t.clarifications.length) {
+    body.appendChild(clarificationCardView(t.clarifications));
   }
   const tools = node('agent-msg-tools');
   const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'agent-msg-act'; cp.textContent = '复制';
   cp.onclick = () => copyText(t.answer || '', cp);
   tools.appendChild(cp);
+  if (t.trace_id) {
+    const rp = document.createElement('button');
+    rp.type = 'button'; rp.className = 'agent-msg-act'; rp.textContent = '✦ 回放流程';
+    rp.title = '在演示舞台按电影节奏回放本轮真实执行轨迹';
+    rp.onclick = () => openStageReplay(t.trace_id);
+    tools.appendChild(rp);
+  }
   if (t.grounded === true && allSteps.some(s => s.tool && s.ok)) {
-    tools.appendChild(node('agent-grounded-badge', '✓ 数字已核对'));
+    tools.appendChild(node('agent-grounded-badge', '✓ 数据已核对'));
   }
   const meta = runMeta(t);
-  if (meta) tools.appendChild(node('agent-run-meta', meta));
+  if (meta) {
+    const mEl = node('agent-run-meta', meta);
+    const mt = runMetaTitle(t);
+    if (mt) mEl.title = mt;
+    tools.appendChild(mEl);
+  }
   body.appendChild(tools);
   row.append(avatarEl('agent'), body);
   log.appendChild(row); return row;
@@ -644,9 +941,11 @@ function actionCardView(payload, turn) {
 function draftSummary(payload) {
   return (payload.bills || []).map(b => { const d = b.draft || {}, p = b.preview || {}; return {biz:(BIZ[d.biz] || {}).label || d.biz || '业务草稿',party:d.party || '待补往来单位',depot:d.depot || (p.depot || {}).name || '',oper_time:d.oper_time || p.oper_time || '',pay_amount:d.pay_amount ?? null,remark:d.remark || '',to_create:p.to_create || [],total:p.total || 0,items:d.items || [],attachments:(b.attach || payload.attachments || []).map(a => a.name || a).filter(Boolean),warnings:p.warnings || [],errors:p.errors || []}; });
 }
-function draftView(payload,parent) {
-  const wrap = node('agent-draft-card'), bills = payload.bills || [];
-  const head = node('agent-draft-head'); head.innerHTML = '<span class="agent-draft-icon">▤</span><strong>单据草稿</strong><span>' + bills.length + ' 张</span>'; wrap.appendChild(head);
+function draftView(payload, parent, embedded) {
+  const wrap = embedded ? node('agent-unified-sec agent-draft-sec') : node('agent-draft-card'), bills = payload.bills || [];
+  if (!embedded) {
+    const head = node('agent-draft-head'); head.innerHTML = '<span class="agent-draft-icon">▤</span><strong>待确认草稿</strong><span>' + bills.length + ' 张</span>'; wrap.appendChild(head);
+  }
   bills.forEach(b => { const d = b.draft || {}, p = b.preview || {}, row = node('agent-draft-row'); const items = (d.items || []).map(i => esc(i.name || '待补商品') + ' × ' + esc(i.qty) + esc(i.unit || '')).join(' · '); const dtime = (d.oper_time || p.oper_time || '').slice(0, 16); const dep = d.depot || (p.depot || {}).name || ''; const metaBits = [dtime ? '日期：' + dtime : '', dep ? '仓库：' + dep : '', (d.pay_amount !== null && d.pay_amount !== undefined && d.pay_amount !== '') ? ('实付/收 ￥' + money(d.pay_amount)) : '', ((p.to_create || []).length ? ('含 ' + p.to_create.length + ' 项待新建') : '')].filter(Boolean); const files = (b.attach || payload.attachments || []).map(a => esc(a.name || a)).join('、'); row.innerHTML = '<div><b>' + esc((BIZ[d.biz] || {}).label || '业务单据') + '</b><span>' + esc(d.party || '待补往来单位') + '</span><small>' + items + '</small>' + (metaBits.length ? '<small class="agent-draft-meta">' + esc(metaBits.join(' · ')) + '</small>' : '') + (files ? '<small class="agent-draft-file">▧ ' + files + '</small>' : '') + '</div><strong>￥' + money(p.total || 0) + '</strong>'; wrap.appendChild(row); });
   const ck = payload.check || {};
   const suggs = ck.patches_suggested || [];
@@ -733,12 +1032,16 @@ function enterChat(user) {
   popAvatar(av);
 }
 function workingView() {
-  const row = node('agent-turn agent-turn-ai agent-turn-thinking');
+  const row = node('agent-turn agent-turn-ai agent-turn-thinking is-fresh');
   const body = node('agent-answer agent-working');
+  const card = node('agent-working-card');
+  card.appendChild(node('agent-shimmer-bar'));
   const live = node('agent-working-line');
   live.innerHTML = '<span class="agent-thinking"></span><span class="agent-live-text">正在理解你的需求</span><span class="agent-live-step"></span><time class="agent-live-time">0s</time>';
-  body.appendChild(live);
-  const trace = node('agent-live-steps'); body.appendChild(trace);
+  card.appendChild(live);
+  const planBox = node('agent-live-plan'); planBox.hidden = true; card.appendChild(planBox);
+  const pills = node('agent-live-pills'); card.appendChild(pills);
+  body.appendChild(card);
   row.append(avatarEl('agent'), body);
   log.appendChild(row);
   const from = heroRect; heroRect = null;
@@ -748,17 +1051,34 @@ function workingView() {
   const tick = setInterval(() => {
     const el = row.querySelector('.agent-live-time');
     if (el) el.textContent = Math.round((Date.now() - started) / 1000) + 's';
-  }, 450);
-  return {article:row,live,trace,steps:[],started,tick,stepNo:0};
+  }, 400);
+  return {article:row,live,planBox,pills,steps:[],started,tick,stepNo:0};
+}
+function setLivePlan(plan) {
+  if (!currentBubble || !currentBubble.planBox || !plan || !Array.isArray(plan.steps) || !plan.steps.length) return;
+  currentBubble.planBox.hidden = false;
+  currentBubble.planBox.innerHTML = '<div class="agent-live-plan-title">协同路径</div>'
+    + '<div class="agent-live-plan-flow">' + plan.steps.map(s => '<span class="agent-live-plan-node">' + esc(s.agent || s.domain || '') + '</span>').join('<i aria-hidden="true">→</i>') + '</div>';
+  scrollEnd();
 }
 function setLive(text, step) {
   if (!currentBubble) return;
   const el = currentBubble.live.querySelector('.agent-live-text');
-  if (el) el.textContent = text;
+  if (el) { el.textContent = text; el.title = text; }
   const st = currentBubble.live.querySelector('.agent-live-step');
   if (st) st.textContent = step ? '第 ' + step + ' 步' : '';
 }
-function eventStep(s) { if (!s.tool && !s.correction) return; currentBubble.steps.push(s); const v = stepView(s); v.open = s.ok === false; currentBubble.trace.appendChild(v); scrollEnd(); }
+function eventStep(s) {
+  if (!currentBubble || (!s.tool && !s.correction && !s.note)) return;
+  currentBubble.steps.push(s);
+  const err = isStepErr(s);
+  const label = TOOL_LABEL[s.tool] || s.tool || (s.correction ? '自我校验' : (s.note ? '说明' : '思考'));
+  const pill = node('agent-live-pill' + (err ? ' is-error' : ''));
+  pill.innerHTML = '<i aria-hidden="true">' + (err ? '!' : '✓') + '</i><span>' + esc(label) + '</span>'
+    + (s.latency_ms ? '<time>' + s.latency_ms + 'ms</time>' : '');
+  currentBubble.pills.appendChild(pill);
+  scrollEnd();
+}
 /* ---------- v6 多草稿工作区（ActionSlot）与零信任透传 ---------- */
 let activeActions = [];
 function slotsFromActions(actList) {
@@ -766,7 +1086,9 @@ function slotsFromActions(actList) {
     var d = (a && a.action_draft) || a || {};
     return {slot_index: i, kind: d.kind || '', domain: d.domain || '',
             status: (a && a.status) || (a && a.committed ? 'committed' : 'draft'),
-            action_draft: d, clarification: (a && a.clarification) || null,
+            action_draft: d,
+            confirm_token: (a && a.confirm_token) || '',
+            clarification: (a && a.clarification) || null,
             partial_failures: (a && a.partial_failures) || []};
   });
 }
@@ -788,11 +1110,31 @@ function syncActiveActions(slots) {
             partial_failures: s.partial_failures || []};
   });
 }
-function actionWorkspaceView(actList, turn) {
-  const wrap = node('agent-draft-card');
+function unifiedConfirmView(draftsList, acts, turn) {
+  const totalBills = draftsList.reduce((n, p) => n + ((p && p.bills && p.bills.length) || 0), 0);
+  const totalCount = totalBills + acts.length;
+  const wrap = node('agent-draft-card agent-unified-card');
   const head = node('agent-draft-head');
-  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>待确认操作</strong><span>' + actList.length + ' 个草稿 · 可逐项编辑</span>';
+  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>待确认草稿</strong><span>共 ' + totalCount + ' 项 · 核对后写入 ERP</span>';
   wrap.appendChild(head);
+  const inner = node('agent-unified-body');
+  if (acts.length) {
+    const isV6 = a => { const d = (a && a.action_draft) || a || {}; return !!d.kind && ActionEditorCore.ACTION_KINDS.indexOf(d.kind) >= 0; };
+    const v6 = acts.filter(isV6);
+    if (v6.length) inner.appendChild(actionWorkspaceView(v6, turn, true));
+    acts.filter(a => !isV6(a)).forEach(a => inner.appendChild(actionCardView(a, turn, true)));
+  }
+  draftsList.forEach(p => inner.appendChild(draftView(p, turn, true)));
+  wrap.appendChild(inner);
+  return wrap;
+}
+function actionWorkspaceView(actList, turn, embedded) {
+  const wrap = embedded ? node('agent-unified-sec') : node('agent-draft-card');
+  if (!embedded) {
+    const head = node('agent-draft-head');
+    head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>待确认草稿</strong><span>' + actList.length + ' 项 · 可直接编辑</span>';
+    wrap.appendChild(head);
+  }
   const host = document.createElement('div');
   host.className = 'ae-host';
   wrap.appendChild(host);
@@ -818,7 +1160,7 @@ function actionWorkspaceView(actList, turn) {
     syncActiveActions(ed.store.slots());
     if (turn) {
       turn.actions = ed.store.slots().map(function (sl) {
-        return {action_draft: sl.action_draft, confirm_token: '', status: sl.status,
+        return {action_draft: sl.action_draft, confirm_token: sl.confirm_token || '', status: sl.status,
                 clarification: sl.clarification, partial_failures: sl.partial_failures,
                 committed: sl.status === 'committed'};
       });
@@ -829,17 +1171,19 @@ function actionWorkspaceView(actList, turn) {
   return wrap;
 }
 function compactPayload(p) { return {batch_id:p.batch_id || '',raw_text:p.raw_text || '',meta:p.meta || {},bills:(p.bills || []).map(b => ({draft:b.draft,preview:b.preview,confirm_token:b.confirm_token,attach:b.attach || []})),check:p.check ? {patches_suggested:p.check.patches_suggested || [],patches_applied:p.check.patches_applied || [],risks:p.check.risks || ''} : null,attachments:p.attachments || [],clarify:p.clarify || null}; }
-function finishWorking(r,drafts,actions,plan,sourceText) {
+function finishWorking(r,drafts,actions,plan,sourceText,clarifications) {
   if (!r || r.ok === false) throw new Error((r && r.message) || '这次请求没有完成');
   const elapsed = currentBubble ? Math.max(0.1, Math.round((Date.now() - currentBubble.started) / 100) / 10) : null;
   if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
   const actList = (actions && actions.length) ? actions : (r.actions || []);
+  const clarList = (r.clarifications && r.clarifications.length) ? r.clarifications : (clarifications || []);
   const planObj = plan || r.plan || null;
   syncActiveActions((r.action_slots && r.action_slots.length) ? r.action_slots : slotsFromActions(actList));
-  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model} : undefined,drafts:drafts.map(compactPayload),actions:actList,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
-  turns.push(t); save(); persist(); const next = answerView(t); currentBubble.article.replaceWith(next); currentBubble = null;
+  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,trace_id:r.trace_id || '',steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model,mode:r.meta.mode} : undefined,drafts:drafts.map(compactPayload),actions:actList,action_slots:r.action_slots || undefined,clarifications:clarList.length ? clarList : undefined,warnings:(r.warnings && r.warnings.length) ? r.warnings : undefined,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
+  turns.push(t); save(); persist(); const next = answerView(t, turns.length - 1, true); currentBubble.article.replaceWith(next); currentBubble = null;
   const last = drafts[drafts.length - 1];
   if (last) { activeDraft = last; const missing = last.clarify && last.clarify.question; $id('draftState').textContent = missing || '可继续用自然语言修改这张草稿'; if (missing) toast(missing,'warn'); else toast('草稿已生成，点卡片核对','ok'); }
+  else if (actList.length) { $id('draftState').textContent = '已生成 ' + actList.length + ' 项待确认操作 · 可直接编辑或口述修改'; }
   scrollEnd();
 }
 function currentDraftPayload() {
@@ -849,7 +1193,18 @@ function currentDraftPayload() {
 function historyPayload() {
   const recent = turns.slice(-10).map(t => {
     if (t.kind === 'user') return {role:'user',content:t.text};
-    if (t.kind === 'answer') { let content = t.answer || ''; (t.drafts || []).forEach(p => { content += '\n草稿：' + JSON.stringify(draftSummary(p)); }); return {role:'assistant',content}; }
+    if (t.kind === 'answer') {
+      let content = t.answer || '';
+      (t.drafts || []).forEach(p => { content += '\n草稿：' + JSON.stringify(draftSummary(p)); });
+      if (t.actions && t.actions.length) {
+        const aSum = t.actions.map(a => {
+          const d = (a && a.action_draft) || a || {};
+          return (d.title || d.kind || '操作') + '：' + (d.summary || '') + (a && a.committed ? '（已写入）' : '（待确认）');
+        }).join('；');
+        content += '\n操作草稿：' + aSum;
+      }
+      return {role:'assistant',content};
+    }
     return null;
   }).filter(Boolean);
   if (activeDraft && activeDraft.bills && activeDraft.bills.length) recent.push({role:'assistant',content:'当前待修改草稿（尚未写入）：' + JSON.stringify(draftSummary(activeDraft)) + '。用户说「改成」「换仓库」等默认指这张草稿，不要把它当成修改 ERP 已有单据。'});
@@ -862,6 +1217,7 @@ async function doAskWithFiles(text) {
   const files = pendingImages.slice();
   const user = {kind:'user',text:text || '请识别这些附件并生成草稿',files:files.map(p => ({name:p.name,type:p.file.type || p.file.name.split('.').pop()})),images:files.filter(p => p.isImage && p.dataUrl).map(p => p.dataUrl)};
   turns.push(user); save(); persist();
+  emitStage({ type: 'user_input', text: user.text });
   enterChat(user);
   pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true);
   currentBubble = workingView();
@@ -880,6 +1236,7 @@ async function doAskWithFiles(text) {
     try { r = JSON.parse(txt); } catch (_) { throw new Error('服务返回异常：' + txt.slice(0,120)); }
     if (resp.status === 401) { if (typeof askLogin === 'function') await askLogin(); throw new Error('登录已过期，请登录后重试'); }
     if (!r.ok) throw new Error(r.message || '附件处理失败');
+    emitStage({ type: 'done', result: r });
     finishWorking(r, r.drafts || []);
   } catch (e) {
     if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
@@ -897,9 +1254,9 @@ async function doAsk(text, planOverride) {
   if (!text) return;
   const user = {kind:'user',text:planOverride ? ('确认执行计划：' + text) : (text || '识别这张单据')};
   if (pendingImages.length) { user.images = pendingImages.map(p => p.dataUrl).filter(Boolean); user.imageCount = pendingImages.length; }
-  turns.push(user); save(); persist(); enterChat(user);
+  turns.push(user); save(); persist(); emitStage({ type: 'user_input', text: user.text }); enterChat(user);
   const images = pendingImages.map(p => p.dataUrl).filter(Boolean); pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true); currentBubble = workingView();
-  controller = new AbortController(); let gotAny = false, completed = false; const drafts = [], actions = []; let activePlan = null;
+  controller = new AbortController(); let gotAny = false, completed = false; const drafts = [], actions = [], clarifications = []; let activePlan = null;
   const timer = () => { clearTimeout(watchdog); watchdog = setTimeout(() => controller && controller.abort(),120000); }; timer();
   try {
     const headers = {'Content-Type':'application/json'}, pass = localStorage.getItem('t2s_pass'); if (pass) headers['X-T2S-Pass'] = pass;
@@ -920,14 +1277,16 @@ async function doAsk(text, planOverride) {
       const read = await reader.read(); timer(); if (read.done) break; buffer += decoder.decode(read.value,{stream:true}); let idx;
       while ((idx = buffer.indexOf('\n\n')) >= 0) {
         const chunk = buffer.slice(0,idx); buffer = buffer.slice(idx + 2); const line = chunk.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
-        let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; } gotAny = true;
+        let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; } gotAny = true; emitStage(ev);
         if (ev.type === 'start') setLive('正在理解你的需求…');
-        else if (ev.type === 'plan') { activePlan = ev.plan || null; setLive('已制定 ' + ((ev.plan && ev.plan.steps && ev.plan.steps.length) || 2) + ' 步跨域执行计划…'); }
-        else if (ev.type === 'action') setLive((TOOL_VERB[ev.tool] || '正在处理') + '…', ++currentBubble.stepNo);
+        else if (ev.type === 'plan') { activePlan = ev.plan || null; setLivePlan(activePlan); setLive('已制定 ' + ((ev.plan && ev.plan.steps && ev.plan.steps.length) || 2) + ' 步跨域执行计划…'); }
+        else if (ev.type === 'action') { const brief = argBrief({args: ev.args}); setLive((TOOL_VERB[ev.tool] || TOOL_LABEL[ev.tool] || ('正在执行 ' + (ev.tool || '工具'))) + (brief ? ' · ' + brief : '') + '…', ++currentBubble.stepNo); }
         else if (ev.type === 'step') eventStep(ev.step);
+        else if (ev.type === 'escalate_routing') setLive('正在切换专家域重新核对…');
+        else if (ev.type === 'clarification') { clarifications.push(ev.payload || {}); setLive('发现缺失字段，整理补充提示…'); }
         else if (ev.type === 'draft') { if (!drafts.some(p => p.batch_id && p.batch_id === (ev.payload || {}).batch_id)) drafts.push(ev.payload || {}); setLive('草稿已整理好…'); }
         else if (ev.type === 'action_draft') { actions.push(ev.payload || {}); setLive('操作确认卡已生成…'); }
-        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions, r.plan || activePlan, text); completed = true; }
+        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions, r.plan || activePlan, text, clarifications); completed = true; }
         else if (ev.type === 'error') throw new Error(ev.message || '请求未完成');
       }
     }
@@ -949,11 +1308,32 @@ async function doAsk(text, planOverride) {
     } else renderHistory();
   } finally { clearTimeout(watchdog); controller = null; setBusy(false); q.focus({preventScroll:true}); }
 }
-function setBusy(v) { busy = v; send.classList.toggle('is-stop',v); send.innerHTML = '<span>' + (v ? '■':'↑') + '</span>'; send.title = v ? '停止生成':'发送'; }
-function resizeInput() { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight,144) + 'px'; }
+function setBusy(v) { busy = v; send.classList.toggle('is-stop',v); send.innerHTML = '<span>' + (v ? '■':'↑') + '</span>'; send.title = v ? '停止生成':'发送'; syncSendState(); }
+function syncSendState() {
+  const active = !!(q.value.trim() || pendingImages.length);
+  send.classList.toggle('has-text', active && !busy);
+}
+function resizeInput() { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight,144) + 'px'; syncSendState(); }
+const scrollDownBtn = $id('scrollDownBtn');
+let scrollCheckRaf = 0;
+function updateScrollDownBtn() {
+  if (!scrollDownBtn) return;
+  const m = $id('main');
+  if (!m) return;
+  const dist = m.scrollHeight - m.scrollTop - m.clientHeight;
+  scrollDownBtn.hidden = dist < 160;
+}
+if ($id('main')) {
+  $id('main').addEventListener('scroll', () => {
+    if (scrollCheckRaf) return;
+    scrollCheckRaf = requestAnimationFrame(() => { scrollCheckRaf = 0; updateScrollDownBtn(); });
+  }, { passive: true });
+}
+if (scrollDownBtn) scrollDownBtn.onclick = () => scrollEnd(true);
 function renderThumbs() {
   const el = $id('thumbs'); el.hidden = !pendingImages.length;
   el.innerHTML = pendingImages.map((p,i) => '<span class="agent-thumb" title="' + esc(p.name || '') + '">' + (p.isImage && p.dataUrl ? '<img src="' + p.dataUrl + '" alt="待识别图片">' : '<span class="agent-thumb-doc">' + esc((p.name || '文件').split('.').pop().toUpperCase().slice(0,5)) + '</span>') + '<button data-remove="' + i + '" aria-label="移除附件">×</button></span>').join('');
+  syncSendState();
 }
 async function addImages(files) {
   const docExt = /\.(pdf|docx|xlsx|xlsm|csv|tsv|txt|md)$/i;
@@ -981,7 +1361,7 @@ function renderHistory() { log.innerHTML = ''; if (!turns.length) { welcome(); r
 function newChat() {
   clearTimeout(saveTimer);
   if (busy && controller) { controller._stopped = true; controller.abort(); }
-  turns = []; currentId = ''; activeDraft = null; pendingImages = []; heroRect = null;
+  turns = []; currentId = ''; activeDraft = null; activeActions = []; pendingImages = []; heroRect = null;
   renderThumbs(); try { sessionStorage.removeItem(KEY); } catch (_) {}
   $id('draftState').textContent = '草稿确认后写入';
   renderHistory(); ctxNote(); q.value = ''; resizeInput(); q.focus({preventScroll:true}); closeSide();
@@ -1001,7 +1381,16 @@ q.addEventListener('paste',e => { const files = Array.from((e.clipboardData || {
 $id('plus').onclick = attachmentMenu; $id('imageFile').onchange = e => { addImages(e.target.files); e.target.value = ''; };
 $id('thumbs').onclick = e => { const b = e.target.closest('[data-remove]'); if (b) { pendingImages.splice(+b.dataset.remove,1); renderThumbs(); } };
 document.addEventListener('click',e => { const m = $id('attachMenu'); if (m && !e.target.closest('#composer')) { m.remove(); $id('plus').setAttribute('aria-expanded','false'); } });
-document.addEventListener('click',e => { const b = e.target.closest('[data-q]'); if (b && !busy) prefillInput(b.dataset.q, b); });
+document.addEventListener('click',e => {
+  const cb = e.target.closest('[data-copy-code]');
+  if (cb) {
+    const pre = cb.parentElement && cb.parentElement.querySelector('pre');
+    if (pre) copyText(pre.textContent || '', cb);
+    return;
+  }
+  const b = e.target.closest('[data-q]');
+  if (b && !busy) { if (b.dataset.send === '1') doAsk(b.dataset.q); else prefillInput(b.dataset.q, b); }
+});
 const mic = $id('mic'), SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 mic.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 if (!SR) mic.hidden = true;

@@ -1085,7 +1085,9 @@ def api_ask(_q, body):
     from core import ask as askmod
     return askmod.ask(text, erp, history=body.get("history"),
                       images=body.get("images"), previous_draft=body.get("draft"),
-                      plan_override=body.get("plan_override"))
+                      plan_override=body.get("plan_override"),
+                      previous_actions=body.get("previous_actions"),
+                      previous_action=body.get("previous_action"))
 
 
 def api_alerts(_q, _body):
@@ -1723,6 +1725,17 @@ def api_v2_events(q, _body):
     return {"ok": True, "events": eventsmod.recent_events(limit), "notifications": notifs}
 
 
+def api_v2_traces(q, _body):
+    """返回最近持久化的脱敏全链路 Trace 摘要列表，供演示舞台事后回放。"""
+    from core.runtime import trace_store
+    limit = 30
+    try:
+        limit = min(max(int((q.get("limit") or ["30"])[0]), 1), trace_store.MAX_TRACES)
+    except (TypeError, ValueError):
+        limit = 30
+    return {"ok": True, "traces": trace_store.list_traces(limit)}
+
+
 _VALID_OMNI_DOMAINS = {
     "core", "purchase", "sales", "retail", "inventory",
     "finance", "master", "report", "workflow", "system",
@@ -1834,6 +1847,7 @@ ROUTES = {
     ("POST", "/api/v2/tasks/dismiss"): api_v2_tasks_dismiss,
     ("POST", "/api/v2/tasks/refresh"): api_v2_tasks_refresh,
     ("GET", "/api/v2/events"): api_v2_events,
+    ("GET", "/api/v2/traces"): api_v2_traces,
 }
 
 # multipart/form-data 路由：_handle 里单独解析，字段字典经 body["_multipart"] 传入
@@ -1931,6 +1945,12 @@ class Handler(BaseHTTPRequestHandler):
             auth = self.headers.get("Authorization") or ""
             if auth.lower().startswith("bearer "):
                 given = auth[7:].strip()
+        if not given:
+            try:
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                given = (qs.get("token") or [""])[0].strip()
+            except Exception:
+                given = ""
         p = authmod.verify_session(given)
         if p:
             return (p.get("r") or "member"), (p.get("u") or ""), \
@@ -1976,6 +1996,41 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self._send(200, raw, ctype, extra={"ETag": etag}, cache_control=cc, precompressed=gz)
 
+    # ---- 跨设备演示舞台实时流（只读 SSE 广播，零写权限）----
+    def _stage_stream(self):
+        import queue as _qmod
+        from core.runtime import stage_bus
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        sub_id, q = stage_bus.subscribe(maxsize=256)
+        try:
+            hello = json.dumps({
+                "type": "hello",
+                "connected": True,
+                "subscribers": stage_bus.subscriber_count(),
+            }, ensure_ascii=False)
+            self.wfile.write(("data: %s\n\n" % hello).encode("utf-8"))
+            self.wfile.flush()
+            while True:
+                try:
+                    evt = q.get(timeout=15.0)
+                except _qmod.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    continue
+                payload = json.dumps(evt, ensure_ascii=False, default=str)
+                self.wfile.write(("data: %s\n\n" % payload).encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            stage_bus.unsubscribe(sub_id)
+
     # ---- 流式问答（SSE）----
     def _ask_stream(self, body):
         """SSE 流式问答：start → step(每步工具调用) → done(最终结果)。
@@ -2011,7 +2066,9 @@ class Handler(BaseHTTPRequestHandler):
             from core import ask as askmod
             r = askmod.ask(text, _erp(), on_event=ev, history=body.get("history"),
                            images=body.get("images"), previous_draft=body.get("draft"),
-                           plan_override=body.get("plan_override"))
+                           plan_override=body.get("plan_override"),
+                           previous_actions=body.get("previous_actions"),
+                           previous_action=body.get("previous_action"))
             ev({"type": "done", "result": r})
         except Exception as e:
             sys.stderr.write(traceback.format_exc())
@@ -2177,6 +2234,18 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._diagnose_stream(body)
                 return
+            if method == "GET" and path == "/api/v2/stage/stream":
+                self._stage_stream()
+                return
+            if method == "GET" and path.startswith("/api/v2/traces/"):
+                from core.runtime import trace_store
+                tid = urllib.parse.unquote(path[len("/api/v2/traces/"):]).strip("/")
+                rec = trace_store.get_trace(tid)
+                if rec is None:
+                    self._json({"ok": False, "message": "轨迹不存在或已过期"}, 404)
+                    return
+                self._json({"ok": True, "trace": rec})
+                return
             if method == "GET" and path.startswith("/api/v2/exports/"):
                 from core import export as exportmod
                 fname = urllib.parse.unquote(path[len("/api/v2/exports/"):])
@@ -2188,7 +2257,14 @@ class Handler(BaseHTTPRequestHandler):
                     data = f.read()
                 ctype = ("text/csv; charset=utf-8" if full.endswith(".csv")
                          else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                self._send(200, data, ctype, extra={"Content-Disposition": f'attachment; filename="{os.path.basename(full)}"'})
+                base_name = os.path.basename(full)
+                ext = os.path.splitext(base_name)[1] or ".xlsx"
+                ascii_fallback = re.sub(r"[^A-Za-z0-9._-]", "_", base_name).strip("_") or ("export" + ext)
+                if not ascii_fallback.endswith(ext):
+                    ascii_fallback = "export" + ext
+                quoted_utf8 = urllib.parse.quote(base_name, safe="")
+                disp = f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quoted_utf8}"
+                self._send(200, data, ctype, extra={"Content-Disposition": disp})
                 return
             fn = ROUTES.get((method, path))
             if not fn:
@@ -2282,6 +2358,8 @@ class Handler(BaseHTTPRequestHandler):
             self._static("dashboard.html")
         elif path in ("/tasks", "/tasks.html"):
             self._static("tasks.html")
+        elif path in ("/stage", "/stage.html", "/roadshow"):
+            self._static("stage.html")
         elif path == "/style.css":
             self._static("style.css")
         elif path == "/favicon.ico":

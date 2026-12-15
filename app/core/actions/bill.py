@@ -522,7 +522,7 @@ def resolve_bill_update(payload, erp=None):
             {"path": "A", "action": "bill.unaudit",
              "desc": "先起草反审核（L2）→ 确认后再修改 → 再审核"},
             {"path": "B", "action": "reverse",
-             "desc": "生成红冲冲销单（reverse.py）+ 重开正确新单"},
+             "desc": "生成红冲冲销单 + 重开正确新单"},
         ]
         if status == "2":
             msg = f"单据 {number} 已完成（status=2），禁止直接改单，请用红冲冲销后重开"

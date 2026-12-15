@@ -174,6 +174,8 @@ def _lean_turn(t):
             out["meta"] = {"model": _clip(meta.get("model"), 80)}
         if t.get("route"):
             out["route"] = _clip(t.get("route"), 40)
+        if t.get("trace_id"):
+            out["trace_id"] = _clip(t.get("trace_id"), 64)
         steps = []
         for s in (t.get("steps") or [])[:30]:
             if not isinstance(s, dict):

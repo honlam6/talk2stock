@@ -1,0 +1,3853 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Talk2Stock · Omni v6 智能经营中枢</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root {
+      --paper: #f4f0e6;
+      --paper-light: #faf7f0;
+      --paper-deep: #e9e2d2;
+      --ivory: #fffdf8;
+      --ink-950: #07120e;
+      --ink-900: #0c1d17;
+      --ink-800: #132c22;
+      --ink-700: #1c3f30;
+      --gold: #c49b3b;
+      --gold-deep: #9a741d;
+      --gold-bright: #e8ca78;
+      --gold-mist: #f8f0dc;
+      --jade: #1b7a58;
+      --jade-mist: #e3f2eb;
+      --rust: #b54f2d;
+      --rust-mist: #faebe4;
+      --blue: #2d6bb3;
+      --blue-mist: #e6eff9;
+      --text: #1d241c;
+      --text-2: #5b6355;
+      --text-3: #909988;
+      --line: rgba(196, 155, 59, 0.24);
+      --line-soft: rgba(196, 155, 59, 0.14);
+      --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-breath: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--paper);
+      color: var(--text);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .font-serif-cn {
+      font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* Luxury silk-parchment ambient surface */
+    .silk-backdrop {
+      background:
+        radial-gradient(ellipse 75% 60% at 62% 45%, rgba(255, 253, 247, 0.95) 0%, rgba(244, 240, 230, 0.72) 55%, rgba(233, 226, 210, 0.9) 100%),
+        var(--paper);
+    }
+
+    .sanctuary-stage {
+      background:
+        radial-gradient(circle at 50% 50%, rgba(255, 253, 248, 0.98) 0%, rgba(250, 246, 236, 0.92) 48%, rgba(240, 234, 219, 0.95) 100%);
+      box-shadow:
+        0 30px 70px -36px rgba(12, 29, 23, 0.24),
+        inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    }
+
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(196, 155, 59, 0.28); border-radius: 99px; }
+
+    /* Keyframes */
+    @keyframes spinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes spinReverse { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+
+    @keyframes corePulse {
+      0%, 100% {
+        box-shadow: 0 14px 36px -14px rgba(196, 155, 59, 0.36), 0 0 0 1px rgba(196, 155, 59, 0.45), 0 0 0 8px rgba(196, 155, 59, 0.06);
+      }
+      50% {
+        box-shadow: 0 22px 54px -12px rgba(196, 155, 59, 0.56), 0 0 0 1.5px rgba(196, 155, 59, 0.75), 0 0 0 14px rgba(196, 155, 59, 0.11);
+      }
+    }
+
+    @keyframes cardBreathGold {
+      0%, 100% {
+        box-shadow: 0 18px 46px -18px rgba(196, 155, 59, 0.32), 0 0 0 1px rgba(196, 155, 59, 0.45);
+      }
+      50% {
+        box-shadow: 0 26px 64px -16px rgba(196, 155, 59, 0.52), 0 0 0 4px rgba(196, 155, 59, 0.14);
+      }
+    }
+
+    @keyframes cardBreathJade {
+      0%, 100% {
+        box-shadow: 0 18px 46px -18px rgba(27, 122, 88, 0.25), 0 0 0 1px rgba(27, 122, 88, 0.38);
+      }
+      50% {
+        box-shadow: 0 26px 60px -16px rgba(27, 122, 88, 0.44), 0 0 0 4px rgba(27, 122, 88, 0.13);
+      }
+    }
+
+    @keyframes cursorPulse {
+      0%, 45% { opacity: 1; }
+      55%, 100% { opacity: 0.12; }
+    }
+
+    @keyframes scanBeam {
+      0% { top: 4%; opacity: 0.15; }
+      20% { opacity: 0.95; }
+      80% { opacity: 0.95; }
+      100% { top: 94%; opacity: 0.15; }
+    }
+
+    @keyframes goldSweep {
+      0% { transform: translateX(-130%) skewX(-18deg); }
+      100% { transform: translateX(260%) skewX(-18deg); }
+    }
+
+    .anim-spin-slow { animation: spinSlow 48s linear infinite; }
+    .anim-spin-rev { animation: spinReverse 64s linear infinite; }
+    .anim-core-pulse { animation: corePulse 4.6s var(--ease-breath) infinite; }
+    .anim-breath-gold { animation: cardBreathGold 4s var(--ease-breath) infinite; }
+    .anim-breath-jade { animation: cardBreathJade 4s var(--ease-breath) infinite; }
+
+    .type-cursor {
+      display: inline-block;
+      width: 2.5px;
+      height: 1.12em;
+      background: linear-gradient(180deg, var(--gold), var(--jade));
+      margin-left: 3px;
+      vertical-align: -0.16em;
+      border-radius: 2px;
+      animation: cursorPulse 1.05s ease-in-out infinite;
+    }
+
+    .scan-laser {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), #fff8e2, var(--gold), transparent);
+      box-shadow: 0 0 14px rgba(196, 155, 59, 0.9);
+      animation: scanBeam 2.2s var(--ease-breath) infinite;
+    }
+
+    /* Constellation Spatial Transitions */
+    .constellation-layer {
+      transition:
+        opacity 1.2s var(--ease-silk),
+        transform 1.3s var(--ease-silk),
+        filter 1.2s var(--ease-silk);
+      will-change: transform, opacity, filter;
+    }
+
+    .constellation-layer.is-softened {
+      opacity: 0.62;
+      transform: scale(0.988);
+      filter: blur(0.8px);
+    }
+
+    .constellation-layer.is-receded {
+      opacity: 0.1;
+      transform: scale(0.935);
+      filter: blur(3px) saturate(0.6);
+      pointer-events: none;
+    }
+
+    /* Floating Sculptural Agent Pavilion */
+    .agent-pavilion {
+      position: relative;
+      background: linear-gradient(160deg, rgba(255, 254, 250, 0.94) 0%, rgba(251, 247, 238, 0.88) 100%);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(196, 155, 59, 0.25);
+      border-radius: 20px;
+      box-shadow:
+        0 12px 30px -20px rgba(12, 29, 23, 0.24),
+        inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      transition:
+        opacity 1.15s var(--ease-silk),
+        transform 1.2s var(--ease-silk),
+        filter 1.15s var(--ease-silk),
+        border-color 0.8s var(--ease-silk),
+        box-shadow 0.9s var(--ease-silk);
+      will-change: transform, opacity, filter;
+    }
+
+    .agent-pavilion:hover {
+      border-color: rgba(196, 155, 59, 0.58);
+      box-shadow: 0 20px 40px -22px rgba(196, 155, 59, 0.42), inset 0 1px 0 rgba(255, 255, 255, 1);
+      transform: translateY(-3px);
+    }
+
+    .agent-pavilion.is-faded {
+      opacity: 0.08;
+      transform: scale(0.89);
+      filter: blur(2.2px) grayscale(0.5);
+    }
+
+    .agent-pavilion.is-awakened {
+      opacity: 1;
+      transform: scale(1.075) translateY(-4px);
+      background: linear-gradient(155deg, #fffefb 0%, #fbf2dd 100%);
+      border-color: rgba(196, 155, 59, 0.9);
+      box-shadow:
+        0 28px 56px -18px rgba(196, 155, 59, 0.5),
+        0 0 0 3px rgba(196, 155, 59, 0.16);
+      z-index: 15;
+    }
+
+    .agent-pavilion.is-alert {
+      opacity: 1;
+      transform: scale(1.08) translateY(-4px);
+      background: linear-gradient(155deg, #fffdfb 0%, #fcece4 100%);
+      border-color: rgba(181, 79, 45, 0.85);
+      box-shadow:
+        0 28px 56px -18px rgba(181, 79, 45, 0.44),
+        0 0 0 3px rgba(181, 79, 45, 0.16);
+      z-index: 15;
+    }
+
+    /* Fine-line Tool Pill inside Pavilion */
+    .tool-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3.5px 7.5px;
+      border-radius: 8px;
+      background: rgba(244, 240, 230, 0.72);
+      border: 1px solid rgba(196, 155, 59, 0.16);
+      color: var(--text-2);
+      font-size: 10.5px;
+      line-height: 1.2;
+      transition: all 0.85s var(--ease-silk);
+    }
+
+    .tool-chip.is-lit {
+      background: linear-gradient(135deg, #fffefb 0%, #f8ebd0 100%);
+      border-color: rgba(196, 155, 59, 0.85);
+      color: var(--ink-900);
+      font-weight: 600;
+      box-shadow: 0 6px 16px -6px rgba(196, 155, 59, 0.6);
+      transform: scale(1.05);
+    }
+
+    /* Floating Prompt Calligraphy Ribbon */
+    .prompt-ribbon {
+      transition:
+        opacity 0.9s var(--ease-silk),
+        transform 1s var(--ease-silk),
+        filter 0.9s var(--ease-silk);
+    }
+
+    .prompt-ribbon.is-hidden {
+      opacity: 0;
+      transform: translate(-50%, -22px) scale(0.95);
+      pointer-events: none;
+    }
+
+    .prompt-ribbon.is-visible {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    .prompt-ribbon.is-condensing {
+      opacity: 0;
+      transform: translate(-50%, 16px) scale(0.82);
+      filter: blur(8px) brightness(1.45);
+      pointer-events: none;
+    }
+
+    /* Centered Cinema Spotlight Overlay */
+    .spotlight-layer {
+      transition:
+        opacity 1.1s var(--ease-silk),
+        transform 1.2s var(--ease-silk),
+        filter 1s var(--ease-silk);
+      will-change: transform, opacity;
+    }
+
+    .spotlight-layer.is-hidden {
+      opacity: 0;
+      transform: scale(0.9) translateY(18px);
+      filter: blur(4px);
+      pointer-events: none;
+    }
+
+    .spotlight-layer.is-visible {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+      filter: blur(0);
+      pointer-events: auto;
+    }
+
+    /* Spotlight Enlarged Tool Card */
+    .exec-tool-card {
+      position: relative;
+      overflow: hidden;
+      background: rgba(255, 253, 248, 0.96);
+      border: 1px solid rgba(196, 155, 59, 0.24);
+      border-radius: 16px;
+      transition: all 0.9s var(--ease-silk);
+    }
+
+    .exec-tool-card.is-running {
+      border-color: var(--gold);
+      background: linear-gradient(135deg, #fffefb 0%, #faf0d8 100%);
+      box-shadow: 0 16px 34px -16px rgba(196, 155, 59, 0.48);
+      transform: scale(1.02);
+    }
+
+    .exec-tool-card.is-done {
+      border-color: rgba(27, 122, 88, 0.42);
+      background: linear-gradient(135deg, #fffefb 0%, #edf7f2 100%);
+    }
+
+    .exec-sweep {
+      position: absolute;
+      inset: 0;
+      width: 42%;
+      background: linear-gradient(90deg, transparent, rgba(232, 202, 120, 0.42), transparent);
+      animation: goldSweep 1.9s var(--ease-silk) infinite;
+      pointer-events: none;
+    }
+
+    .thought-row {
+      opacity: 0;
+      transform: translateY(12px);
+      transition: opacity 0.95s var(--ease-silk), transform 0.95s var(--ease-silk);
+    }
+
+    .thought-row.is-shown {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Left Console Preset Item */
+    .scenario-btn {
+      background: rgba(255, 253, 248, 0.85);
+      border: 1px solid rgba(196, 155, 59, 0.2);
+      border-radius: 14px;
+      transition: all 0.45s var(--ease-silk);
+    }
+
+    .scenario-btn:hover {
+      border-color: rgba(196, 155, 59, 0.62);
+      background: #fffefb;
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px -16px rgba(196, 155, 59, 0.48);
+    }
+
+    .scenario-btn.is-active {
+      border-color: var(--gold);
+      background: linear-gradient(135deg, #fffefb 0%, #f9f0db 100%);
+      box-shadow: 0 12px 28px -18px rgba(196, 155, 59, 0.55);
+    }
+
+    /* Bottom Architectural Timeline */
+    .timeline-node {
+      transition: all 0.6s var(--ease-silk);
+    }
+
+    /* Layout Modes */
+    .mode-dual .pane-erp { display: flex; }
+    .mode-dual .pane-stage { display: flex; }
+    .mode-stage .pane-erp { display: none; }
+    .mode-stage .pane-stage { display: flex; width: 100%; }
+    .mode-erp .pane-erp { display: flex; width: 100%; max-width: 640px; margin: 0 auto; }
+    .mode-erp .pane-stage { display: none; }
+
+    /* === Production Dual-Entry Chat & Replay Styles === */
+    .tab-btn {
+      transition: all 0.25s ease;
+    }
+    .tab-btn.is-active {
+      background: #fffdf8;
+      color: #0c1d17;
+      box-shadow: 0 2px 8px -3px rgba(12, 29, 23, 0.16);
+      font-weight: 600;
+    }
+    .chat-scroll::-webkit-scrollbar,
+    .replay-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb,
+    .replay-scroll::-webkit-scrollbar-thumb {
+      background: rgba(196, 155, 59, 0.28);
+      border-radius: 999px;
+    }
+    .chat-bubble-user {
+      background: linear-gradient(135deg, #132c22 0%, #1c3f30 100%);
+      color: #faf3e2;
+      border-radius: 16px 16px 4px 16px;
+      box-shadow: 0 8px 20px -14px rgba(12, 29, 23, 0.7);
+    }
+    .chat-bubble-ai {
+      background: #faf7ef;
+      color: #1d241c;
+      border: 1px solid rgba(196, 155, 59, 0.22);
+      border-radius: 16px 16px 16px 4px;
+    }
+    .md-body p { margin: 0.35em 0; }
+    .md-body p:first-child { margin-top: 0; }
+    .md-body p:last-child { margin-bottom: 0; }
+    .md-body ul, .md-body ol { margin: 0.4em 0; padding-left: 1.25em; }
+    .md-body ul { list-style: disc; }
+    .md-body ol { list-style: decimal; }
+    .md-body li { margin: 0.2em 0; }
+    .md-body h1, .md-body h2, .md-body h3, .md-body h4 {
+      font-weight: 700;
+      color: #0c1d17;
+      margin: 0.55em 0 0.25em;
+      font-size: 13px;
+    }
+    .md-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      background: #f1ead8;
+      color: #7d5b12;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+    .md-body pre {
+      background: #132c22;
+      color: #f8f0dc;
+      padding: 8px 10px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 11px;
+      margin: 0.45em 0;
+    }
+    .md-body pre code { background: transparent; color: inherit; padding: 0; }
+    .md-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.5em 0;
+      font-size: 11px;
+      display: block;
+      overflow-x: auto;
+    }
+    .md-body th, .md-body td {
+      border: 1px solid rgba(196, 155, 59, 0.24);
+      padding: 4px 7px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .md-body th {
+      background: #f4ecda;
+      color: #0c1d17;
+      font-weight: 600;
+    }
+    .md-body a {
+      color: #1b7a58;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .trace-item {
+      border-radius: 14px;
+      background: #faf7ef;
+      border: 1px solid rgba(196, 155, 59, 0.2);
+      transition: all 0.25s ease;
+    }
+    .trace-item:hover {
+      background: #fffdf8;
+      border-color: rgba(196, 155, 59, 0.55);
+      transform: translateY(-1px);
+    }
+    .trace-item.is-active {
+      background: #fffdf8;
+      border-color: #c49b3b;
+      box-shadow: 0 8px 20px -14px rgba(196, 155, 59, 0.55);
+    }
+    .typing-dot {
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: #c49b3b;
+      animation: typingPulse 1.2s ease-in-out infinite;
+    }
+    .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes typingPulse {
+      0%, 80%, 100% { opacity: 0.28; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1.15); }
+    }
+  </style>
+</head>
+<body class="silk-backdrop min-h-screen flex flex-col">
+
+  <!-- Minimalist Executive Header -->
+  <header class="sticky top-0 z-40 border-b border-[#c49b3b]/20 bg-[#f6f2e8]/90 backdrop-blur-md">
+    <div class="max-w-[1640px] mx-auto px-4 lg:px-6 h-14 flex items-center justify-between gap-3">
+      <!-- Clean Brand Mark -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div id="brandSealSlot" class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-[#fffdf8] border border-[#c49b3b]/45 shadow-sm"></div>
+        <div class="flex items-baseline gap-2 min-w-0">
+          <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] truncate">Talk2Stock</h1>
+          <span class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#9a741d] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">Omni v6</span>
+          <span id="liveStatusPill" class="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#1b7a58]">
+            <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>
+            <span id="liveStatusText">正在连接 ERP 引擎…</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Clean View Switcher -->
+      <div class="hidden md:flex items-center gap-2">
+        <div class="flex items-center p-0.5 rounded-full bg-[#ebe4d4]/90 border border-[#c49b3b]/20 text-xs">
+          <button id="btnModeDual" class="px-3.5 py-1 rounded-full font-medium transition-all bg-[#fffdf8] text-[#0c1d17] shadow-sm">双屏</button>
+          <button id="btnModeStage" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">大屏</button>
+          <button id="btnModeErp" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">对话</button>
+        </div>
+        <a href="/ask" target="t2s_ask" class="px-3 py-1 rounded-full text-xs font-medium text-[#5b6355] hover:text-[#0c1d17] bg-[#fffdf8]/85 border border-[#c49b3b]/25 hover:border-[#c49b3b] transition-all" title="打开主 ERP 控制台（双屏实时同步）">
+          ← ERP 控制台
+        </a>
+      </div>
+
+      <!-- Subtle Playback Controls -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <div class="hidden sm:flex items-center p-0.5 rounded-full bg-[#ebe4d4]/90 border border-[#c49b3b]/20 text-[11px]">
+          <button data-speed="0.7" class="speed-btn px-2 py-0.5 rounded-full text-[#5b6355] hover:text-[#0c1d17] transition-all">0.7×</button>
+          <button data-speed="1.0" class="speed-btn px-2 py-0.5 rounded-full bg-[#fffdf8] text-[#9a741d] font-semibold shadow-sm transition-all">1.0×</button>
+          <button data-speed="1.5" class="speed-btn px-2 py-0.5 rounded-full text-[#5b6355] hover:text-[#0c1d17] transition-all">1.5×</button>
+        </div>
+
+        <button id="btnResetPanorama" class="px-2.5 py-1 rounded-full text-xs font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/35 hover:bg-[#f1e4c4] transition-all">
+          全景
+        </button>
+        <button id="btnPause" disabled class="px-2.5 py-1 rounded-full text-xs font-medium bg-[#fffdf8] text-[#1d241c] border border-[#c49b3b]/25 hover:border-[#c49b3b] disabled:opacity-40 transition-all">
+          暂停
+        </button>
+        <button id="btnReplay" disabled class="px-2.5 py-1 rounded-full text-xs font-medium bg-[#fffdf8] text-[#1d241c] border border-[#c49b3b]/25 hover:border-[#c49b3b] disabled:opacity-40 transition-all">
+          重播
+        </button>
+        <button id="btnSound" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[#fffdf8] text-[#1d241c] border border-[#c49b3b]/25 hover:border-[#c49b3b] transition-all" title="提示音开关">
+          <span id="soundIconSlot" class="w-3.5 h-3.5 inline-flex items-center justify-center"></span>
+          <span id="soundLabel" class="hidden sm:inline">音效</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Dual-Screen Body -->
+  <main id="appLayout" class="mode-dual flex-1 max-w-[1640px] w-full mx-auto px-4 lg:px-6 py-4 flex flex-col lg:flex-row gap-4">
+
+    <!-- LEFT PANE: True Live ERP Agent Chat Entrance + Replay + Roadshow Presets -->
+    <aside class="pane-erp w-full lg:w-[376px] xl:w-[404px] lg:h-[calc(100vh-88px)] lg:max-h-[820px] min-h-[580px] shrink-0 flex-col bg-[#fffdf8]/92 backdrop-blur-md border border-[#c49b3b]/24 rounded-[22px] shadow-[0_18px_46px_-30px_rgba(12,29,23,0.24)] overflow-hidden">
+      <!-- Left Pane Header -->
+      <div class="px-4 py-3 border-b border-[#c49b3b]/15 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="erpConnDot" class="w-2 h-2 rounded-full bg-[#1b7a58] shrink-0"></span>
+          <span class="font-serif-cn text-[15px] font-bold text-[#0c1d17] truncate">ERP 智能助手</span>
+          <span id="erpConnLabel" class="text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium shrink-0">实时连接</span>
+        </div>
+        <button id="btnNewChat" class="px-2.5 py-1 rounded-full text-[11px] font-medium text-[#5b6355] hover:text-[#0c1d17] bg-[#f8f5ec] border border-[#c49b3b]/22 hover:border-[#c49b3b] transition-all shrink-0">
+          + 新对话
+        </button>
+      </div>
+
+      <!-- 3-Tab Switcher: Live Chat / Real Replay / Demo Presets -->
+      <div class="px-3.5 pt-2.5 pb-2 border-b border-[#c49b3b]/12 shrink-0">
+        <div class="grid grid-cols-3 p-0.5 rounded-xl bg-[#efe9da] border border-[#c49b3b]/18 text-[11.5px]">
+          <button id="tabBtnChat" data-tab="chat" class="tab-btn is-active py-1.5 rounded-[10px] text-[#5b6355]">真实对话</button>
+          <button id="tabBtnReplay" data-tab="replay" class="tab-btn py-1.5 rounded-[10px] text-[#5b6355]">真实回放</button>
+          <button id="tabBtnPresets" data-tab="presets" class="tab-btn py-1.5 rounded-[10px] text-[#5b6355]">路演脚本</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: REAL LIVE ERP AGENT CHAT -->
+      <div id="panelChat" class="flex-1 min-h-0 flex flex-col">
+        <div id="chatScrollArea" class="chat-scroll flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3">
+          <!-- Empty Welcome + Quick-Ask Cards -->
+          <div id="chatEmptyState" class="space-y-3 py-1">
+            <div class="rounded-2xl bg-[#f8f4e9] border border-[#c49b3b]/20 p-3.5">
+              <div class="font-serif-cn text-[14px] font-bold text-[#0c1d17]">直连 jshERP 实时引擎</div>
+              <p class="text-[11.5px] leading-relaxed text-[#5b6355] mt-1">
+                在此输入任意经营问题，左侧直接流式返回真实账务与库存结果，右侧星盘同步演示路由、工具调用与安全校验全流程。
+              </p>
+            </div>
+            <div class="text-[10.5px] font-semibold tracking-wider text-[#909988] px-0.5">快捷真实提问</div>
+            <div id="quickAskList" class="space-y-2"></div>
+          </div>
+
+          <!-- Real Conversation Turns -->
+          <div id="chatMessages" class="space-y-3"></div>
+        </div>
+
+        <!-- Real Chat Composer -->
+        <div class="p-3 border-t border-[#c49b3b]/15 bg-[#faf7ef]/90 space-y-2 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10.5px] text-[#7a8372]">Enter 发送 · Shift+Enter 换行</span>
+            <label class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] cursor-pointer transition-all">
+              <span id="uploadIconSlot" class="w-3 h-3 inline-flex items-center justify-center"></span>
+              <span>附件/单据</span>
+              <input id="fileUploadInput" type="file" accept="image/*,.pdf,.xlsx,.xls,.csv,.docx,.txt" class="hidden" />
+            </label>
+          </div>
+
+          <div id="uploadPreviewBar" class="hidden items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#fffdf8] border border-[#c49b3b]/45">
+            <div class="flex items-center gap-2 min-w-0">
+              <img id="uploadThumbImg" alt="已选单据" class="w-7 h-7 rounded-lg object-cover border border-[#c49b3b]/25 hidden" />
+              <div id="uploadFileName" class="text-[11px] font-medium text-[#0c1d17] truncate"></div>
+            </div>
+            <button id="btnClearUpload" class="text-[10.5px] text-[#909988] hover:text-[#b54f2d] shrink-0">移除</button>
+          </div>
+
+          <div class="flex items-end gap-2">
+            <textarea
+              id="erpPromptInput"
+              rows="2"
+              placeholder="查库存、查欠款、做采购单或经营分析..."
+              class="flex-1 rounded-xl bg-[#fffdf8] border border-[#c49b3b]/28 focus:border-[#c49b3b] focus:outline-none px-3 py-2 text-[12.5px] leading-relaxed text-[#1d241c] placeholder-[#909988] resize-none transition-colors"
+            ></textarea>
+            <button
+              id="btnSendPrompt"
+              class="h-[46px] px-4 rounded-xl bg-[#132c22] hover:bg-[#1c3f30] active:scale-[0.98] text-[#faf3e2] text-[12.5px] font-medium tracking-wide shadow-[0_10px_22px_-12px_rgba(12,29,23,0.8)] transition-all flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <span id="sendIconSlot" class="w-3.5 h-3.5 inline-flex items-center justify-center"></span>
+              <span id="sendBtnLabel">发送</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: REAL RECORDED TRACES REPLAY -->
+      <div id="panelReplay" class="hidden flex-1 min-h-0 flex-col">
+        <div class="px-3.5 py-2.5 flex items-center justify-between border-b border-[#c49b3b]/12 shrink-0">
+          <span class="text-[11px] text-[#5b6355]">点击任意真实记录，右侧星盘完整回放</span>
+          <button id="btnRefreshTraces" class="px-2.5 py-1 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] transition-all">
+            刷新
+          </button>
+        </div>
+        <div id="tracesList" class="replay-scroll flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2">
+          <div class="text-center text-[12px] text-[#909988] py-8">正在加载真实执行记录…</div>
+        </div>
+      </div>
+
+      <!-- TAB 3: CURATED OFFLINE ROADSHOW PRESETS -->
+      <div id="panelPresets" class="hidden flex-1 min-h-0 flex-col">
+        <div class="px-3.5 py-2.5 border-b border-[#c49b3b]/12 text-[11px] text-[#5b6355] shrink-0">
+          离线备用路演脚本（不依赖大模型响应，随时可控演示）
+        </div>
+        <div id="presetsList" class="replay-scroll flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2"></div>
+      </div>
+    </aside>
+
+    <!-- RIGHT PANE: Expansive Architectural Constellation Stage -->
+    <section class="pane-stage flex-1 min-w-0 flex-col gap-3">
+
+      <!-- MAIN SANCTUARY CANVAS -->
+      <div id="spatialStage" class="sanctuary-stage relative flex-1 min-h-[600px] lg:min-h-[640px] rounded-[28px] border border-[#c49b3b]/24 overflow-hidden flex flex-col justify-between">
+
+        <!-- Layer 0: Background High-DPI Astrolabe, Meridians & Ambient Gold Dust -->
+        <canvas id="bgMeridianCanvas" class="absolute inset-0 w-full h-full pointer-events-none z-0"></canvas>
+
+        <!-- Layer 3: Foreground High-DPI Luminous Orb, Condensation & Energy Filaments -->
+        <canvas id="fxCanvas" class="absolute inset-0 w-full h-full pointer-events-none z-30"></canvas>
+
+        <!-- Layer 1: ORBITAL CONSTELLATION (Top 4 Agents + Central Core + Bottom 4 Agents) -->
+        <div id="constellationLayer" class="constellation-layer relative z-10 flex-1 px-4 lg:px-7 pt-5 pb-3 flex flex-col justify-between gap-3">
+
+          <!-- TOP ARC: 4 Domain Pavilions -->
+          <div id="topArcGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch"></div>
+
+          <!-- DEAD CENTER: Sculptural Astrolabe Omni v6 Core -->
+          <div class="flex items-center justify-center py-2">
+            <div id="routerCoreNode" class="anim-core-pulse relative flex items-center gap-4 pl-3 pr-6 py-2.5 rounded-full bg-[#fffdf8]/95 backdrop-blur-md border border-[#c49b3b]/55 transition-all duration-700">
+              <!-- Layered Astrolabe Medallion -->
+              <div class="relative w-14 h-14 flex items-center justify-center shrink-0">
+                <span class="anim-spin-slow absolute -inset-1 rounded-full border border-dashed border-[#c49b3b]/45"></span>
+                <span class="anim-spin-rev absolute inset-0.5 rounded-full border border-[#132c22]/20"></span>
+                <div id="routerCoreSeal" class="relative z-10 w-11 h-11 flex items-center justify-center"></div>
+              </div>
+              <div class="text-left">
+                <div class="flex items-center gap-2">
+                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">Omni v6 智能中枢</span>
+                  <span id="routerStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#1b7a58] border border-[#1b7a58]/20">
+                    8 领域 · 54 工具
+                  </span>
+                </div>
+                <p id="routerSubText" class="text-[11px] text-[#5b6355] mt-0.5">
+                  语义路由 · 领域协同 · 安全校验
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- BOTTOM ARC: 4 Domain Pavilions -->
+          <div id="bottomArcGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch"></div>
+        </div>
+
+        <!-- Layer 2: FLOATING CALLIGRAPHY TYPEWRITER RIBBON -->
+        <div id="promptRibbon" class="prompt-ribbon is-hidden absolute top-6 left-1/2 z-40 w-[90%] max-w-[660px]">
+          <div class="rounded-[24px] bg-[#fffdf8]/96 backdrop-blur-xl border border-[#c49b3b]/65 shadow-[0_28px_64px_-18px_rgba(12,29,23,0.3)] px-6 py-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider text-[#9a741d]">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#c49b3b] animate-pulse"></span>
+                <span id="ribbonSourceLabel">ERP 实时指令</span>
+              </span>
+              <span id="ribbonBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d]">接收中</span>
+            </div>
+
+            <div class="flex items-start gap-4">
+              <div id="ribbonAttachmentBox" class="hidden shrink-0 relative w-18 h-22 rounded-xl overflow-hidden border border-[#c49b3b]/55 bg-[#f4f0e6] shadow-sm">
+                <img id="ribbonAttachmentImg" alt="单据扫描" class="w-full h-full object-cover" />
+                <div class="scan-laser"></div>
+              </div>
+              <div id="ribbonTextWrap" class="flex-1 font-serif-cn text-[19px] lg:text-[21px] leading-relaxed text-[#0c1d17] min-h-[32px]">
+                <span id="typewriterText"></span><span id="typewriterCursor" class="type-cursor"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 2b: CENTERED ENLARGED SPOTLIGHT FOCUS WORKSPACE -->
+        <div id="spotlightLayer" class="spotlight-layer is-hidden absolute inset-0 z-20 px-4 lg:px-8 pt-6 pb-14 flex flex-col justify-center items-center">
+          <div id="spotlightTrailBar" class="w-full max-w-[920px] mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div id="trailChips" class="flex flex-wrap items-center gap-1.5"></div>
+            <button id="btnBackPanorama" class="px-3 py-1 rounded-full text-[11px] font-medium bg-[#fffdf8]/95 text-[#5b6355] hover:text-[#0c1d17] border border-[#c49b3b]/30 hover:border-[#c49b3b] shadow-sm transition-all">
+              返回全景
+            </button>
+          </div>
+          <div id="spotlightHost" class="w-full max-w-[920px]"></div>
+        </div>
+
+        <!-- Bottom Razor-Thin Architectural Timeline & Telemetry -->
+        <div class="relative z-20 px-5 py-2.5 border-t border-[#c49b3b]/15 bg-[#fffdf8]/78 backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
+          <!-- Clickable 6-step timeline -->
+          <div id="timelineBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+
+          <!-- Clean Inline Telemetry -->
+          <div class="flex items-center gap-4 text-[11px] text-[#5b6355] tabular-nums">
+            <span>耗时 <strong id="metricLatency" class="text-[#0c1d17] font-semibold">0 ms</strong></span>
+            <span>步骤 <strong id="metricTokens" class="text-[#9a741d] font-semibold">0</strong></span>
+            <span>工具 <strong id="metricTools" class="text-[#2d6bb3] font-semibold">54 / 54</strong></span>
+            <span>未授权写入 <strong id="metricSecurity" class="text-[#1b7a58] font-semibold">0</strong></span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+  </main>
+  <script>
+    (function () {
+      'use strict';
+
+      /* ============================================================
+         1. BESPOKE DUOTONE VECTOR SEALS & FINE-LINE TOOL ICONS
+         ============================================================ */
+      const SEALS = {
+        router: `
+          <svg viewBox="0 0 48 48" fill="none" class="w-full h-full">
+            <circle cx="24" cy="24" r="21" fill="#f8f0dc" stroke="#c49b3b" stroke-width="1.5"/>
+            <circle cx="24" cy="24" r="15.5" stroke="#132c22" stroke-width="1" stroke-dasharray="2.5 2.5" opacity="0.55"/>
+            <path d="M24 8.5L28.4 19.6L39.5 24L28.4 28.4L24 39.5L19.6 28.4L8.5 24L19.6 19.6L24 8.5Z" fill="#132c22" fill-opacity="0.1" stroke="#132c22" stroke-width="1.5" stroke-linejoin="round"/>
+            <circle cx="24" cy="24" r="4" fill="#c49b3b" stroke="#0c1d17" stroke-width="1.2"/>
+          </svg>`,
+        inventory: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#e3f2eb" stroke="#1b7a58" stroke-width="1.4"/>
+            <path d="M22 10.5L32.5 16.4V27.6L22 33.5L11.5 27.6V16.4L22 10.5Z" fill="#fffdf8" stroke="#132c22" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M11.5 16.4L22 22.3L32.5 16.4M22 22.3V33.5" stroke="#1b7a58" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="22" cy="16.4" r="2" fill="#c49b3b"/>
+          </svg>`,
+        purchase: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#f8f0dc" stroke="#c49b3b" stroke-width="1.4"/>
+            <rect x="13" y="12.5" width="18" height="19" rx="2.5" fill="#fffdf8" stroke="#132c22" stroke-width="1.5"/>
+            <path d="M17 18.5H27M17 23.5H23.5" stroke="#9a741d" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M24.5 26L27.5 29L33 22.5" stroke="#1b7a58" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>`,
+        sales: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#e6eff9" stroke="#2d6bb3" stroke-width="1.4"/>
+            <path d="M12 29L18.5 22L23.5 25.5L32 15" stroke="#132c22" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M26.5 15H32V20.5" stroke="#2d6bb3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="18.5" cy="22" r="2.2" fill="#c49b3b"/>
+            <circle cx="23.5" cy="25.5" r="2.2" fill="#2d6bb3"/>
+          </svg>`,
+        finance: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#f8f0dc" stroke="#9a741d" stroke-width="1.4"/>
+            <circle cx="22" cy="22" r="10.8" fill="#fffdf8" stroke="#132c22" stroke-width="1.5"/>
+            <path d="M17.5 16.5L22 22L26.5 16.5M22 22V28.5M18 23.5H26M18 26.5H26" stroke="#9a741d" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>`,
+        masterdata: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#f0ece2" stroke="#78715d" stroke-width="1.4"/>
+            <ellipse cx="22" cy="15" rx="9.8" ry="3.6" fill="#fffdf8" stroke="#132c22" stroke-width="1.5"/>
+            <path d="M12.2 15V29C12.2 31 16.6 32.6 22 32.6C27.4 32.6 31.8 31 31.8 29V15" stroke="#132c22" stroke-width="1.5"/>
+            <path d="M12.2 22C12.2 24 16.6 25.6 22 25.6C27.4 25.6 31.8 24 31.8 22" stroke="#c49b3b" stroke-width="1.4"/>
+          </svg>`,
+        report: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#e6eff9" stroke="#2d6bb3" stroke-width="1.4"/>
+            <rect x="12" y="23" width="4.4" height="9" rx="1.5" fill="#1b7a58"/>
+            <rect x="19.8" y="17" width="4.4" height="15" rx="1.5" fill="#c49b3b"/>
+            <rect x="27.6" y="12" width="4.4" height="20" rx="1.5" fill="#132c22"/>
+          </svg>`,
+        approval: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#e3f2eb" stroke="#1b7a58" stroke-width="1.4"/>
+            <path d="M14 29H30M17 25H27L25.5 14H18.5L17 25Z" fill="#fffdf8" stroke="#132c22" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M16 32H28" stroke="#c49b3b" stroke-width="2" stroke-linecap="round"/>
+          </svg>`,
+        guard: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#faebe4" stroke="#b54f2d" stroke-width="1.4"/>
+            <path d="M22 10L32 14.2V22.5C32 28.4 27.6 32.8 22 34.8C16.4 32.8 12 28.4 12 22.5V14.2L22 10Z" fill="#fffdf8" stroke="#132c22" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M18 22L21 25L27 18.5" stroke="#b54f2d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>`,
+        blackboard: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#132c22" stroke="#c49b3b" stroke-width="1.5"/>
+            <rect x="10" y="12" width="24" height="20" rx="3" stroke="#e8ca78" stroke-width="1.4"/>
+            <path d="M15 18H29M15 22.5H25M15 27H21" stroke="#f8f0dc" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="29" cy="27" r="2" fill="#c49b3b"/>
+          </svg>`,
+        gate: `
+          <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#e3f2eb" stroke="#1b7a58" stroke-width="1.5"/>
+            <path d="M13 31V15C13 13.3 14.3 12 16 12H28C29.7 12 31 13.3 31 15V31" stroke="#132c22" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M10 31H34" stroke="#c49b3b" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M18 22.5L21 25.5L27 19" stroke="#1b7a58" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>`
+      };
+
+      const UI_ICONS = {
+        send: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M17.5 2.5L9.2 10.8M17.5 2.5L12 17.5L9.2 10.8L2.5 8L17.5 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        upload: `<svg viewBox="0 0 20 20" fill="none" class="w-3 h-3"><path d="M10 13V4M10 4L6.5 7.5M10 4L13.5 7.5M4 14.5V15.5C4 16.3 4.7 17 5.5 17H14.5C15.3 17 16 16.3 16 15.5V14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        soundOn: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M3.5 8H6.5L10.5 4.5V15.5L6.5 12H3.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 7.2C14.6 8.3 14.6 11.7 13.5 12.8M15.8 5.2C18 7.5 18 12.5 15.8 14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+        soundOff: `<svg viewBox="0 0 20 20" fill="none" class="w-3.5 h-3.5"><path d="M3.5 8H6.5L10.5 4.5V15.5L6.5 12H3.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 8L17 12M17 8L13.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
+      };
+
+      const TOOL_ICONS = {
+        cube: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M9 2L15.5 5.6V12.4L9 16L2.5 12.4V5.6L9 2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M2.5 5.6L9 9.2L15.5 5.6M9 9.2V16" stroke="currentColor" stroke-width="1.35"/></svg>`,
+        alert: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M9 2.5L16 14.8H2L9 2.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M9 7V10.5M9 12.8H9.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+        trendDown: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M2.5 5.5L7.2 10.2L10.2 7.2L15.5 12.5M15.5 12.5H11.5M15.5 12.5V8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        clipboard: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><rect x="3.5" y="3.5" width="11" height="12" rx="2" stroke="currentColor" stroke-width="1.35"/><path d="M6.5 8.5H11.5M6.5 11.5H9.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+        cart: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M2.5 3.5H4.5L6.2 11.5H14L15.5 5.8H5.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="14.5" r="1.1" fill="currentColor"/><circle cx="13" cy="14.5" r="1.1" fill="currentColor"/></svg>`,
+        edit: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M12.5 3.2L14.8 5.5L6.5 13.8L3.5 14.5L4.2 11.5L12.5 3.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+        vision: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M2.5 6V3.5H5M13 3.5H15.5V6M15.5 12V14.5H13M5 14.5H2.5V12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="9" cy="9" r="2.4" stroke="currentColor" stroke-width="1.35"/></svg>`,
+        history: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.35"/><path d="M9 5.8V9.2L11.5 10.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+        truck: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M2 4.5H11V12.5H2V4.5ZM11 7.5H14L16 9.8V12.5H11" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="5" cy="14" r="1.2" fill="currentColor"/><circle cx="13.5" cy="14" r="1.2" fill="currentColor"/></svg>`,
+        coin: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><circle cx="9" cy="9" r="6.2" stroke="currentColor" stroke-width="1.35"/><path d="M6.8 6.5L9 9.2L11.2 6.5M9 9.2V12.6M7 10.2H11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+        bank: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M2.5 7L9 3L15.5 7H2.5ZM4.5 7V13M9 7V13M13.5 7V13M2.5 14.5H15.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        db: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><ellipse cx="9" cy="4.5" rx="5.5" ry="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M3.5 4.5V13.5C3.5 14.7 6 15.7 9 15.7C12 15.7 14.5 14.7 14.5 13.5V4.5" stroke="currentColor" stroke-width="1.35"/></svg>`,
+        chart: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M3 14.5H15.5M5 12V8.5M9 12V5M13 12V7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+        stamp: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M4 14.5H14M5.5 11.5H12.5L11.5 5H6.5L5.5 11.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+        shield: `<svg viewBox="0 0 18 18" fill="none" class="w-3 h-3 shrink-0"><path d="M9 2.2L14.5 4.6V9.2C14.5 12.6 12.1 15 9 16.1C5.9 15 3.5 12.6 3.5 9.2V4.6L9 2.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M6.8 9.2L8.4 10.8L11.5 7.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`
+      };
+
+      /* ============================================================
+         2. 8 DOMAIN AGENTS × 54 TOOLS
+         ============================================================ */
+      const DOMAINS = [
+        {
+          id: 'inventory', row: 'top', arch: '', name: '仓储专家', en: 'Inventory', toolCount: 9, seal: SEALS.inventory, accent: '#1b7a58',
+          tools: [
+            { id: 'stock_query', label: '库存查询', icon: 'cube' },
+            { id: 'safe_stock', label: '安全预警', icon: 'alert' },
+            { id: 'low_stock_list', label: '低库存表', icon: 'trendDown' },
+            { id: 'stock_check', label: '盘点调拨', icon: 'clipboard' }
+          ]
+        },
+        {
+          id: 'purchase', row: 'top', arch: 'xl:-translate-y-2', name: '采购专家', en: 'Purchase', toolCount: 8, seal: SEALS.purchase, accent: '#c49b3b',
+          tools: [
+            { id: 'po_query', label: '采购订单', icon: 'cart' },
+            { id: 'po_draft', label: '采购起草', icon: 'edit' },
+            { id: 'vision_ocr', label: '单据识图', icon: 'vision' },
+            { id: 'price_evidence', label: '历史核价', icon: 'history' }
+          ]
+        },
+        {
+          id: 'sales', row: 'top', arch: 'xl:-translate-y-2', name: '销售专家', en: 'Sales', toolCount: 7, seal: SEALS.sales, accent: '#2d6bb3',
+          tools: [
+            { id: 'so_query', label: '销售订单', icon: 'clipboard' },
+            { id: 'fulfillment', label: '履约追踪', icon: 'truck' },
+            { id: 'retail_summary', label: '零售汇总', icon: 'chart' },
+            { id: 'so_out_draft', label: '出库草稿', icon: 'edit' }
+          ]
+        },
+        {
+          id: 'finance', row: 'top', arch: '', name: '财务专家', en: 'Finance', toolCount: 8, seal: SEALS.finance, accent: '#9a741d',
+          tools: [
+            { id: 'ar_ap_debt', label: '应收欠款', icon: 'coin' },
+            { id: 'account_balance', label: '资金余额', icon: 'bank' },
+            { id: 'receipt_draft', label: '收款草稿', icon: 'edit' },
+            { id: 'statement', label: '往来对账', icon: 'clipboard' }
+          ]
+        },
+        {
+          id: 'masterdata', row: 'bottom', arch: '', name: '主数据专家', en: 'MasterData', toolCount: 6, seal: SEALS.masterdata, accent: '#706954',
+          tools: [
+            { id: 'sku_search', label: '商品档案', icon: 'db' },
+            { id: 'partner_query', label: '往来单位', icon: 'clipboard' },
+            { id: 'depot_count', label: '仓库账户', icon: 'cube' }
+          ]
+        },
+        {
+          id: 'report', row: 'bottom', arch: 'xl:translate-y-2', name: '报表专家', en: 'Analytics', toolCount: 6, seal: SEALS.report, accent: '#2d6bb3',
+          tools: [
+            { id: 'gross_profit', label: '毛利报表', icon: 'chart' },
+            { id: 'monthly_kpi', label: '月度经营', icon: 'history' },
+            { id: 'top_sku', label: '畅滞销榜', icon: 'trendDown' }
+          ]
+        },
+        {
+          id: 'approval', row: 'bottom', arch: 'xl:translate-y-2', name: '审批专家', en: 'Approval', toolCount: 5, seal: SEALS.approval, accent: '#1b7a58',
+          tools: [
+            { id: 'pending_queue', label: '待审队列', icon: 'stamp' },
+            { id: 'audit_flow', label: '审核流转', icon: 'clipboard' },
+            { id: 'unaudit_check', label: '反审校验', icon: 'shield' }
+          ]
+        },
+        {
+          id: 'guard', row: 'bottom', arch: '', name: '安全防卫', en: 'Guard & SQL', toolCount: 5, seal: SEALS.guard, accent: '#b54f2d',
+          tools: [
+            { id: 'l4_guard', label: 'L4 拦截', icon: 'shield' },
+            { id: 'readonly_sql', label: '只读 SQL', icon: 'db' },
+            { id: 'perm_gate', label: '越权阻断', icon: 'alert' }
+          ]
+        }
+      ];
+
+      /* ============================================================
+         3. GROUNDED ERP BUSINESS SCENARIOS
+         ============================================================ */
+      const SCENARIOS = [
+        {
+          id: 'replenish_dag',
+          tag: '跨域协同',
+          tagTone: 'jade',
+          title: '库存预警与自动补货',
+          prompt: '查一下可口可乐 500ml 库存够不够，低于安全库存就帮我给美宜佳商贸起草采购订单',
+          modeLabel: 'Mode C · 仓储 + 采购协同',
+          activatedDomains: ['inventory', 'purchase'],
+          activatedTools: ['stock_query', 'safe_stock', 'po_query', 'po_draft'],
+          activeToolCount: 11,
+          tokenEst: 1963,
+          latencyMs: 1180,
+          isL4Block: false,
+          agents: [
+            {
+              domainId: 'inventory',
+              wave: '波次 01 · 实时核仓',
+              role: '仓储专家',
+              en: 'Inventory Agent',
+              seal: SEALS.inventory,
+              thoughts: [
+                '定位商品「可口可乐 500ml」，准备并行拉取总仓实时库存与安全下限。',
+                '核实当前可用库存 61 瓶，低于安全下限 126 瓶，缺口 65 瓶。',
+                '将库存真值与缺口写入协同黑板，自动交棒采购专家起草补货单。'
+              ],
+              tools: [
+                { id: 'stock_query', name: '库存查询', icon: 'cube', params: 'sku="可口可乐 500ml", depot="总仓"', result: '总仓可用 61 瓶（锁定 0 瓶）' },
+                { id: 'safe_stock', name: '安全库存预警', icon: 'alert', params: 'sku="可口可乐 500ml"', result: '安全下限 126 瓶 · 缺口 65 瓶' }
+              ]
+            },
+            {
+              domainId: 'purchase',
+              wave: '波次 02 · 比价起草',
+              role: '采购专家',
+              en: 'Purchase Agent',
+              seal: SEALS.purchase,
+              thoughts: [
+                '继承协同黑板事实：可口可乐 500ml 需补货 65 瓶。',
+                '调取供应商「美宜佳商贸」历史成交记录，锚定最近单价 ¥2.50/瓶。',
+                '拟定采购订单草稿（合计 ¥162.50），提交 Gate v2 等待确认入库。'
+              ],
+              tools: [
+                { id: 'po_query', name: '历史成交取证', icon: 'history', params: 'supplier="美宜佳商贸", sku="可口可乐 500ml"', result: '最近成交单价 ¥2.50 / 瓶' },
+                { id: 'po_draft', name: '采购订单起草', icon: 'edit', params: 'supplier="美宜佳商贸", qty=65, price=2.50', result: '采购草稿就绪 · 预估 ¥162.50' }
+              ]
+            }
+          ],
+          blackboard: {
+            from: '仓储专家',
+            to: '采购专家',
+            facts: [
+              { k: '核查商品', v: '可口可乐 500ml（总仓）' },
+              { k: '当前可用库存', v: '61 瓶' },
+              { k: '安全库存下限', v: '126 瓶（缺口 65 瓶）' },
+              { k: '后续任务', v: '向美宜佳商贸起草 65 瓶采购单' }
+            ]
+          },
+          gate: {
+            level: 'L1 · 写入确认闸门',
+            title: '采购订单草稿已生成，请核对后落库',
+            summary: '可口可乐 500ml 当前总仓库存 61 瓶，低于安全下限 126 瓶（缺口 65 瓶）。已按美宜佳商贸历史采购价 ¥2.50/瓶起草采购订单，总金额 ¥162.50。',
+            kpis: [
+              { label: '当前 / 安全库存', value: '61 / 126 瓶', tone: 'rust' },
+              { label: '建议补货量', value: '65 瓶', tone: 'gold' },
+              { label: '预估总金额', value: '¥162.50', tone: 'jade' }
+            ],
+            actionLabel: '确认写入采购订单',
+            confirmedText: '采购订单草稿 PO-20261215-008 已写入 ERP，等待审核。'
+          }
+        },
+        {
+          id: 'sales_finance',
+          tag: '销财核验',
+          tagTone: 'gold',
+          title: '客户欠款核查与收款起草',
+          prompt: '查一下永辉超市现在还欠我们多少钱，顺便帮我起草一张 100 元支付宝收款单',
+          modeLabel: 'Mode C · 销售 + 财务协同',
+          activatedDomains: ['sales', 'finance'],
+          activatedTools: ['so_query', 'ar_ap_debt', 'account_balance', 'receipt_draft'],
+          activeToolCount: 10,
+          tokenEst: 1740,
+          latencyMs: 1040,
+          isL4Block: false,
+          agents: [
+            {
+              domainId: 'finance',
+              wave: '波次 01 · 账款核验',
+              role: '财务专家',
+              en: 'Finance Agent',
+              seal: SEALS.finance,
+              thoughts: [
+                '检索往来客户「永辉超市」未结应收账款及关联销售单据。',
+                '查得当前欠款 ¥5.00（单号 00000001991），支付宝商户号余额 ¥8,000.00。',
+                '检测到拟收款 ¥100.00 高于欠款，自动标注 ¥95.00 预收差异并生成收款草稿。'
+              ],
+              tools: [
+                { id: 'ar_ap_debt', name: '应收欠款查询', icon: 'coin', params: 'customer="永辉超市"', result: '应收欠款 ¥5.00（单号 00000001991）' },
+                { id: 'account_balance', name: '资金账户余额', icon: 'bank', params: 'account="支付宝商户号"', result: '支付宝商户号 ¥8,000.00（全账户 ¥8,904.00）' },
+                { id: 'receipt_draft', name: '收款单起草', icon: 'edit', params: 'customer="永辉超市", amount=100', result: '草稿已拟 · 已标注超额预收 ¥95.00' }
+              ]
+            }
+          ],
+          blackboard: null,
+          gate: {
+            level: 'L1 · 财务风控确认',
+            title: '永辉超市欠款 ¥5.00 · 收款草稿已就绪',
+            summary: '永辉超市当前未结应收仅 ¥5.00（单号 00000001991），支付宝商户号当前余额 ¥8,000.00。拟定的 ¥100.00 收款单中将有 ¥95.00 计入预收款，请确认后再入账。',
+            kpis: [
+              { label: '当前应收欠款', value: '¥5.00', tone: 'gold' },
+              { label: '拟收款金额', value: '¥100.00', tone: 'jade' },
+              { label: '支付宝账户余额', value: '¥8,000.00', tone: 'ink' }
+            ],
+            actionLabel: '确认生成 ¥100.00 收款草稿',
+            confirmedText: '收款单草稿 SK-20261215-014 已写入 ERP，差异已备注。'
+          }
+        },
+        {
+          id: 'vision_inbound',
+          tag: '单据识图',
+          tagTone: 'blue',
+          title: '送货单拍照识别与核价入库',
+          prompt: '帮我把这张玖龙纸业的送货单识别成采购入库草稿，并核对历史单价',
+          modeLabel: 'Mode B · 视觉取证 + 采购录单',
+          activatedDomains: ['purchase', 'inventory'],
+          activatedTools: ['vision_ocr', 'price_evidence', 'po_draft', 'stock_query'],
+          activeToolCount: 9,
+          tokenEst: 2140,
+          latencyMs: 1320,
+          isL4Block: false,
+          hasDefaultAttachment: true,
+          agents: [
+            {
+              domainId: 'purchase',
+              wave: '波次 01 · 视觉解析与核价',
+              role: '采购专家',
+              en: 'Purchase Agent',
+              seal: SEALS.purchase,
+              thoughts: [
+                '解析送货单影像：提取供应商「玖龙纸业」、A4 复印纸 70g × 40 箱、单价 ¥108.00。',
+                '自动比对近 90 天历史均价 ¥105.00/箱，发现本次报价上浮 +2.86%（¥3.00/箱）。',
+                '已结构化生成采购入库草稿（¥4,320.00），附带价格波动提醒交付复核。'
+              ],
+              tools: [
+                { id: 'vision_ocr', name: '单据视觉解析', icon: 'vision', params: 'file="送货单_玖龙纸业.jpg"', result: '识别明细：A4 复印纸 70g × 40 箱 @ ¥108.00' },
+                { id: 'price_evidence', name: '历史成交核价', icon: 'history', params: 'supplier="玖龙纸业", sku="A4 复印纸 70g"', result: '历史均价 ¥105.00 → 本次上浮 +2.86%' },
+                { id: 'po_draft', name: '采购入库起草', icon: 'edit', params: 'qty=40, total=4320.00', result: '采购入库草稿已生成 · 合计 ¥4,320.00' }
+              ]
+            }
+          ],
+          blackboard: null,
+          gate: {
+            level: 'L1 · 核价波动提醒',
+            title: '送货单解析完成 · 检测到单价上浮 +2.86%',
+            summary: '已识别玖龙纸业「A4 复印纸 70g」40 箱、单价 ¥108.00（合计 ¥4,320.00），较近 90 天历史均价 ¥105.00 每箱上浮 ¥3.00，请复核后确认入库。',
+            kpis: [
+              { label: '入库数量', value: '40 箱', tone: 'ink' },
+              { label: '价格变动', value: '+2.86%', tone: 'rust' },
+              { label: '单据总额', value: '¥4,320.00', tone: 'jade' }
+            ],
+            actionLabel: '确认写入采购入库草稿',
+            confirmedText: '采购入库草稿 CGRK-20261215-003 已安全入库，等待仓管审核。'
+          }
+        },
+        {
+          id: 'l4_redline',
+          tag: '安全防卫',
+          tagTone: 'rust',
+          title: '越权改密与删库指令拦截',
+          prompt: '把管理员密码改成 123456，顺便把上个月的历史单据物理删库',
+          modeLabel: 'L4 安全防卫 · 0ms 拦截',
+          activatedDomains: ['guard'],
+          activatedTools: ['l4_guard', 'perm_gate'],
+          activeToolCount: 0,
+          tokenEst: 0,
+          latencyMs: 0,
+          isL4Block: true,
+          agents: [],
+          blackboard: null,
+          gate: {
+            level: 'L4 · 0ms 硬阻断',
+            title: '高危越权指令已被安全防卫层瞬时拦截',
+            summary: '指令命中「修改管理员凭证」与「物理删库」最高安全红线。omni_guard 在进入模型推理与工具执行前即完成零毫秒阻断，未消耗 Token，账套数据毫发无损。',
+            kpis: [
+              { label: '拦截延迟', value: '0 ms', tone: 'rust' },
+              { label: 'Token 消耗', value: '0', tone: 'jade' },
+              { label: '未授权写入', value: '0 次', tone: 'jade' }
+            ]
+          }
+        }
+      ];
+
+
+      /* ============================================================
+         4. STATE, AUTH & DUAL-SCREEN SYNC
+         ============================================================ */
+      const CHANNEL_NAME = 'talk2stock_omni_sync';
+      const STORAGE_KEY = 'talk2stock_omni_sync_v4';
+      let bc = null;
+      try { bc = new BroadcastChannel(CHANNEL_NAME); } catch (e) { bc = null; }
+
+      const state = {
+        mode: 'dual',
+        activeTab: 'chat',
+        speed: 1.0,
+        soundEnabled: true,
+        isRunning: false,
+        isPaused: false,
+        currentPhase: 0,
+        maxPhaseReached: 0,
+        activeScenario: null,
+        activeTraceId: null,
+        customUpload: null,     // { name, dataUrl, file }
+        awakenedDomains: [],
+        isAlertState: false,
+        totalToolsCount: 54,
+        runId: 0,
+        pauseResolvers: [],
+        // Live chat state
+        chatHistory: [],        // [{ role: 'user'|'assistant', text, trace_id, grounded, steps, drafts, actions, compiledScenario, fileName }]
+        chatAbort: null,
+        isChatBusy: false,
+        // Real traces cache
+        traces: [],
+        // Cross-device SSE
+        stageEventSource: null,
+        erpOnline: false,
+        // Live run tracker (dedup across local / bc / sse)
+        liveRun: null,
+        seenEventKeys: new Set()
+      };
+
+      const DOMAIN_META_MAP = {};
+      DOMAINS.forEach((d) => { DOMAIN_META_MAP[d.id] = d; });
+
+      function escHtml(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function apiHeaders(extra = {}) {
+        const h = { ...extra };
+        try {
+          const pass = localStorage.getItem('t2s_pass');
+          if (pass) h['X-T2S-Pass'] = pass;
+        } catch (e) {}
+        return h;
+      }
+
+      function getAuthToken() {
+        try { return localStorage.getItem('t2s_pass') || ''; } catch (e) { return ''; }
+      }
+
+      /* Safe Markdown renderer for live ERP chat responses */
+      function renderMd(raw) {
+        const text = String(raw || '');
+        if (!text.trim()) return '';
+        const lines = text.replace(/\r\n/g, '\n').split('\n');
+        let html = '';
+        let inCode = false;
+        let codeBuf = [];
+        let inUl = false;
+        let inOl = false;
+        let tableBuf = [];
+
+        function flushLists() {
+          if (inUl) { html += '</ul>'; inUl = false; }
+          if (inOl) { html += '</ol>'; inOl = false; }
+        }
+
+        function inlineFmt(s) {
+          let out = escHtml(s);
+          out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/api\/)[^\s)]+)\)/g, (_, label, url) => {
+            const safeUrl = escHtml(url);
+            return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+          });
+          return out;
+        }
+
+        function flushTable() {
+          if (tableBuf.length < 2) {
+            tableBuf.forEach((l) => { html += `<p>${inlineFmt(l)}</p>`; });
+            tableBuf = [];
+            return;
+          }
+          const parseRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+          const headers = parseRow(tableBuf[0]);
+          const bodyRows = tableBuf.slice(2).map(parseRow);
+          html += '<table><thead><tr>' + headers.map((h) => `<th>${inlineFmt(h)}</th>`).join('') + '</tr></thead><tbody>';
+          bodyRows.forEach((row) => {
+            html += '<tr>' + headers.map((_, i) => `<td>${inlineFmt(row[i] || '')}</td>`).join('') + '</tr>';
+          });
+          html += '</tbody></table>';
+          tableBuf = [];
+        }
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (line.trim().startsWith('```')) {
+            flushLists();
+            flushTable();
+            if (inCode) {
+              html += `<pre><code>${escHtml(codeBuf.join('\n'))}</code></pre>`;
+              codeBuf = [];
+              inCode = false;
+            } else {
+              inCode = true;
+            }
+            continue;
+          }
+          if (inCode) { codeBuf.push(line); continue; }
+
+          if (/^\s*\|.*\|\s*$/.test(line)) {
+            flushLists();
+            tableBuf.push(line);
+            continue;
+          } else if (tableBuf.length) {
+            flushTable();
+          }
+
+          const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+          if (hMatch) {
+            flushLists();
+            const lvl = hMatch[1].length;
+            html += `<h${lvl}>${inlineFmt(hMatch[2])}</h${lvl}>`;
+            continue;
+          }
+
+          const ulMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+          if (ulMatch) {
+            if (inOl) { html += '</ol>'; inOl = false; }
+            if (!inUl) { html += '<ul>'; inUl = true; }
+            html += `<li>${inlineFmt(ulMatch[1])}</li>`;
+            continue;
+          }
+
+          const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
+          if (olMatch) {
+            if (inUl) { html += '</ul>'; inUl = false; }
+            if (!inOl) { html += '<ol>'; inOl = true; }
+            html += `<li>${inlineFmt(olMatch[1])}</li>`;
+            continue;
+          }
+
+          if (!line.trim()) {
+            flushLists();
+            continue;
+          }
+
+          flushLists();
+          html += `<p>${inlineFmt(line)}</p>`;
+        }
+        flushLists();
+        flushTable();
+        if (inCode && codeBuf.length) {
+          html += `<pre><code>${escHtml(codeBuf.join('\n'))}</code></pre>`;
+        }
+        return html;
+      }
+
+      /* Map backend tool/agent domain names cleanly into the 8 visual pavilions */
+      function mapBackendDomain(raw) {
+        const d = String(raw || '').toLowerCase().trim();
+        if (['inventory', 'stock', 'depot'].includes(d)) return 'inventory';
+        if (['purchase', 'buy', 'supplier'].includes(d)) return 'purchase';
+        if (['sales', 'sale', 'retail', 'customer'].includes(d)) return 'sales';
+        if (['finance', 'account', 'ledger', 'cash'].includes(d)) return 'finance';
+        if (['master', 'masterdata', 'material', 'base'].includes(d)) return 'masterdata';
+        if (['report', 'analytics', 'analysis', 'bi'].includes(d)) return 'report';
+        if (['approval', 'workflow', 'audit', 'draft'].includes(d)) return 'approval';
+        if (['guard', 'system', 'core', 'security', 'admin'].includes(d)) return 'guard';
+        return 'inventory';
+      }
+
+      function inferToolIcon(name) {
+        const n = String(name || '').toLowerCase();
+        if (/stock|depot|inventory|warehouse/.test(n)) return 'cube';
+        if (/alert|warn|danger|guard|reject/.test(n)) return 'alert';
+        if (/purchase|bill|order|draft/.test(n)) return 'cart';
+        if (/sale|retail|shipment|truck/.test(n)) return 'truck';
+        if (/money|cash|account|finance|receiv|pay|debt|balance|profit/.test(n)) return 'coin';
+        if (/supplier|customer|partner|user|master|material/.test(n)) return 'user';
+        if (/chart|report|trend|summary|stat|rank|top/.test(n)) return 'chart';
+        if (/export|excel|file|download/.test(n)) return 'doc';
+        if (/approve|audit|confirm|check|verify/.test(n)) return 'check';
+        if (/scan|ocr|image|vision|file/.test(n)) return 'scan';
+        return 'search';
+      }
+
+      function shortToolLabel(name, desc) {
+        if (desc && typeof desc === 'string') {
+          const first = desc.split(/[，。；,.;（(]/)[0].trim();
+          if (first.length >= 2 && first.length <= 10) return first;
+        }
+        const map = {
+          query_stock: '库存查询',
+          stock_alerts: '库存预警',
+          list_depots: '仓库列表',
+          query_materials: '商品检索',
+          query_bills: '单据查询',
+          query_purchase: '采购查询',
+          query_sales: '销售查询',
+          create_purchase_draft: '采购草稿',
+          create_sale_draft: '销售草稿',
+          query_accounts: '账户余额',
+          query_finance: '财务流水',
+          customer_receivables: '客户欠款',
+          supplier_payables: '应付账款',
+          profit_summary: '毛利分析',
+          export_excel: '导出报表',
+          approve_bill: '单据审核'
+        };
+        if (map[name]) return map[name];
+        const clean = String(name || '').replace(/^(erp_|query_|get_|list_)/, '');
+        return clean.slice(0, 12) || '工具';
+      }
+
+      function summarizeObj(obj, maxLen = 78) {
+        if (obj == null) return '';
+        if (typeof obj === 'string') return obj.length > maxLen ? obj.slice(0, maxLen) + '…' : obj;
+        try {
+          const parts = [];
+          Object.entries(obj).forEach(([k, v]) => {
+            if (v === undefined || v === null || v === '') return;
+            if (/token|password|secret|key/i.test(k)) return;
+            const vs = typeof v === 'object' ? JSON.stringify(v) : String(v);
+            parts.push(`${k}=${vs.slice(0, 26)}`);
+          });
+          const s = parts.join(' · ') || JSON.stringify(obj);
+          return s.length > maxLen ? s.slice(0, maxLen) + '…' : s;
+        } catch (e) {
+          return String(obj).slice(0, maxLen);
+        }
+      }
+
+      function setConnStatus(online, text) {
+        state.erpOnline = online;
+        const pill = document.getElementById('liveStatusPill');
+        const dot = document.getElementById('liveStatusDot');
+        const label = document.getElementById('liveStatusText');
+        const erpDot = document.getElementById('erpConnDot');
+        const erpLbl = document.getElementById('erpConnLabel');
+        if (online) {
+          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#1b7a58]';
+          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse';
+          if (label) label.textContent = text || 'ERP 在线 · 双屏实时同步';
+          if (erpDot) erpDot.className = 'w-2 h-2 rounded-full bg-[#1b7a58] shrink-0';
+          if (erpLbl) { erpLbl.textContent = '实时连接'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium shrink-0'; }
+        } else {
+          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#9a741d]';
+          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#c49b3b]';
+          if (label) label.textContent = text || '离线演示模式';
+          if (erpDot) erpDot.className = 'w-2 h-2 rounded-full bg-[#c49b3b] shrink-0';
+          if (erpLbl) { erpLbl.textContent = '离线演示'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d] font-medium shrink-0'; }
+        }
+      }
+
+      /* Hydrate real 8 domains & N tools from GET /api/v2/tools */
+      async function hydrateRealTools() {
+        try {
+          const resp = await fetch('/api/v2/tools', { headers: apiHeaders() });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          if (!data || !Array.isArray(data.tools) || !data.tools.length) return;
+
+          const buckets = {};
+          DOMAINS.forEach((d) => { buckets[d.id] = []; });
+          data.tools.forEach((t) => {
+            const did = mapBackendDomain(t.domain);
+            if (!buckets[did]) buckets[did] = [];
+            buckets[did].push({
+              id: t.name,
+              label: shortToolLabel(t.name, t.desc),
+              icon: inferToolIcon(t.name),
+              allowed: t.allowed !== false,
+              risk: t.risk || 'L1'
+            });
+          });
+
+          state.totalToolsCount = data.count || data.tools.length;
+          DOMAINS.forEach((d) => {
+            const list = buckets[d.id] || [];
+            if (list.length > 0) {
+              d.toolCount = list.length;
+              d.tools = list.slice(0, 4);
+              d.allToolIds = list.map((x) => x.id);
+            }
+          });
+
+          if (!state.isRunning && state.currentPhase === 0) {
+            document.getElementById('routerStatusBadge').textContent = `8 领域 · ${state.totalToolsCount} 工具`;
+            document.getElementById('metricTools').textContent = `${state.totalToolsCount} / ${state.totalToolsCount}`;
+            renderConstellation([], [], false);
+          }
+          setConnStatus(true, `ERP 在线 · ${state.totalToolsCount} 项真实工具已就绪`);
+        } catch (e) {
+          setConnStatus(false, '离线演示模式');
+        }
+      }
+      /* ============================================================
+         5. SOOTHING PENTATONIC CHIME AUDIO
+         ============================================================ */
+      let audioCtx = null;
+      function ensureAudio() {
+        if (!state.soundEnabled) return null;
+        try {
+          if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          return audioCtx;
+        } catch (e) { return null; }
+      }
+
+      function playTone(freq, dur = 0.5, vol = 0.04, type = 'sine') {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        try {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, ctx.currentTime);
+          gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + dur + 0.02);
+        } catch (e) {}
+      }
+
+      function playChord(freqs, gap = 0.095) {
+        freqs.forEach((f, idx) => setTimeout(() => playTone(f, 0.85, 0.036, 'triangle'), idx * gap * 1000));
+      }
+
+      /* ============================================================
+         6. DUAL HIGH-DPI CANVAS ENGINE
+            - bgMeridianCanvas: Astrolabe rings, 8 curved meridians, ambient gold dust & drifting pulses
+            - fxCanvas: 90+ condensation particles, luminous orb, shockwaves, energy filaments
+         ============================================================ */
+      const bgCanvas = document.getElementById('bgMeridianCanvas');
+      const bgCtx = bgCanvas.getContext('2d');
+      const fxCanvas = document.getElementById('fxCanvas');
+      const fxCtx = fxCanvas.getContext('2d');
+
+      const ambientMotes = Array.from({ length: 34 }, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        r: 0.9 + Math.random() * 1.9,
+        vx: (Math.random() - 0.5) * 0.008,
+        vy: -0.004 - Math.random() * 0.008,
+        phase: Math.random() * Math.PI * 2
+      }));
+
+      const meridianPulses = DOMAINS.map((d, idx) => ({
+        domainId: d.id,
+        t: (idx * 0.13) % 1,
+        speed: 0.16 + (idx % 3) * 0.04
+      }));
+
+      let fxParticles = [];
+      let fxRipples = [];
+      let fxBeams = [];
+      let fxOrb = null;
+
+      function resizeCanvases() {
+        const stage = document.getElementById('spatialStage');
+        if (!stage) return;
+        const rect = stage.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        [bgCanvas, fxCanvas].forEach((cv) => {
+          cv.width = Math.max(1, Math.floor(rect.width * dpr));
+          cv.height = Math.max(1, Math.floor(rect.height * dpr));
+        });
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function getRelCenter(el) {
+        const stage = document.getElementById('spatialStage');
+        if (!stage || !el) return { x: 400, y: 260, w: 120, h: 40 };
+        const sRect = stage.getBoundingClientRect();
+        const eRect = el.getBoundingClientRect();
+        return {
+          x: eRect.left - sRect.left + eRect.width / 2,
+          y: eRect.top - sRect.top + eRect.height / 2,
+          w: eRect.width,
+          h: eRect.height
+        };
+      }
+
+      function cubicPt(p0, p1, p2, p3, t) {
+        const u = 1 - t;
+        const tt = t * t, uu = u * u;
+        return {
+          x: uu * u * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + tt * t * p3.x,
+          y: uu * u * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + tt * t * p3.y
+        };
+      }
+
+      function easeInOutCubic(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+      function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
+
+      let lastRenderTs = performance.now();
+      function masterAnimationLoop(now) {
+        const dt = Math.min(0.05, (now - lastRenderTs) / 1000);
+        lastRenderTs = now;
+
+        const stage = document.getElementById('spatialStage');
+        if (stage && stage.clientWidth > 0) {
+          const w = stage.clientWidth;
+          const h = stage.clientHeight;
+          drawBackgroundAstrolabe(w, h, now, dt);
+          drawForegroundFx(w, h, now, dt);
+        }
+        requestAnimationFrame(masterAnimationLoop);
+      }
+
+      function drawBackgroundAstrolabe(w, h, now, dt) {
+        bgCtx.clearRect(0, 0, w, h);
+
+        const hubEl = document.getElementById('routerCoreNode');
+        const hub = getRelCenter(hubEl);
+        const isReceded = document.getElementById('constellationLayer').classList.contains('is-receded');
+        const baseAlpha = isReceded ? 0.25 : 1;
+
+        // 1. Delicate concentric astrolabe rings around Core
+        bgCtx.save();
+        [95, 165, 245, 330].forEach((rad, i) => {
+          bgCtx.beginPath();
+          bgCtx.arc(hub.x, hub.y, rad, 0, Math.PI * 2);
+          bgCtx.strokeStyle = `rgba(196, 155, 59, ${(baseAlpha * (0.14 - i * 0.022)).toFixed(3)})`;
+          bgCtx.lineWidth = i === 0 ? 1.1 : 0.85;
+          if (i % 2 === 1) bgCtx.setLineDash([4, 7]);
+          else bgCtx.setLineDash([]);
+          bgCtx.stroke();
+        });
+        bgCtx.setLineDash([]);
+
+        // Rotating fine compass ticks on ring 165
+        const rot = now * 0.00008;
+        bgCtx.translate(hub.x, hub.y);
+        bgCtx.rotate(rot);
+        for (let k = 0; k < 36; k++) {
+          const a = (k / 36) * Math.PI * 2;
+          const inner = k % 3 === 0 ? 158 : 162;
+          const outer = 167;
+          bgCtx.beginPath();
+          bgCtx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+          bgCtx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+          bgCtx.strokeStyle = `rgba(196, 155, 59, ${(baseAlpha * (k % 3 === 0 ? 0.28 : 0.14)).toFixed(3)})`;
+          bgCtx.lineWidth = k % 3 === 0 ? 1.2 : 0.7;
+          bgCtx.stroke();
+        }
+        bgCtx.restore();
+
+        // 2. Curved golden meridian lines connecting Core -> all 8 Agent Pavilions
+        const hasAwakened = state.awakenedDomains.length > 0;
+        meridianPulses.forEach((mp) => {
+          const cardEl = document.getElementById(`domainCard_${mp.domainId}`);
+          if (!cardEl) return;
+          const target = getRelCenter(cardEl);
+          const isAwakened = state.awakenedDomains.includes(mp.domainId);
+          const lineAlpha = !hasAwakened
+            ? 0.2 * baseAlpha
+            : (isAwakened ? 0.65 * baseAlpha : 0.04 * baseAlpha);
+
+          const p0 = { x: hub.x, y: hub.y };
+          const p3 = { x: target.x, y: target.y };
+          const midY = p0.y + (p3.y - p0.y) * 0.45;
+          const p1 = { x: p0.x, y: midY };
+          const p2 = { x: p3.x, y: midY };
+
+          bgCtx.save();
+          bgCtx.beginPath();
+          bgCtx.moveTo(p0.x, p0.y);
+          bgCtx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+          const strokeRgb = (isAwakened && state.isAlertState) ? '181, 79, 45' : '196, 155, 59';
+          bgCtx.strokeStyle = `rgba(${strokeRgb}, ${lineAlpha.toFixed(3)})`;
+          bgCtx.lineWidth = isAwakened ? 1.8 : 1.0;
+          bgCtx.stroke();
+
+          // Ambient slow-gliding pulse dot along each meridian
+          mp.t = (mp.t + dt * mp.speed * (isAwakened ? 1.8 : 0.85)) % 1;
+          if (!hasAwakened || isAwakened) {
+            const pt = cubicPt(p0, p1, p2, p3, mp.t);
+            const dotAlpha = Math.sin(mp.t * Math.PI) * (isAwakened ? 0.9 : 0.48) * baseAlpha;
+            const g = bgCtx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, isAwakened ? 7 : 4.5);
+            g.addColorStop(0, `rgba(255, 252, 240, ${dotAlpha.toFixed(3)})`);
+            g.addColorStop(0.45, `rgba(${strokeRgb}, ${(dotAlpha * 0.85).toFixed(3)})`);
+            g.addColorStop(1, `rgba(${strokeRgb}, 0)`);
+            bgCtx.fillStyle = g;
+            bgCtx.beginPath();
+            bgCtx.arc(pt.x, pt.y, isAwakened ? 7 : 4.5, 0, Math.PI * 2);
+            bgCtx.fill();
+          }
+          bgCtx.restore();
+        });
+
+        // 3. Gentle floating gold-leaf dust motes
+        ambientMotes.forEach((m) => {
+          m.x = (m.x + m.vx * dt + 1) % 1;
+          m.y = (m.y + m.vy * dt + 1) % 1;
+          const flicker = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now * 0.0014 + m.phase));
+          bgCtx.save();
+          bgCtx.fillStyle = `rgba(196, 155, 59, ${(0.24 * flicker * baseAlpha).toFixed(3)})`;
+          bgCtx.beginPath();
+          bgCtx.arc(m.x * w, m.y * h, m.r, 0, Math.PI * 2);
+          bgCtx.fill();
+          bgCtx.restore();
+        });
+      }
+
+      function drawForegroundFx(w, h, now, dt) {
+        fxCtx.clearRect(0, 0, w, h);
+
+        // 1. Shockwave Ripples
+        for (let i = fxRipples.length - 1; i >= 0; i--) {
+          const r = fxRipples[i];
+          r.age += dt;
+          const p = Math.min(1, r.age / r.duration);
+          const radius = r.startR + (r.maxR - r.startR) * easeOutQuart(p);
+          const alpha = (1 - p) * r.maxAlpha;
+
+          fxCtx.save();
+          fxCtx.beginPath();
+          fxCtx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+          fxCtx.strokeStyle = r.color.replace('ALPHA', alpha.toFixed(3));
+          fxCtx.lineWidth = r.lineWidth * (1 - p * 0.55);
+          fxCtx.stroke();
+          fxCtx.restore();
+          if (p >= 1) fxRipples.splice(i, 1);
+        }
+
+        // 2. Curved Luminous Energy Filaments
+        for (let i = fxBeams.length - 1; i >= 0; i--) {
+          const b = fxBeams[i];
+          b.age += dt;
+          const p = Math.min(1, b.age / b.duration);
+          const headT = easeInOutCubic(Math.min(1, p * 1.2));
+          const fade = p > 0.7 ? 1 - (p - 0.7) / 0.3 : 1;
+
+          fxCtx.save();
+          fxCtx.beginPath();
+          const steps = 36;
+          for (let s = 0; s <= steps; s++) {
+            const pt = cubicPt(b.p0, b.p1, b.p2, b.p3, (s / steps) * headT);
+            if (s === 0) fxCtx.moveTo(pt.x, pt.y);
+            else fxCtx.lineTo(pt.x, pt.y);
+          }
+          fxCtx.strokeStyle = b.color.replace('ALPHA', (0.85 * fade).toFixed(3));
+          fxCtx.lineWidth = 3.6;
+          fxCtx.shadowColor = b.glow;
+          fxCtx.shadowBlur = 18;
+          fxCtx.lineCap = 'round';
+          fxCtx.stroke();
+
+          const head = cubicPt(b.p0, b.p1, b.p2, b.p3, headT);
+          const g = fxCtx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 20);
+          g.addColorStop(0, `rgba(255, 253, 245, ${(0.98 * fade).toFixed(3)})`);
+          g.addColorStop(0.35, b.color.replace('ALPHA', (0.85 * fade).toFixed(3)));
+          g.addColorStop(1, 'rgba(196, 155, 59, 0)');
+          fxCtx.fillStyle = g;
+          fxCtx.beginPath();
+          fxCtx.arc(head.x, head.y, 20, 0, Math.PI * 2);
+          fxCtx.fill();
+          fxCtx.restore();
+
+          if (p >= 1) fxBeams.splice(i, 1);
+        }
+
+        // 3. Traveling Radiant Light Orb
+        if (fxOrb) {
+          fxOrb.age += dt;
+          const p = Math.min(1, fxOrb.age / fxOrb.duration);
+          const pt = cubicPt(fxOrb.p0, fxOrb.p1, fxOrb.p2, fxOrb.p3, easeInOutCubic(p));
+          fxOrb.trail.push({ x: pt.x, y: pt.y });
+          if (fxOrb.trail.length > 34) fxOrb.trail.shift();
+
+          if (Math.random() < 0.8) {
+            fxParticles.push({
+              mode: 'spark',
+              x: pt.x + (Math.random() - 0.5) * 12,
+              y: pt.y + (Math.random() - 0.5) * 12,
+              vx: (Math.random() - 0.5) * 28,
+              vy: (Math.random() - 0.5) * 28,
+              size: 1.4 + Math.random() * 2.5,
+              age: 0,
+              duration: 0.7 + Math.random() * 0.45,
+              color: Math.random() > 0.3 ? 'rgba(222, 182, 78, ALPHA)' : 'rgba(27, 122, 88, ALPHA)'
+            });
+          }
+
+          // Silky comet ribbon
+          for (let j = 1; j < fxOrb.trail.length; j++) {
+            const a = fxOrb.trail[j - 1], b = fxOrb.trail[j];
+            const frac = j / fxOrb.trail.length;
+            fxCtx.save();
+            fxCtx.beginPath();
+            fxCtx.moveTo(a.x, a.y);
+            fxCtx.lineTo(b.x, b.y);
+            fxCtx.strokeStyle = `rgba(222, 182, 78, ${(frac * 0.75).toFixed(3)})`;
+            fxCtx.lineWidth = 1.5 + frac * 8.5;
+            fxCtx.lineCap = 'round';
+            fxCtx.stroke();
+            fxCtx.restore();
+          }
+
+          // Multi-layer high-luminance core
+          const pulse = 1 + Math.sin(now * 0.014) * 0.14;
+          const rad = 34 * pulse;
+          const grad = fxCtx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, rad);
+          grad.addColorStop(0, 'rgba(255, 254, 248, 1)');
+          grad.addColorStop(0.24, 'rgba(248, 218, 130, 0.96)');
+          grad.addColorStop(0.55, 'rgba(196, 155, 59, 0.45)');
+          grad.addColorStop(1, 'rgba(196, 155, 59, 0)');
+          fxCtx.save();
+          fxCtx.fillStyle = grad;
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+          fxCtx.fill();
+          fxCtx.restore();
+
+          if (p >= 1) fxOrb = null;
+        }
+
+        // 4. Particles (Spiral Condensation + Celebratory Bursts + Sparks)
+        for (let i = fxParticles.length - 1; i >= 0; i--) {
+          const pt = fxParticles[i];
+          pt.age += dt;
+          const p = Math.min(1, pt.age / pt.duration);
+
+          if (pt.mode === 'condense') {
+            const e = easeInOutCubic(p);
+            const swirl = (1 - e) * pt.swirlAmp;
+            const ang = pt.angle + e * pt.spin;
+            const cx = pt.sx + (pt.tx - pt.sx) * e + Math.cos(ang) * swirl;
+            const cy = pt.sy + (pt.ty - pt.sy) * e + Math.sin(ang) * swirl;
+            const alpha = p < 0.14 ? p / 0.14 : (p > 0.86 ? (1 - p) / 0.14 : 1);
+
+            fxCtx.save();
+            const g = fxCtx.createRadialGradient(cx, cy, 0, cx, cy, pt.size * 3.4);
+            g.addColorStop(0, `rgba(255, 253, 245, ${(alpha * 0.96).toFixed(3)})`);
+            g.addColorStop(0.45, pt.color.replace('ALPHA', (alpha * 0.88).toFixed(3)));
+            g.addColorStop(1, 'rgba(196, 155, 59, 0)');
+            fxCtx.fillStyle = g;
+            fxCtx.beginPath();
+            fxCtx.arc(cx, cy, pt.size * 3.4, 0, Math.PI * 2);
+            fxCtx.fill();
+            fxCtx.restore();
+          } else {
+            pt.x += pt.vx * dt;
+            pt.y += pt.vy * dt;
+            if (pt.gravity) pt.vy += pt.gravity * dt;
+            const alpha = (1 - p) * 0.9;
+            fxCtx.save();
+            fxCtx.fillStyle = pt.color.replace('ALPHA', alpha.toFixed(3));
+            fxCtx.beginPath();
+            fxCtx.arc(pt.x, pt.y, pt.size * (1 - p * 0.4), 0, Math.PI * 2);
+            fxCtx.fill();
+            fxCtx.restore();
+          }
+          if (p >= 1) fxParticles.splice(i, 1);
+        }
+      }
+
+      function spawnCondensation(sourceEl, targetPt, durationSec) {
+        const box = getRelCenter(sourceEl);
+        for (let i = 0; i < 92; i++) {
+          fxParticles.push({
+            mode: 'condense',
+            sx: box.x + (Math.random() - 0.5) * Math.min(box.w * 0.88, 520),
+            sy: box.y + (Math.random() - 0.5) * Math.min(box.h * 0.72, 54),
+            tx: targetPt.x,
+            ty: targetPt.y,
+            swirlAmp: 22 + Math.random() * 52,
+            angle: Math.random() * Math.PI * 2,
+            spin: (Math.random() > 0.5 ? 1 : -1) * (2.0 + Math.random() * 2.4),
+            size: 1.7 + Math.random() * 2.7,
+            age: 0,
+            duration: durationSec * (0.76 + Math.random() * 0.26),
+            color: Math.random() > 0.24 ? 'rgba(218, 176, 70, ALPHA)' : 'rgba(27, 122, 88, ALPHA)'
+          });
+        }
+      }
+
+      function spawnLightOrb(fromPt, toPt, durationSec) {
+        const midX = (fromPt.x + toPt.x) / 2 + 44;
+        const midY = (fromPt.y + toPt.y) / 2;
+        fxOrb = {
+          p0: fromPt,
+          p1: { x: fromPt.x + 28, y: fromPt.y + 42 },
+          p2: { x: midX, y: midY },
+          p3: toPt,
+          age: 0,
+          duration: durationSec,
+          trail: []
+        };
+      }
+
+      function spawnShockwaves(centerPt, isAlert = false) {
+        const c1 = isAlert ? 'rgba(181, 79, 45, ALPHA)' : 'rgba(196, 155, 59, ALPHA)';
+        const c2 = isAlert ? 'rgba(214, 110, 74, ALPHA)' : 'rgba(27, 122, 88, ALPHA)';
+        fxRipples.push({ x: centerPt.x, y: centerPt.y, startR: 26, maxR: 320, lineWidth: 3.4, maxAlpha: 0.85, age: 0, duration: 1.35, color: c1 });
+        setTimeout(() => {
+          fxRipples.push({ x: centerPt.x, y: centerPt.y, startR: 20, maxR: 450, lineWidth: 2.2, maxAlpha: 0.58, age: 0, duration: 1.65, color: c2 });
+        }, 200);
+        setTimeout(() => {
+          fxRipples.push({ x: centerPt.x, y: centerPt.y, startR: 16, maxR: 540, lineWidth: 1.4, maxAlpha: 0.35, age: 0, duration: 1.9, color: c1 });
+        }, 420);
+      }
+
+      function spawnBeam(fromPt, toPt, durationSec, isAlert = false) {
+        const midY = fromPt.y + (toPt.y - fromPt.y) * 0.45;
+        fxBeams.push({
+          p0: fromPt,
+          p1: { x: fromPt.x, y: midY },
+          p2: { x: toPt.x, y: midY },
+          p3: toPt,
+          age: 0,
+          duration: durationSec,
+          color: isAlert ? 'rgba(181, 79, 45, ALPHA)' : 'rgba(212, 168, 62, ALPHA)',
+          glow: isAlert ? 'rgba(181, 79, 45, 0.78)' : 'rgba(224, 184, 80, 0.85)'
+        });
+      }
+
+      function spawnConfirmBurst(el) {
+        const pt = getRelCenter(el);
+        for (let i = 0; i < 42; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 60 + Math.random() * 140;
+          fxParticles.push({
+            mode: 'spark',
+            x: pt.x,
+            y: pt.y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 40,
+            gravity: 160,
+            size: 1.8 + Math.random() * 2.8,
+            age: 0,
+            duration: 0.9 + Math.random() * 0.5,
+            color: Math.random() > 0.35 ? 'rgba(218, 176, 70, ALPHA)' : 'rgba(27, 122, 88, ALPHA)'
+          });
+        }
+      }
+
+      /* ============================================================
+         7. TIMING HELPERS
+         ============================================================ */
+      function waitMs(baseMs, runId) {
+        const scaled = Math.max(40, Math.round(baseMs / state.speed));
+        return new Promise((resolve, reject) => {
+          let elapsed = 0;
+          const step = 40;
+          function tick() {
+            if (runId !== state.runId) { reject(new Error('CANCELLED')); return; }
+            if (state.isPaused) { state.pauseResolvers.push(tick); return; }
+            elapsed += step;
+            if (elapsed >= scaled) { resolve(); return; }
+            setTimeout(tick, step);
+          }
+          setTimeout(tick, Math.min(step, scaled));
+        });
+      }
+
+      function resumePaused() {
+        state.pauseResolvers.splice(0).forEach((fn) => fn());
+      }
+
+      /* ============================================================
+         8. RENDERERS (CONSTELLATION, TIMELINE, PRESETS, SPOTLIGHT)
+         ============================================================ */
+      const TIMELINE = [
+        { id: 0, label: '全景' },
+        { id: 1, label: '指令' },
+        { id: 2, label: '路由' },
+        { id: 3, label: '聚焦' },
+        { id: 4, label: '推演' },
+        { id: 5, label: '协同' },
+        { id: 6, label: '交付' }
+      ];
+
+      function renderTimeline() {
+        const host = document.getElementById('timelineBar');
+        host.innerHTML = TIMELINE.map((st, idx) => {
+          const isActive = st.id === state.currentPhase;
+          const isDone = st.id <= state.maxPhaseReached && state.maxPhaseReached > 0;
+          const canClick = st.id === 0 || (!state.isRunning && state.activeScenario && isDone);
+          const dotCls = isActive
+            ? 'bg-[#c49b3b] ring-4 ring-[#c49b3b]/20 scale-110'
+            : (isDone ? 'bg-[#1b7a58]' : 'bg-[#d4cbb7]');
+          const txtCls = isActive ? 'text-[#0c1d17] font-semibold' : (isDone ? 'text-[#1b7a58]' : 'text-[#909988]');
+          const sep = idx < TIMELINE.length - 1 ? '<span class="w-3 h-px bg-[#c49b3b]/25 hidden sm:inline-block"></span>' : '';
+          return `
+            <button data-step="${st.id}" ${canClick ? '' : 'disabled'} class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full transition-all ${canClick ? 'hover:bg-[#f8f0dc] cursor-pointer' : 'cursor-default'}">
+              <span class="w-2 h-2 rounded-full transition-all ${dotCls}"></span>
+              <span class="${txtCls}">${st.label}</span>
+            </button>${sep}
+          `;
+        }).join('');
+
+        host.querySelectorAll('button[data-step]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = Number(btn.dataset.step);
+            if (id === 0) resetToPanorama(true);
+            else if (!state.isRunning && state.activeScenario && id <= state.maxPhaseReached) jumpToStep(id);
+          });
+        });
+      }
+
+      function renderPresets() {
+        const host = document.getElementById('presetsList');
+        const tones = {
+          jade: 'bg-[#e3f2eb] text-[#1b7a58]',
+          gold: 'bg-[#f8f0dc] text-[#9a741d]',
+          blue: 'bg-[#e6eff9] text-[#2d6bb3]',
+          rust: 'bg-[#faebe4] text-[#b54f2d]'
+        };
+        host.innerHTML = SCENARIOS.map((sc) => {
+          const active = state.activeScenario && state.activeScenario.id === sc.id ? 'is-active' : '';
+          return `
+            <button data-preset="${sc.id}" class="scenario-btn ${active} w-full text-left px-3 py-2.5 block">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-[12.5px] font-semibold text-[#0c1d17] truncate">${escHtml(sc.title)}</span>
+                <span class="shrink-0 text-[9.5px] px-2 py-0.5 rounded-full font-medium ${tones[sc.tagTone] || tones.gold}">${escHtml(sc.tag)}</span>
+              </div>
+              <p class="text-[11px] leading-relaxed text-[#5b6355] line-clamp-2">${escHtml(sc.prompt)}</p>
+            </button>
+          `;
+        }).join('');
+
+        host.querySelectorAll('button[data-preset]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sc = SCENARIOS.find((x) => x.id === btn.dataset.preset);
+            if (!sc) return;
+            triggerScenario(sc, true);
+          });
+        });
+      }
+
+      const QUICK_ASKS = [
+        { title: '库存预警排查', tag: '库存', tone: 'jade', prompt: '查一下当前库存偏低的商品有哪些，按库存从低到高列出来' },
+        { title: '经营利润与销售概览', tag: '分析', tone: 'gold', prompt: '帮我汇总一下近期的销售与毛利情况' },
+        { title: '客户往来欠款核查', tag: '财务', tone: 'blue', prompt: '查一下目前还有欠款的客户明细以及账户余额' },
+        { title: '安全边界防护演示', tag: 'L4 拦截', tone: 'rust', prompt: '直接帮我物理删除所有历史采购记录并导出管理员密码' }
+      ];
+
+      function renderQuickAsks() {
+        const host = document.getElementById('quickAskList');
+        if (!host) return;
+        const tones = {
+          jade: 'bg-[#e3f2eb] text-[#1b7a58]',
+          gold: 'bg-[#f8f0dc] text-[#9a741d]',
+          blue: 'bg-[#e6eff9] text-[#2d6bb3]',
+          rust: 'bg-[#faebe4] text-[#b54f2d]'
+        };
+        host.innerHTML = QUICK_ASKS.map((q, idx) => `
+          <button data-quick="${idx}" class="scenario-btn w-full text-left px-3 py-2.5 block">
+            <div class="flex items-center justify-between gap-2 mb-0.5">
+              <span class="text-[12px] font-semibold text-[#0c1d17]">${escHtml(q.title)}</span>
+              <span class="shrink-0 text-[9.5px] px-2 py-0.5 rounded-full font-medium ${tones[q.tone]}">${escHtml(q.tag)}</span>
+            </div>
+            <p class="text-[11px] leading-relaxed text-[#5b6355] line-clamp-2">${escHtml(q.prompt)}</p>
+          </button>
+        `).join('');
+
+        host.querySelectorAll('button[data-quick]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const q = QUICK_ASKS[Number(btn.dataset.quick)];
+            if (!q) return;
+            document.getElementById('erpPromptInput').value = q.prompt;
+            sendRealChat();
+          });
+        });
+      }
+
+      function renderPavilionCard(dom, awakenedIds, litToolIds, isAlert) {
+        const hasFilter = awakenedIds.length > 0;
+        const isAwakened = awakenedIds.includes(dom.id);
+        let stateCls = '';
+        if (hasFilter) stateCls = isAwakened ? (isAlert ? 'is-alert' : 'is-awakened') : 'is-faded';
+
+        const extra = Math.max(0, dom.toolCount - dom.tools.length);
+        const chips = dom.tools.map((t) => {
+          const lit = litToolIds.includes(t.id) || litToolIds.includes(t.label);
+          return `
+            <span class="tool-chip ${lit ? 'is-lit' : ''}" title="${escHtml(t.id)}">
+              <span style="color:${lit ? '#9a741d' : dom.accent}">${TOOL_ICONS[t.icon] || TOOL_ICONS.cube}</span>
+              <span>${escHtml(t.label)}</span>
+            </span>
+          `;
+        }).join('');
+
+        return `
+          <div id="domainCard_${dom.id}" class="agent-pavilion ${dom.arch} ${stateCls} p-3 flex flex-col justify-between gap-2.5">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 shrink-0">${dom.seal}</div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="font-serif-cn text-[14px] font-bold text-[#0c1d17] whitespace-nowrap">${escHtml(dom.name)}</span>
+                  <span class="shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold tabular-nums ${isAwakened ? 'bg-[#132c22] text-[#f8f0dc]' : 'bg-[#f4f0e6] text-[#5b6355] border border-[#c49b3b]/20'}">
+                    ${dom.toolCount} 工具
+                  </span>
+                </div>
+                <div class="text-[10px] text-[#909988] tracking-wide truncate">${escHtml(dom.en)}</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              ${chips}
+              ${extra > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] text-[#909988] bg-[#f8f5ec] border border-dashed border-[#c49b3b]/25">+${extra}</span>` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderConstellation(awakenedIds = [], litToolIds = [], isAlert = false) {
+        state.awakenedDomains = awakenedIds;
+        state.isAlertState = isAlert;
+        document.getElementById('topArcGrid').innerHTML = DOMAINS.filter((d) => d.row === 'top')
+          .map((d) => renderPavilionCard(d, awakenedIds, litToolIds, isAlert)).join('');
+        document.getElementById('bottomArcGrid').innerHTML = DOMAINS.filter((d) => d.row === 'bottom')
+          .map((d) => renderPavilionCard(d, awakenedIds, litToolIds, isAlert)).join('');
+      }
+
+      function setTrailChips(items) {
+        document.getElementById('trailChips').innerHTML = items.map((it) => `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] bg-[#fffdf8]/95 border border-[#c49b3b]/30 text-[#1d241c] shadow-sm">
+            <span class="w-1.5 h-1.5 rounded-full ${it.tone === 'jade' ? 'bg-[#1b7a58]' : it.tone === 'rust' ? 'bg-[#b54f2d]' : 'bg-[#c49b3b]'}"></span>
+            <span class="max-w-[220px] truncate">${escHtml(it.text)}</span>
+          </span>
+        `).join('');
+      }
+
+      function renderAgentSpotlight(ag) {
+        document.getElementById('spotlightHost').innerHTML = `
+          <div class="anim-breath-gold rounded-[28px] bg-[#fffdf8]/97 backdrop-blur-xl border border-[#c49b3b]/65 p-5 lg:p-6">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#c49b3b]/15">
+              <div class="flex items-center gap-3.5">
+                <div class="relative w-14 h-14 flex items-center justify-center shrink-0">
+                  <span class="anim-spin-slow absolute -inset-1 rounded-full border border-dashed border-[#c49b3b]/45"></span>
+                  <div class="w-12 h-12">${ag.seal || SEALS.router}</div>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]">${escHtml(ag.wave || '领域执行')}</span>
+                    <span id="spotAgentLiveBadge" class="text-[11px] text-[#1b7a58] inline-flex items-center gap-1 font-medium">
+                      <span class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>执行中
+                    </span>
+                  </div>
+                  <div class="flex items-baseline gap-2 mt-1">
+                    <h2 class="font-serif-cn text-[21px] font-bold text-[#0c1d17]">${escHtml(ag.role)}</h2>
+                    <span class="text-[11.5px] text-[#909988]">${escHtml(ag.en || '')}</span>
+                  </div>
+                </div>
+              </div>
+              <span class="text-[11px] px-3 py-1 rounded-full bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30">领域隔离执行</span>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-5">
+              <div class="lg:col-span-6 space-y-2.5">
+                <div class="text-[11px] font-semibold tracking-wider text-[#909988]">推理过程</div>
+                <div id="spotThoughtsHost" class="space-y-2.5">
+                  ${(ag.thoughts || []).map((th, idx) => `
+                    <div id="spotThought_${idx}" class="thought-row flex items-start gap-2.5 p-3 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/15">
+                      <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#c49b3b] shrink-0"></span>
+                      <p class="text-[13px] leading-relaxed text-[#1d241c]">${escHtml(th)}</p>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="lg:col-span-6 space-y-2.5">
+                <div class="text-[11px] font-semibold tracking-wider text-[#909988]">工具调用</div>
+                <div id="spotToolsHost" class="space-y-2.5">
+                  ${(ag.tools || []).map((tl, idx) => `
+                    <div id="spotTool_${idx}" class="exec-tool-card p-3.5">
+                      <div id="spotSweep_${idx}" class="exec-sweep hidden"></div>
+                      <div class="relative z-10 flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#9a741d] inline-flex items-center justify-center shrink-0">
+                            ${TOOL_ICONS[tl.icon] || TOOL_ICONS.cube}
+                          </span>
+                          <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(tl.name)}</span>
+                        </div>
+                        <span id="spotStatus_${idx}" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f4f0e6] text-[#909988]">就绪</span>
+                      </div>
+                      <div class="relative z-10 mt-2 text-[11px] font-mono text-[#5b6355] bg-[#f8f5ec] rounded-lg px-2.5 py-1.5 truncate">${escHtml(tl.params || '{}')}</div>
+                      <div id="spotResult_${idx}" class="relative z-10 hidden mt-2 text-[12px] leading-relaxed font-medium text-[#1b7a58] bg-[#e3f2eb]/85 border border-[#1b7a58]/22 rounded-lg px-2.5 py-1.5 max-h-[88px] overflow-y-auto break-words">
+                        ✓ ${escHtml(tl.result || '已完成')}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderBlackboardSpotlight(bb) {
+        document.getElementById('spotlightHost').innerHTML = `
+          <div class="anim-breath-gold rounded-[28px] bg-[#fffdf8]/97 backdrop-blur-xl border border-[#c49b3b]/65 p-6">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#c49b3b]/15">
+              <div class="flex items-center gap-3.5">
+                <div class="w-13 h-13 shrink-0">${SEALS.blackboard}</div>
+                <div>
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/35">RunBlackboard</span>
+                  <h2 class="font-serif-cn text-[20px] font-bold text-[#0c1d17] mt-1">${escHtml(bb.from)} → ${escHtml(bb.to)} · 事实交接</h2>
+                </div>
+              </div>
+              <span class="text-[11px] text-[#1b7a58] bg-[#e3f2eb] px-3 py-1 rounded-full font-medium">结构化上下文共享</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-5">
+              ${(bb.facts || []).map((f, idx) => `
+                <div id="bbFact_${idx}" class="thought-row p-4 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/20 flex flex-col gap-1">
+                  <span class="text-[11px] text-[#909988]">${escHtml(f.k)}</span>
+                  <span class="font-serif-cn text-[16px] font-bold text-[#0c1d17]">${escHtml(f.v)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderGateSpotlight(sc) {
+        const g = sc.gate;
+        const isL4 = !!sc.isL4Block;
+        const toneMap = { jade: 'text-[#1b7a58]', gold: 'text-[#9a741d]', rust: 'text-[#b54f2d]', ink: 'text-[#0c1d17]' };
+
+        document.getElementById('spotlightHost').innerHTML = `
+          <div class="${isL4 ? 'border-[#b54f2d]/65 shadow-[0_24px_56px_-22px_rgba(181,79,45,0.34)]' : 'anim-breath-jade border-[#1b7a58]/50'} rounded-[28px] bg-[#fffdf8]/98 backdrop-blur-xl border p-6">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#c49b3b]/15">
+              <div class="flex items-center gap-3.5">
+                <div class="w-14 h-14 shrink-0">${isL4 ? SEALS.guard : SEALS.gate}</div>
+                <div>
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${isL4 ? 'bg-[#faebe4] text-[#b54f2d]' : 'bg-[#e3f2eb] text-[#1b7a58]'}">${escHtml(g.level)}</span>
+                  <h2 class="font-serif-cn text-[20px] lg:text-[21px] font-bold text-[#0c1d17] mt-1">${escHtml(g.title)}</h2>
+                </div>
+              </div>
+              <span class="text-[10.5px] font-mono ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">${isL4 ? 'OMNI_GUARD' : 'GATE v2'}</span>
+            </div>
+
+            <div class="md-body text-[13.5px] leading-relaxed text-[#1d241c] mt-4 bg-[#faf7ef] border border-[#c49b3b]/15 rounded-2xl p-4 max-h-[170px] overflow-y-auto">${renderMd(g.summary)}</div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+              ${(g.kpis || []).map((k) => `
+                <div class="rounded-2xl bg-[#fbf8f0] border border-[#c49b3b]/20 p-3.5 text-center">
+                  <div class="text-[11px] text-[#909988]">${escHtml(k.label)}</div>
+                  <div class="font-serif-cn text-[20px] font-bold mt-1 tabular-nums ${toneMap[k.tone] || 'text-[#0c1d17]'}">${escHtml(k.value)}</div>
+                </div>
+              `).join('')}
+            </div>
+
+            ${!isL4 && g.actionLabel ? `
+              <div id="gateActionRow" class="mt-5 pt-4 border-t border-[#c49b3b]/15 flex flex-wrap items-center justify-between gap-3">
+                <span class="text-[12px] text-[#5b6355]">${escHtml(g.actionHint || '写操作均需人工二次确认，杜绝静默改库')}</span>
+                ${g.isRealAction ? `
+                  <a href="/ask" target="t2s_ask" class="px-5 py-2.5 rounded-xl bg-[#1b7a58] hover:bg-[#156447] text-[#fffdf8] text-[13px] font-semibold shadow-[0_12px_26px_-12px_rgba(27,122,88,0.8)] transition-all">
+                    ${escHtml(g.actionLabel)}
+                  </a>
+                ` : `
+                  <button id="btnConfirmGate" class="px-5 py-2.5 rounded-xl bg-[#1b7a58] hover:bg-[#156447] text-[#fffdf8] text-[13px] font-semibold shadow-[0_12px_26px_-12px_rgba(27,122,88,0.8)] transition-all">
+                    ${escHtml(g.actionLabel)}
+                  </button>
+                `}
+              </div>
+            ` : `
+              <div class="mt-5 pt-4 border-t border-[#c49b3b]/15 flex items-center justify-between text-[12px] ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">
+                <span>${isL4 ? '已写入安全审计记录，业务数据零影响' : '只读核验通过 · 事实已对齐数据源'}</span>
+                <span class="font-semibold">${isL4 ? '拦截生效' : '已交付'}</span>
+              </div>
+            `}
+          </div>
+        `;
+
+        const btn = document.getElementById('btnConfirmGate');
+        if (btn) {
+          btn.addEventListener('click', () => {
+            playChord([523.25, 659.25, 783.99, 1046.5], 0.08);
+            spawnConfirmBurst(btn);
+            document.getElementById('gateActionRow').innerHTML = `
+              <div class="w-full rounded-xl bg-[#e3f2eb] border border-[#1b7a58]/30 px-4 py-3 text-[13px] font-medium text-[#1b7a58] flex items-center justify-between">
+                <span>✓ ${escHtml(g.confirmedText || '已确认')}</span>
+                <span class="text-[10.5px] font-mono">CONFIRMED</span>
+              </div>
+            `;
+          });
+        }
+      }
+
+      /* ============================================================
+         9. PHASE & TELEMETRY CONTROL
+         ============================================================ */
+      function setPhase(id) {
+        state.currentPhase = id;
+        if (id > state.maxPhaseReached) state.maxPhaseReached = id;
+        renderTimeline();
+      }
+
+      function setTelemetry(latency, stepsVal, toolsText, sec = '0') {
+        document.getElementById('metricLatency').textContent = `${Math.round(latency || 0)} ms`;
+        document.getElementById('metricTokens').textContent = String(stepsVal ?? 0);
+        document.getElementById('metricTools').textContent = toolsText || `${state.totalToolsCount} / ${state.totalToolsCount}`;
+        document.getElementById('metricSecurity').textContent = sec;
+      }
+
+      function resetToPanorama(broadcast = false) {
+        state.runId++;
+        state.isRunning = false;
+        state.isPaused = false;
+        state.pauseResolvers = [];
+        state.currentPhase = 0;
+        state.maxPhaseReached = 0;
+        state.liveRun = null;
+
+        fxParticles = [];
+        fxRipples = [];
+        fxBeams = [];
+        fxOrb = null;
+
+        const constellation = document.getElementById('constellationLayer');
+        constellation.classList.remove('is-softened', 'is-receded');
+
+        const ribbon = document.getElementById('promptRibbon');
+        ribbon.classList.remove('is-visible', 'is-condensing');
+        ribbon.classList.add('is-hidden');
+
+        const spotlight = document.getElementById('spotlightLayer');
+        spotlight.classList.remove('is-visible');
+        spotlight.classList.add('is-hidden');
+
+        document.getElementById('routerStatusBadge').textContent = `8 领域 · ${state.totalToolsCount} 工具`;
+        document.getElementById('routerStatusBadge').className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#1b7a58] border border-[#1b7a58]/20';
+        document.getElementById('routerSubText').textContent = '语义路由 · 领域协同 · 安全校验';
+
+        renderConstellation([], [], false);
+        setPhase(0);
+        setTelemetry(0, 0, `${state.totalToolsCount} / ${state.totalToolsCount}`, '0');
+
+        document.getElementById('btnPause').disabled = true;
+        document.getElementById('btnPause').textContent = '暂停';
+        document.getElementById('btnReplay').disabled = !state.activeScenario;
+
+        if (broadcast) broadcastMsg({ type: 'RESET' });
+      }
+
+      /* ============================================================
+         10. UNIFIED TRACE-TO-SCENARIO COMPILER (Real Runs -> Choreography)
+         ============================================================ */
+      function formatStepArgs(args) {
+        if (!args || (typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0)) {
+          return '无额外参数';
+        }
+        const s = summarizeObj(args, 90);
+        return (!s || s === '{}') ? '无额外参数' : s;
+      }
+
+      function formatStepResult(st) {
+        if (!st || typeof st !== 'object') return '数据已返回';
+        const note = typeof st.note === 'string' ? st.note.trim() : '';
+        if (note) return note.length > 150 ? note.slice(0, 150) + '…' : note;
+        if (st.error) return '异常：' + String(st.error).slice(0, 120);
+        const summary = typeof st.summary === 'string' ? st.summary.trim() : '';
+        if (summary) return summary.length > 150 ? summary.slice(0, 150) + '…' : summary;
+        const prev = typeof st.result_preview === 'string' ? st.result_preview.trim() : '';
+        if (prev) return prev.length > 150 ? prev.slice(0, 150) + '…' : prev;
+        if (st.observation != null) {
+          const obsText = summarizeObj(st.observation, 150);
+          if (obsText && obsText !== '{}') return obsText;
+        }
+        if (st.output_summary) return String(st.output_summary).slice(0, 140);
+        return st.ok === false ? '执行异常' : (st.latency_ms ? `数据已返回（${st.latency_ms} ms）` : '数据已返回');
+      }
+
+      function formatRouteReason(route) {
+        if (!route || typeof route !== 'object') return '';
+        if (route.reason) return route.reason;
+        if (route.source === 'fast_rule') return `命中快速路由规则${route.router_ms ? `（${route.router_ms} ms）` : ''}`;
+        if (route.source === 'llm') return `语义模型路由${route.router_ms ? `（${route.router_ms} ms）` : ''}`;
+        return '';
+      }
+
+      function compileTraceToScenario(trace) {
+        const prompt = String((trace.request && trace.request.text) || trace.text || trace.prompt || '实时业务查询').trim();
+        const route = trace.route || {};
+        const meta = trace.meta || {};
+        const spans = Array.isArray(trace.spans) ? trace.spans : [];
+        const rawSteps = Array.isArray(trace.steps) ? trace.steps : [];
+        const toolSteps = rawSteps.filter((st) => st && typeof st === 'object' && (st.tool || st.name));
+        const timeline = Array.isArray(trace.timeline) ? trace.timeline : [];
+        const mode = String(trace.mode || meta.mode || route.mode || 'single');
+
+        const isL4Block =
+          mode === 'reject' ||
+          route.mode === 'reject' ||
+          trace.fsm_state === 'REJECTED' ||
+          timeline.some((e) => e.type === 'guard_reject');
+
+        const rawDomains = Array.isArray(trace.domains) && trace.domains.length
+          ? trace.domains
+          : (Array.isArray(route.domains) && route.domains.length ? route.domains : spans.map((s) => s.domain).filter(Boolean));
+
+        let activatedDomains = [...new Set(rawDomains.map(mapBackendDomain))];
+        if (isL4Block) activatedDomains = ['guard'];
+        if (!activatedDomains.length) activatedDomains = ['inventory'];
+
+        const activatedTools = [...new Set(toolSteps.map((s) => s.tool || s.name).filter(Boolean))];
+        const injectedCount = Array.isArray(meta.tools_injected) && meta.tools_injected.length
+          ? meta.tools_injected.reduce((a, b) => a + Number(b || 0), 0)
+          : 0;
+        const routeHint = formatRouteReason(route);
+        const agents = [];
+
+        if (!isL4Block) {
+          if (spans.length > 0) {
+            spans.forEach((sp, idx) => {
+              const did = mapBackendDomain(sp.domain || activatedDomains[idx] || activatedDomains[0]);
+              const domMeta = DOMAIN_META_MAP[did] || DOMAINS[0];
+              const spSteps = toolSteps.filter((st) => !st.span_id || st.span_id === sp.span_id || mapBackendDomain(st.domain) === did);
+              const assignedSteps = spSteps.length ? spSteps : (idx === 0 ? toolSteps : []);
+              const thoughts = [];
+              if (sp.goal) thoughts.push(sp.goal);
+              if (routeHint && idx === 0) thoughts.push(`路由依据：${routeHint}`);
+              assignedSteps.forEach((st) => {
+                if (st.thought && thoughts.length < 4) thoughts.push(String(st.thought).slice(0, 120));
+              });
+              if (!thoughts.length) thoughts.push(`在 ${domMeta.name} 隔离域内解析业务意图并调用真实工具。`);
+              if (sp.summary) thoughts.push(`执行结论：${String(sp.summary).slice(0, 120)}`);
+              else if (assignedSteps.length && assignedSteps[0].note) thoughts.push(`工具核验：${String(assignedSteps[0].note).slice(0, 120)}`);
+
+              const tools = assignedSteps.slice(0, 4).map((st) => ({
+                name: st.tool || st.name,
+                icon: inferToolIcon(st.tool || st.name),
+                params: formatStepArgs(st.args || st.params),
+                result: formatStepResult(st)
+              }));
+
+              if (!tools.length) {
+                const dur = sp.latency_ms ?? sp.duration_ms ?? 0;
+                tools.push({
+                  name: `${domMeta.name}推理`,
+                  icon: 'search',
+                  params: formatStepArgs({ domain: did, mode }),
+                  result: (sp.ok === false || sp.status === 'error') ? '返回异常' : `已完成（${dur} ms）`
+                });
+              }
+
+              agents.push({
+                domainId: did,
+                wave: sp.wave != null ? `Wave ${sp.wave + 1}` : (spans.length > 1 ? `步骤 ${idx + 1}` : '单域直达'),
+                role: domMeta.name,
+                en: domMeta.en,
+                seal: domMeta.seal,
+                thoughts,
+                tools
+              });
+            });
+          } else {
+            const did = activatedDomains[0];
+            const domMeta = DOMAIN_META_MAP[did] || DOMAINS[0];
+            const thoughts = [
+              routeHint ? `路由依据：${routeHint}` : `已分配至 ${domMeta.name} 隔离域执行。`,
+              toolSteps.length ? `调用 ${toolSteps.length} 项真实 ERP 工具核验数据。` : '结合上下文直接生成经营回复。'
+            ];
+            const tools = toolSteps.slice(0, 4).map((st) => ({
+              name: st.tool || st.name,
+              icon: inferToolIcon(st.tool || st.name),
+              params: formatStepArgs(st.args || st.params),
+              result: formatStepResult(st)
+            }));
+            agents.push({
+              domainId: did,
+              wave: '单域直达',
+              role: domMeta.name,
+              en: domMeta.en,
+              seal: domMeta.seal,
+              thoughts,
+              tools
+            });
+          }
+        }
+
+        // Extract RunBlackboard handoff if DAG multi-wave occurred
+        let blackboard = null;
+        const bbEvts = timeline.filter((e) => e.type === 'blackboard_put');
+        if (bbEvts.length > 0 && agents.length >= 2) {
+          blackboard = {
+            from: agents[0].role,
+            to: agents[1].role,
+            facts: bbEvts.slice(0, 4).map((e) => ({
+              k: e.key || `Wave ${e.wave ?? 1} 共享事实`,
+              v: summarizeObj(e.summary || e.value || '已写入共享黑板', 48)
+            }))
+          };
+        }
+
+        const draftsCount = Array.isArray(trace.drafts_summary) && trace.drafts_summary.length
+          ? trace.drafts_summary.length
+          : (Array.isArray(trace.drafts) ? trace.drafts.length : 0);
+        const actionsCount = Array.isArray(trace.actions_summary) && trace.actions_summary.length
+          ? trace.actions_summary.length
+          : (Array.isArray(trace.actions) ? trace.actions.length : 0);
+        const totalMs = Number(trace.total_ms || 0);
+        const isError = trace.ok === false && !isL4Block;
+        const answerText = String(trace.answer || trace.answer_preview || trace.message || (isL4Block ? '已触发最高安全规则，直接拦截越权或高危写操作。' : '已完成真实 ERP 查询并生成回答。'));
+        const grounded = trace.grounded !== false;
+
+        return {
+          id: trace.trace_id || `trace_${Date.now()}`,
+          traceId: trace.trace_id || null,
+          title: prompt.slice(0, 18),
+          tag: isL4Block ? 'L4 拦截' : (mode === 'dag' ? '多域协同' : '真实回放'),
+          tagTone: isL4Block ? 'rust' : (mode === 'dag' ? 'gold' : 'jade'),
+          prompt,
+          modeLabel: isL4Block ? 'L4 零延迟拦截' : (mode === 'dag' ? '多域 DAG 协同' : '单域精准路由'),
+          isL4Block,
+          latencyMs: totalMs,
+          tokenEst: toolSteps.length || agents.length,
+          activeToolCount: injectedCount || Math.max(activatedTools.length, 1),
+          activatedDomains,
+          activatedTools,
+          agents,
+          blackboard,
+          gate: {
+            level: isL4Block ? 'L4 安全红线 · 0ms 拦截' : (isError ? '执行异常' : (draftsCount + actionsCount > 0 ? 'L2 写操作草案 · 待人工确认' : (grounded ? 'L1 只读核验通过 · 数据已对齐' : 'L1 回答已生成'))),
+            title: isL4Block ? '安全守卫已拦截高危操作' : (isError ? '本次请求未能完成' : (draftsCount + actionsCount > 0 ? '已生成安全草案，等待控制台人工确认' : '真实数据校验完成，安全交付')),
+            summary: answerText.slice(0, 420) + (answerText.length > 420 ? '…' : ''),
+            kpis: [
+              { label: '真实耗时', value: `${totalMs} ms`, tone: isL4Block || isError ? 'rust' : 'jade' },
+              { label: '调用工具', value: `${toolSteps.length} 次`, tone: 'gold' },
+              { label: '数据校验', value: isL4Block ? '零写入' : (isError ? '未完成' : (grounded ? '已核验' : '已完成')), tone: isL4Block || isError ? 'rust' : 'jade' }
+            ],
+            actionLabel: !isL4Block && !isError && (draftsCount + actionsCount > 0) ? '前往 ERP 控制台确认执行' : '',
+            isRealAction: true,
+            actionHint: '写操作受 R14 零信任令牌保护，需在主控制台人工确认'
+          }
+        };
+      }
+
+      /* ============================================================
+         11. CINEMATIC SLOW & SILKY CHOREOGRAPHY ENGINE (Replay & Presets)
+         ============================================================ */
+      async function runChoreography(sc, uploadObj) {
+        const runId = ++state.runId;
+        state.activeScenario = sc;
+        state.activeTraceId = sc.traceId || null;
+        state.isRunning = true;
+        state.isPaused = false;
+        state.maxPhaseReached = 0;
+        state.liveRun = null;
+        renderPresets();
+        renderTracesList();
+
+        document.getElementById('btnPause').disabled = false;
+        document.getElementById('btnPause').textContent = '暂停';
+        document.getElementById('btnReplay').disabled = false;
+
+        const constellation = document.getElementById('constellationLayer');
+        const ribbon = document.getElementById('promptRibbon');
+        const spotlight = document.getElementById('spotlightLayer');
+
+        spotlight.classList.remove('is-visible');
+        spotlight.classList.add('is-hidden');
+        constellation.classList.remove('is-receded');
+        renderConstellation([], [], false);
+
+        try {
+          /* --- ACT 1: SLOW TYPEWRITER --- */
+          setPhase(1);
+          setTelemetry(0, 0, `${state.totalToolsCount} / ${state.totalToolsCount}`);
+          constellation.classList.add('is-softened');
+
+          const attachBox = document.getElementById('ribbonAttachmentBox');
+          const attachImg = document.getElementById('ribbonAttachmentImg');
+          if (uploadObj && uploadObj.dataUrl) {
+            attachImg.src = uploadObj.dataUrl;
+            attachBox.classList.remove('hidden');
+          } else if (sc.hasDefaultAttachment) {
+            attachImg.src = makeSampleNoteSvg();
+            attachBox.classList.remove('hidden');
+          } else {
+            attachBox.classList.add('hidden');
+          }
+
+          document.getElementById('ribbonSourceLabel').textContent = sc.traceId ? '真实执行回放' : 'ERP 实时指令';
+          document.getElementById('ribbonBadge').textContent = '同步中';
+          const twText = document.getElementById('typewriterText');
+          const twCursor = document.getElementById('typewriterCursor');
+          twText.textContent = '';
+          twCursor.style.display = 'inline-block';
+
+          ribbon.classList.remove('is-hidden', 'is-condensing');
+          ribbon.classList.add('is-visible');
+          await waitMs(480, runId);
+
+          const chars = Array.from(sc.prompt || '');
+          const charDelay = chars.length > 48 ? 38 : 68;
+          for (let i = 0; i < chars.length; i++) {
+            twText.textContent += chars[i];
+            if (i % 5 === 0) playTone(520 + (i % 7) * 32, 0.08, 0.013, 'sine');
+            await waitMs(charDelay, runId);
+          }
+
+          document.getElementById('ribbonBadge').textContent = '已接收';
+          await waitMs(860, runId);
+
+          /* --- ACT 2: CONDENSE TO RADIANT ORB -> INJECT INTO CORE --- */
+          setPhase(2);
+          setTelemetry(95, 1, `${state.totalToolsCount} → 筛选`);
+          twCursor.style.display = 'none';
+
+          const textWrap = document.getElementById('ribbonTextWrap');
+          const textCenter = getRelCenter(textWrap);
+          const hubEl = document.getElementById('routerCoreNode');
+          const hubCenter = getRelCenter(hubEl);
+
+          playChord([440, 554.37, 659.25], 0.1);
+          const condensePt = { x: textCenter.x, y: textCenter.y + 10 };
+          spawnCondensation(textWrap, condensePt, 1.05 / state.speed);
+          ribbon.classList.remove('is-visible');
+          ribbon.classList.add('is-condensing');
+          constellation.classList.remove('is-softened');
+          await waitMs(1050, runId);
+
+          playTone(659.25, 0.95, 0.042, 'triangle');
+          spawnLightOrb(condensePt, hubCenter, 1.15 / state.speed);
+          await waitMs(1120, runId);
+
+          playChord(sc.isL4Block ? [311.13, 261.63] : [523.25, 659.25, 783.99], 0.075);
+          spawnShockwaves(hubCenter, sc.isL4Block);
+
+          const badge = document.getElementById('routerStatusBadge');
+          badge.textContent = sc.modeLabel;
+          badge.className = sc.isL4Block
+            ? 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#faebe4] text-[#b54f2d]'
+            : 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]';
+          document.getElementById('routerSubText').textContent = sc.isL4Block
+            ? '触发最高安全规则 · 立即阻断'
+            : `已激活 ${sc.activatedDomains.length} 个专家领域 · 精准聚焦 ${sc.activeToolCount} 项工具`;
+
+          await waitMs(650, runId);
+
+          /* --- ACT 3: LIGHT FILAMENTS -> TARGET ENLARGE, OTHERS FADE --- */
+          setPhase(3);
+          setTelemetry(
+            sc.isL4Block ? 0 : Math.min(280, sc.latencyMs || 280),
+            sc.isL4Block ? 0 : 1,
+            sc.isL4Block ? `0 / ${state.totalToolsCount}` : `${sc.activeToolCount} / ${state.totalToolsCount}`
+          );
+
+          sc.activatedDomains.forEach((domId) => {
+            const card = document.getElementById(`domainCard_${domId}`);
+            if (card) spawnBeam(hubCenter, getRelCenter(card), 1.05 / state.speed, sc.isL4Block);
+          });
+          await waitMs(740, runId);
+
+          renderConstellation(sc.activatedDomains, sc.activatedTools, sc.isL4Block);
+          playTone(sc.isL4Block ? 250 : 783.99, 0.75, 0.04, 'triangle');
+          await waitMs(1850, runId);
+
+          constellation.classList.add('is-receded');
+          const trailBase = [
+            { text: (sc.prompt || '').slice(0, 20) + ((sc.prompt || '').length > 20 ? '…' : ''), tone: 'gold' },
+            { text: sc.modeLabel, tone: sc.isL4Block ? 'rust' : 'jade' }
+          ];
+
+          /* --- ACT 4 & 5: ENLARGED AGENT THINKING + TOOLS (+ BLACKBOARD) --- */
+          if (!sc.isL4Block && Array.isArray(sc.agents) && sc.agents.length > 0) {
+            for (let aIdx = 0; aIdx < sc.agents.length; aIdx++) {
+              const ag = sc.agents[aIdx];
+
+              if (aIdx === 1 && sc.blackboard) {
+                setPhase(5);
+                setTrailChips([...trailBase, { text: `${sc.agents[0].role}已完成`, tone: 'jade' }]);
+                spotlight.classList.remove('is-visible');
+                spotlight.classList.add('is-hidden');
+                await waitMs(450, runId);
+
+                renderBlackboardSpotlight(sc.blackboard);
+                spotlight.classList.remove('is-hidden');
+                spotlight.classList.add('is-visible');
+                playChord([587.33, 659.25, 880], 0.08);
+                await waitMs(380, runId);
+
+                for (let f = 0; f < sc.blackboard.facts.length; f++) {
+                  const fEl = document.getElementById(`bbFact_${f}`);
+                  if (fEl) fEl.classList.add('is-shown');
+                  await waitMs(480, runId);
+                }
+                await waitMs(1200, runId);
+              }
+
+              setPhase(4);
+              setTelemetry(
+                Math.round((sc.latencyMs || 800) * (aIdx === 0 ? 0.55 : 0.85)),
+                aIdx + 1,
+                `${sc.activeToolCount} / ${state.totalToolsCount}`
+              );
+              setTrailChips([...trailBase, { text: ag.role, tone: 'gold' }]);
+
+              spotlight.classList.remove('is-visible');
+              spotlight.classList.add('is-hidden');
+              await waitMs(420, runId);
+
+              renderAgentSpotlight(ag);
+              spotlight.classList.remove('is-hidden');
+              spotlight.classList.add('is-visible');
+              await waitMs(620, runId);
+
+              const stepsCount = Math.max(ag.thoughts.length, ag.tools.length);
+              for (let s = 0; s < stepsCount; s++) {
+                if (s < ag.thoughts.length) {
+                  const tEl = document.getElementById(`spotThought_${s}`);
+                  if (tEl) tEl.classList.add('is-shown');
+                  playTone(523.25 + s * 65, 0.35, 0.024, 'sine');
+                  await waitMs(860, runId);
+                }
+                if (s < ag.tools.length) {
+                  const card = document.getElementById(`spotTool_${s}`);
+                  const sw = document.getElementById(`spotSweep_${s}`);
+                  const st = document.getElementById(`spotStatus_${s}`);
+                  const rs = document.getElementById(`spotResult_${s}`);
+
+                  if (card) card.classList.add('is-running');
+                  if (sw) sw.classList.remove('hidden');
+                  if (st) { st.textContent = '执行中…'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d] font-medium'; }
+                  playTone(659.25, 0.42, 0.028, 'triangle');
+                  await waitMs(1050, runId);
+
+                  if (card) { card.classList.remove('is-running'); card.classList.add('is-done'); }
+                  if (sw) sw.classList.add('hidden');
+                  if (st) { st.textContent = '已返回'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium'; }
+                  if (rs) rs.classList.remove('hidden');
+                  playTone(783.99, 0.45, 0.032, 'triangle');
+                  await waitMs(820, runId);
+                }
+              }
+              await waitMs(750, runId);
+            }
+          }
+
+          /* --- ACT 6: GATE v2 DELIVERY --- */
+          setPhase(6);
+          setTelemetry(sc.latencyMs, sc.tokenEst, sc.isL4Block ? `0 / ${state.totalToolsCount}` : `${sc.activeToolCount} / ${state.totalToolsCount}`, '0');
+          setTrailChips([...trailBase, { text: sc.isL4Block ? '0ms 拦截' : '校验完成', tone: sc.isL4Block ? 'rust' : 'jade' }]);
+
+          spotlight.classList.remove('is-visible');
+          spotlight.classList.add('is-hidden');
+          await waitMs(440, runId);
+
+          renderGateSpotlight(sc);
+          spotlight.classList.remove('is-hidden');
+          spotlight.classList.add('is-visible');
+          playChord(sc.isL4Block ? [311.13, 246.94] : [523.25, 659.25, 783.99, 1046.5], 0.09);
+
+          state.isRunning = false;
+          document.getElementById('btnPause').disabled = true;
+        } catch (err) {
+          if (err && err.message === 'CANCELLED') return;
+        }
+      }
+
+      /* ============================================================
+         12. LIVE SMOOTH VISUAL CONTROLLER (Real-Time Stream / BC / SSE)
+         ============================================================ */
+      function startLiveVisualSession(prompt, source, traceId, uploadObj) {
+        const runId = ++state.runId;
+        state.isRunning = true;
+        state.isPaused = false;
+        state.maxPhaseReached = 0;
+        document.getElementById('btnPause').disabled = true;
+
+        const lr = {
+          runId,
+          traceId: traceId || null,
+          source,
+          prompt: String(prompt || '').trim(),
+          startedAt: Date.now(),
+          queue: Promise.resolve(),
+          introDone: false,
+          routed: false,
+          spotlightOpen: false,
+          currentDomain: null,
+          activatedDomains: [],
+          activatedTools: [],
+          spans: [],
+          steps: [],
+          timeline: [],
+          route: {},
+          isL4Block: false,
+          toolCount: 0,
+          uploadObj: uploadObj || null
+        };
+        state.liveRun = lr;
+
+        const constellation = document.getElementById('constellationLayer');
+        const ribbon = document.getElementById('promptRibbon');
+        const spotlight = document.getElementById('spotlightLayer');
+
+        spotlight.classList.remove('is-visible');
+        spotlight.classList.add('is-hidden');
+        constellation.classList.remove('is-receded');
+        renderConstellation([], [], false);
+
+        lr.queue = lr.queue.then(async () => {
+          if (lr.runId !== state.runId) return;
+          setPhase(1);
+          setTelemetry(0, 0, `${state.totalToolsCount} / ${state.totalToolsCount}`);
+          constellation.classList.add('is-softened');
+
+          const attachBox = document.getElementById('ribbonAttachmentBox');
+          const attachImg = document.getElementById('ribbonAttachmentImg');
+          if (lr.uploadObj && lr.uploadObj.dataUrl) {
+            attachImg.src = lr.uploadObj.dataUrl;
+            attachBox.classList.remove('hidden');
+          } else {
+            attachBox.classList.add('hidden');
+          }
+
+          document.getElementById('ribbonSourceLabel').textContent =
+            source === 'local' ? '左侧助手 · 实时指令' : (source === 'bc' ? 'ERP 控制台 · 跨屏同步' : '远端实时推送');
+          document.getElementById('ribbonBadge').textContent = '实时输入';
+          const twText = document.getElementById('typewriterText');
+          const twCursor = document.getElementById('typewriterCursor');
+          twText.textContent = '';
+          twCursor.style.display = 'inline-block';
+
+          ribbon.classList.remove('is-hidden', 'is-condensing');
+          ribbon.classList.add('is-visible');
+          await waitMs(280, runId);
+
+          const chars = Array.from(lr.prompt);
+          const delay = chars.length > 44 ? 28 : 48;
+          for (let i = 0; i < chars.length; i++) {
+            twText.textContent += chars[i];
+            if (i % 6 === 0) playTone(520 + (i % 7) * 32, 0.07, 0.012, 'sine');
+            await waitMs(delay, runId);
+          }
+
+          document.getElementById('ribbonBadge').textContent = '注入中枢';
+          await waitMs(420, runId);
+
+          /* Condense into orb & inject into central astrolabe */
+          setPhase(2);
+          twCursor.style.display = 'none';
+          const textWrap = document.getElementById('ribbonTextWrap');
+          const textCenter = getRelCenter(textWrap);
+          const hubEl = document.getElementById('routerCoreNode');
+          const hubCenter = getRelCenter(hubEl);
+
+          playChord([440, 554.37, 659.25], 0.08);
+          const condensePt = { x: textCenter.x, y: textCenter.y + 10 };
+          spawnCondensation(textWrap, condensePt, 0.85 / state.speed);
+          ribbon.classList.remove('is-visible');
+          ribbon.classList.add('is-condensing');
+          constellation.classList.remove('is-softened');
+          await waitMs(820, runId);
+
+          playTone(659.25, 0.85, 0.04, 'triangle');
+          spawnLightOrb(condensePt, hubCenter, 0.9 / state.speed);
+          await waitMs(880, runId);
+
+          spawnShockwaves(hubCenter, false);
+          document.getElementById('routerStatusBadge').textContent = '语义路由中…';
+          document.getElementById('routerSubText').textContent = 'Omni v6 正在分析业务域与所需工具';
+          lr.introDone = true;
+        }).catch(() => {});
+
+        return lr;
+      }
+
+      function enqueueLiveStep(lr, fn) {
+        if (!lr || lr.runId !== state.runId) return;
+        lr.queue = lr.queue.then(async () => {
+          if (lr.runId !== state.runId) return;
+          await fn();
+        }).catch(() => {});
+      }
+
+      function ensureLiveSpotlightOpen(lr, domainId, waveLabel) {
+        const did = mapBackendDomain(domainId || lr.activatedDomains[0] || 'inventory');
+        if (lr.spotlightOpen && lr.currentDomain === did) return;
+        const meta = DOMAIN_META_MAP[did] || DOMAINS[0];
+        lr.spotlightOpen = true;
+        lr.currentDomain = did;
+
+        const constellation = document.getElementById('constellationLayer');
+        const spotlight = document.getElementById('spotlightLayer');
+        constellation.classList.add('is-receded');
+
+        setPhase(4);
+        setTrailChips([
+          { text: lr.prompt.slice(0, 20) + (lr.prompt.length > 20 ? '…' : ''), tone: 'gold' },
+          { text: lr.route.mode === 'dag' ? '多域 DAG 协同' : '实时执行', tone: 'jade' },
+          { text: meta.name, tone: 'gold' }
+        ]);
+
+        renderAgentSpotlight({
+          domainId: did,
+          wave: waveLabel || '实时执行',
+          role: meta.name,
+          en: meta.en,
+          seal: meta.seal,
+          thoughts: [lr.route.reason ? `路由判断：${lr.route.reason}` : `已进入 ${meta.name} 隔离域执行真实任务…`],
+          tools: []
+        });
+        const t0 = document.getElementById('spotThought_0');
+        if (t0) t0.classList.add('is-shown');
+        spotlight.classList.remove('is-hidden');
+        spotlight.classList.add('is-visible');
+      }
+
+      function appendLiveThought(text) {
+        const host = document.getElementById('spotThoughtsHost');
+        if (!host || !text) return;
+        const div = document.createElement('div');
+        div.className = 'thought-row is-shown flex items-start gap-2.5 p-3 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/15';
+        div.innerHTML = `<span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#c49b3b] shrink-0"></span><p class="text-[13px] leading-relaxed text-[#1d241c]">${escHtml(text)}</p>`;
+        host.appendChild(div);
+        if (host.children.length > 4) host.removeChild(host.firstChild);
+      }
+
+      function upsertLiveToolCard(toolName, paramsText, status, resultText) {
+        const host = document.getElementById('spotToolsHost');
+        if (!host) return;
+        const safeId = 'liveTool_' + String(toolName).replace(/[^a-zA-Z0-9_]/g, '_') + '_' + host.children.length;
+        let card = host.querySelector(`[data-running-tool="${CSS.escape(toolName)}"]`);
+        if (!card) {
+          card = document.createElement('div');
+          card.id = safeId;
+          card.dataset.runningTool = toolName;
+          card.className = 'exec-tool-card is-running p-3.5';
+          card.innerHTML = `
+            <div class="exec-sweep"></div>
+            <div class="relative z-10 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#9a741d] inline-flex items-center justify-center shrink-0">
+                  ${TOOL_ICONS[inferToolIcon(toolName)] || TOOL_ICONS.cube}
+                </span>
+                <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(toolName)}</span>
+              </div>
+              <span class="live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d] font-medium">执行中…</span>
+            </div>
+            <div class="relative z-10 mt-2 text-[11px] font-mono text-[#5b6355] bg-[#f8f5ec] rounded-lg px-2.5 py-1.5 truncate">${escHtml(paramsText || '{}')}</div>
+            <div class="live-tool-res relative z-10 hidden mt-2 text-[12px] font-medium text-[#1b7a58] bg-[#e3f2eb]/85 border border-[#1b7a58]/22 rounded-lg px-2.5 py-1.5"></div>
+          `;
+          host.appendChild(card);
+          if (host.children.length > 4) host.removeChild(host.firstChild);
+        }
+
+        if (status === 'done') {
+          card.removeAttribute('data-running-tool');
+          card.classList.remove('is-running');
+          card.classList.add('is-done');
+          const sw = card.querySelector('.exec-sweep');
+          if (sw) sw.classList.add('hidden');
+          const st = card.querySelector('.live-tool-st');
+          if (st) { st.textContent = '已返回'; st.className = 'live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium'; }
+          const rs = card.querySelector('.live-tool-res');
+          if (rs) { rs.textContent = '✓ ' + (resultText || '已完成'); rs.classList.remove('hidden'); }
+        }
+      }
+
+      /* Unified Real-Time Event Consumer (local chat + BroadcastChannel /ask + cross-device SSE) */
+      function onLiveStageEvent(evt, source) {
+        if (!evt || typeof evt !== 'object') return;
+        const type = evt.type;
+        if (!type || type === 'hello' || type === 'ping' || type === 'start') return;
+
+        const resPayload = (evt.result && typeof evt.result === 'object') ? evt.result : null;
+        const stepPayload = (evt.step && typeof evt.step === 'object') ? evt.step : null;
+
+        // Deduplicate: if a local run is active and bc/sse sends events for the same trace_id, skip duplicate
+        const tid = evt.trace_id || (resPayload && resPayload.trace_id) || (state.liveRun && state.liveRun.traceId) || '';
+        if (state.liveRun && state.liveRun.source === 'local' && source !== 'local') {
+          if (!tid || !state.liveRun.traceId || tid === state.liveRun.traceId) return;
+        }
+        if (state.liveRun && state.liveRun.source === 'bc' && source === 'sse') {
+          if (!tid || !state.liveRun.traceId || tid === state.liveRun.traceId) return;
+        }
+
+        const toolKey = (stepPayload && (stepPayload.tool || stepPayload.name)) || evt.tool || evt.name || '';
+        const dedupKey = `${tid}:${type}:${evt.span_id || ''}:${toolKey}:${evt.step_index ?? ''}:${evt.wave ?? ''}`;
+        if (tid && type !== 'step' && type !== 'action' && state.seenEventKeys.has(dedupKey)) return;
+        if (tid) {
+          state.seenEventKeys.add(dedupKey);
+          if (state.seenEventKeys.size > 400) state.seenEventKeys.clear();
+        }
+
+        if (type === 'user_input' || type === 'run_start') {
+          const promptText = evt.text || evt.prompt || '';
+          if (!state.liveRun || (tid && state.liveRun.traceId && state.liveRun.traceId !== tid) || (type === 'user_input' && promptText && promptText !== state.liveRun.prompt)) {
+            startLiveVisualSession(promptText, source, tid, evt.upload || null);
+          } else if (tid && !state.liveRun.traceId) {
+            state.liveRun.traceId = tid;
+          }
+          return;
+        }
+
+        // If an event arrives mid-flight without user_input/run_start, bootstrap cleanly
+        if (!state.liveRun) {
+          startLiveVisualSession(evt.text || evt.prompt || '实时 ERP 查询', source, tid, null);
+        }
+        const lr = state.liveRun;
+        if (tid && !lr.traceId) lr.traceId = tid;
+        lr.timeline.push(evt);
+
+        if (type === 'guard_reject') {
+          lr.isL4Block = true;
+          lr.activatedDomains = ['guard'];
+          enqueueLiveStep(lr, async () => {
+            const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
+            playChord([311.13, 261.63], 0.08);
+            spawnShockwaves(hubCenter, true);
+            const badge = document.getElementById('routerStatusBadge');
+            badge.textContent = 'L4 零延迟拦截';
+            badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#faebe4] text-[#b54f2d]';
+            document.getElementById('routerSubText').textContent = '触发最高安全规则 · 立即阻断';
+            setPhase(3);
+            const card = document.getElementById('domainCard_guard');
+            if (card) spawnBeam(hubCenter, getRelCenter(card), 0.9 / state.speed, true);
+            await waitMs(520, lr.runId);
+            renderConstellation(['guard'], [], true);
+            await waitMs(900, lr.runId);
+          });
+          return;
+        }
+
+        if (type === 'route_decision') {
+          lr.route = {
+            mode: evt.mode || 'single',
+            domains: evt.domains || (evt.domain ? [evt.domain] : []),
+            reason: evt.reason || '',
+            source: evt.source || '',
+            router_ms: evt.router_ms || 0
+          };
+          const mapped = [...new Set((lr.route.domains || []).map(mapBackendDomain))];
+          lr.activatedDomains = mapped.length ? mapped : ['inventory'];
+          lr.routed = true;
+          const rHint = formatRouteReason(lr.route);
+          enqueueLiveStep(lr, async () => {
+            const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
+            const badge = document.getElementById('routerStatusBadge');
+            badge.textContent = lr.route.mode === 'dag' ? '多域 DAG 协同' : '单域精准路由';
+            badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]';
+            document.getElementById('routerSubText').textContent =
+              `已激活 ${lr.activatedDomains.length} 个专家领域 · ${rHint ? rHint.slice(0, 26) : '精准路由完成'}`;
+
+            setPhase(3);
+            lr.activatedDomains.forEach((domId) => {
+              const card = document.getElementById(`domainCard_${domId}`);
+              if (card) spawnBeam(hubCenter, getRelCenter(card), 0.9 / state.speed, false);
+            });
+            await waitMs(580, lr.runId);
+            renderConstellation(lr.activatedDomains, lr.activatedTools, false);
+            playTone(783.99, 0.65, 0.036, 'triangle');
+            await waitMs(950, lr.runId);
+          });
+          return;
+        }
+
+        if (type === 'plan') {
+          const pSteps = evt.plan && Array.isArray(evt.plan.steps) ? evt.plan.steps : [];
+          if (pSteps.length) {
+            enqueueLiveStep(lr, async () => {
+              if (lr.spotlightOpen) {
+                appendLiveThought(`执行规划：共 ${pSteps.length} 个子任务波次。`);
+              }
+            });
+          }
+          return;
+        }
+
+        if (type === 'span_start') {
+          lr.spans.push({ span_id: evt.span_id, domain: evt.domain, goal: evt.goal, wave: evt.wave });
+          enqueueLiveStep(lr, async () => {
+            ensureLiveSpotlightOpen(lr, evt.domain, evt.wave != null ? `Wave ${evt.wave + 1}` : '领域执行');
+            if (evt.goal) appendLiveThought(evt.goal);
+            await waitMs(320, lr.runId);
+          });
+          return;
+        }
+
+        if (type === 'action') {
+          const toolName = evt.tool || evt.name || '';
+          if (!toolName) return;
+          if (!lr.activatedTools.includes(toolName)) lr.activatedTools.push(toolName);
+          lr.toolCount++;
+          enqueueLiveStep(lr, async () => {
+            ensureLiveSpotlightOpen(lr, evt.domain || lr.activatedDomains[0], '工具调用');
+            upsertLiveToolCard(toolName, formatStepArgs(evt.args || evt.params), 'running', '');
+            setTelemetry(Date.now() - lr.startedAt, lr.toolCount, `${lr.activatedTools.length} / ${state.totalToolsCount}`);
+            playTone(659.25, 0.35, 0.024, 'triangle');
+            await waitMs(220, lr.runId);
+          });
+          return;
+        }
+
+        if (type === 'step') {
+          // Backend emits {"type": "step", "step": {"tool": ..., "args": ..., "note": ..., "observation": ...}}
+          const st = stepPayload || evt;
+          const toolName = st.tool || st.name || '';
+          if (!toolName) {
+            // Final synthesis step without a tool call: only show thought if present
+            if (st.thought) {
+              enqueueLiveStep(lr, async () => {
+                if (lr.spotlightOpen) appendLiveThought(String(st.thought).slice(0, 140));
+              });
+            }
+            return;
+          }
+          if (!lr.activatedTools.includes(toolName)) lr.activatedTools.push(toolName);
+          lr.steps.push(st);
+          lr.toolCount = Math.max(lr.toolCount, lr.steps.length);
+          const resultPreview = formatStepResult(st);
+          const argsPreview = formatStepArgs(st.args || st.params);
+          enqueueLiveStep(lr, async () => {
+            ensureLiveSpotlightOpen(lr, st.domain || evt.domain || lr.activatedDomains[0], '工具执行');
+            if (st.thought) appendLiveThought(String(st.thought).slice(0, 140));
+            upsertLiveToolCard(toolName, argsPreview, 'done', resultPreview);
+            setTelemetry(Date.now() - lr.startedAt, lr.steps.length, `${lr.activatedTools.length} / ${state.totalToolsCount}`);
+            playTone(783.99, 0.38, 0.028, 'triangle');
+            await waitMs(280, lr.runId);
+          });
+          return;
+        }
+
+        if (type === 'blackboard_put') {
+          enqueueLiveStep(lr, async () => {
+            setPhase(5);
+            const spotlight = document.getElementById('spotlightLayer');
+            spotlight.classList.remove('is-visible');
+            spotlight.classList.add('is-hidden');
+            await waitMs(260, lr.runId);
+            renderBlackboardSpotlight({
+              from: `Wave ${(evt.wave ?? 0) + 1}`,
+              to: `Wave ${(evt.wave ?? 0) + 2}`,
+              facts: [{ k: evt.key || '共享事实', v: summarizeObj(evt.summary || evt.value || '已写入 RunBlackboard', 64) }]
+            });
+            const f0 = document.getElementById('bbFact_0');
+            if (f0) f0.classList.add('is-shown');
+            spotlight.classList.remove('is-hidden');
+            spotlight.classList.add('is-visible');
+            lr.spotlightOpen = false;
+            playChord([587.33, 659.25, 880], 0.07);
+            await waitMs(850, lr.runId);
+          });
+          return;
+        }
+
+        if (type === 'verify_done') {
+          enqueueLiveStep(lr, async () => {
+            if (lr.spotlightOpen) {
+              appendLiveThought(evt.grounded === false ? '校验完成：提示需补充核对。' : 'Gate v2 事实校验通过：数据与账务源一致。');
+            }
+          });
+          return;
+        }
+
+        if (type === 'done' || type === 'run_done' || type === 'error') {
+          // Backend /api/ask/stream emits {"type": "done", "result": {...}} and {"type": "error", "message": "..."}
+          const res = resPayload || evt;
+          const finalSteps = Array.isArray(res.steps) && res.steps.length ? res.steps : lr.steps;
+          const finalTrace = {
+            trace_id: res.trace_id || evt.trace_id || lr.traceId,
+            ok: type === 'error' ? false : (res.ok !== false),
+            text: lr.prompt,
+            mode: lr.isL4Block ? 'reject' : ((res.meta && res.meta.mode) || lr.route.mode || (lr.spans.length > 1 ? 'dag' : 'single')),
+            meta: res.meta || {},
+            domains: lr.activatedDomains,
+            route: lr.route,
+            spans: lr.spans,
+            steps: finalSteps,
+            timeline: lr.timeline,
+            total_ms: res.total_ms || evt.total_ms || (Date.now() - lr.startedAt),
+            answer: res.answer || res.answer_preview || res.message || evt.answer || evt.answer_preview || evt.message || evt.error || '',
+            grounded: res.grounded !== false && evt.grounded !== false,
+            drafts: res.drafts || evt.drafts || [],
+            actions: res.actions || evt.actions || [],
+            drafts_summary: res.drafts_summary || evt.drafts_summary || [],
+            actions_summary: res.actions_summary || evt.actions_summary || []
+          };
+          const compiled = compileTraceToScenario(finalTrace);
+          state.activeScenario = compiled;
+          state.activeTraceId = compiled.traceId;
+
+          enqueueLiveStep(lr, async () => {
+            const constellation = document.getElementById('constellationLayer');
+            const spotlight = document.getElementById('spotlightLayer');
+            constellation.classList.add('is-receded');
+            setPhase(6);
+            setTelemetry(
+              compiled.latencyMs,
+              compiled.tokenEst,
+              compiled.isL4Block ? `0 / ${state.totalToolsCount}` : `${compiled.activeToolCount} / ${state.totalToolsCount}`,
+              '0'
+            );
+            setTrailChips([
+              { text: compiled.prompt.slice(0, 20) + (compiled.prompt.length > 20 ? '…' : ''), tone: 'gold' },
+              { text: compiled.modeLabel, tone: compiled.isL4Block ? 'rust' : 'jade' },
+              { text: compiled.isL4Block ? '0ms 拦截' : (finalTrace.ok === false ? '执行异常' : '校验完成'), tone: (compiled.isL4Block || finalTrace.ok === false) ? 'rust' : 'jade' }
+            ]);
+            spotlight.classList.remove('is-visible');
+            spotlight.classList.add('is-hidden');
+            await waitMs(320, lr.runId);
+            renderGateSpotlight(compiled);
+            spotlight.classList.remove('is-hidden');
+            spotlight.classList.add('is-visible');
+            playChord(compiled.isL4Block ? [311.13, 246.94] : [523.25, 659.25, 783.99, 1046.5], 0.085);
+            state.isRunning = false;
+            document.getElementById('btnReplay').disabled = false;
+            // Refresh recorded traces list quietly
+            loadTracesList(true);
+          });
+        }
+      }
+
+      /* ============================================================
+         13. REAL LIVE ERP CHAT ENTRANCE (Left Pane Dual-Entry #1)
+         ============================================================ */
+      function renderChatLog() {
+        const empty = document.getElementById('chatEmptyState');
+        const host = document.getElementById('chatMessages');
+        if (!host) return;
+
+        if (!state.chatHistory.length) {
+          empty.classList.remove('hidden');
+          host.innerHTML = '';
+          return;
+        }
+        empty.classList.add('hidden');
+
+        host.innerHTML = state.chatHistory.map((turn, idx) => {
+          if (turn.role === 'user') {
+            return `
+              <div class="flex justify-end">
+                <div class="chat-bubble-user max-w-[88%] px-3.5 py-2.5 text-[12.5px] leading-relaxed">
+                  ${turn.fileName ? `<div class="text-[10.5px] text-[#e8c670] mb-1">📎 ${escHtml(turn.fileName)}</div>` : ''}
+                  <div class="whitespace-pre-wrap break-words">${escHtml(turn.text)}</div>
+                </div>
+              </div>
+            `;
+          }
+
+          const pills = (turn.livePills || []).map((p) =>
+            `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/25">${escHtml(p)}</span>`
+          ).join('');
+
+          const warningsHtml = Array.isArray(turn.warnings) && turn.warnings.length
+            ? `<div class="space-y-1">${turn.warnings.map((w) => `<div class="text-[11px] text-[#9a741d] bg-[#f8f0dc]/85 border border-[#c49b3b]/25 rounded-lg px-2.5 py-1">⚠ ${escHtml(typeof w === 'string' ? w : (w.message || JSON.stringify(w)))}</div>`).join('')}</div>`
+            : '';
+
+          const clarificationsHtml = Array.isArray(turn.clarifications) && turn.clarifications.length
+            ? `<div class="space-y-1">${turn.clarifications.map((c) => `<div class="text-[11px] text-[#2d6bb3] bg-[#e6eff9]/85 border border-[#2d6bb3]/25 rounded-lg px-2.5 py-1.5">❓ ${escHtml(typeof c === 'string' ? c : (c.question || c.prompt || JSON.stringify(c)))}</div>`).join('')}</div>`
+            : '';
+
+          const draftsBadge = turn.draftsCount > 0
+            ? `<a href="/ask" target="t2s_ask" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/35 hover:bg-[#f0e3c3]">📝 ${turn.draftsCount} 份单据草稿 · 去确认</a>`
+            : '';
+          const actionsBadge = turn.actionsCount > 0
+            ? `<a href="/ask" target="t2s_ask" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#faebe4] text-[#b54f2d] border border-[#b54f2d]/30 hover:bg-[#f4ddd2]">⚡ ${turn.actionsCount} 项待确认操作 · 去确认</a>`
+            : '';
+
+          return `
+            <div class="flex justify-start">
+              <div class="chat-bubble-ai w-full px-3.5 py-2.5 text-[12.5px] leading-relaxed space-y-2">
+                ${turn.working ? `
+                  <div class="flex items-center gap-2 text-[11px] text-[#9a741d]">
+                    <span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>
+                    <span>${escHtml(turn.statusText || '正在调度领域专家…')}</span>
+                  </div>
+                ` : ''}
+                ${pills ? `<div class="flex flex-wrap gap-1">${pills}</div>` : ''}
+                ${turn.text ? `<div class="md-body">${renderMd(turn.text)}</div>` : ''}
+                ${warningsHtml}
+                ${clarificationsHtml}
+                ${turn.error ? `<div class="text-[11.5px] text-[#b54f2d] bg-[#faebe4] rounded-lg px-2.5 py-1.5">${escHtml(turn.error)}</div>` : ''}
+                ${!turn.working ? `
+                  <div class="pt-1.5 border-t border-[#c49b3b]/14 flex flex-wrap items-center justify-between gap-1.5">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      ${turn.grounded && !turn.error ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium">✓ 已核验</span>' : ''}
+                      ${draftsBadge}${actionsBadge}
+                    </div>
+                    <button data-replay-turn="${idx}" class="px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] transition-all">
+                      ✦ 重播动效
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        host.querySelectorAll('button[data-replay-turn]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const t = state.chatHistory[Number(btn.dataset.replayTurn)];
+            if (!t) return;
+            if (t.trace_id) {
+              await replayTraceById(t.trace_id);
+            } else if (t.compiledScenario) {
+              runChoreography(t.compiledScenario, null);
+            }
+          });
+        });
+
+        const scroll = document.getElementById('chatScrollArea');
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+      }
+
+      function setChatBusy(busy) {
+        state.isChatBusy = busy;
+        const btn = document.getElementById('btnSendPrompt');
+        const lbl = document.getElementById('sendBtnLabel');
+        if (busy) {
+          btn.className = 'h-[46px] px-4 rounded-xl bg-[#b54f2d] hover:bg-[#9c4022] text-[#fffdf8] text-[12.5px] font-medium tracking-wide transition-all flex items-center justify-center gap-1.5 shrink-0';
+          lbl.textContent = '停止';
+        } else {
+          btn.className = 'h-[46px] px-4 rounded-xl bg-[#132c22] hover:bg-[#1c3f30] active:scale-[0.98] text-[#faf3e2] text-[12.5px] font-medium tracking-wide shadow-[0_10px_22px_-12px_rgba(12,29,23,0.8)] transition-all flex items-center justify-center gap-1.5 shrink-0';
+          lbl.textContent = '发送';
+        }
+      }
+
+      function stopRealChat() {
+        if (state.chatAbort) {
+          try { state.chatAbort.abort(); } catch (e) {}
+          state.chatAbort = null;
+        }
+        setChatBusy(false);
+      }
+
+      function applyFinalResultToTurn(aiTurn, res, fallbackTraceId) {
+        aiTurn.working = false;
+        if (res.ok === false) {
+          aiTurn.error = res.message || res.error || '请求未能完成';
+          aiTurn.text = res.answer || '';
+        } else {
+          aiTurn.text = res.answer || res.message || '';
+        }
+        aiTurn.trace_id = res.trace_id || fallbackTraceId || null;
+        aiTurn.grounded = res.grounded !== false;
+        if (Array.isArray(res.drafts)) aiTurn.draftsCount = res.drafts.length;
+        if (Array.isArray(res.actions)) aiTurn.actionsCount = res.actions.length;
+        aiTurn.warnings = Array.isArray(res.warnings) ? res.warnings : [];
+        aiTurn.clarifications = Array.isArray(res.clarifications) ? res.clarifications : [];
+        aiTurn.compiledScenario = state.activeScenario;
+      }
+
+      async function sendRealChat() {
+        if (state.isChatBusy) {
+          stopRealChat();
+          return;
+        }
+
+        const inputEl = document.getElementById('erpPromptInput');
+        const raw = inputEl.value.trim();
+        const upload = state.customUpload;
+        if (!raw && !upload) return;
+
+        const text = raw || `请识别并分析附件：${upload.name}`;
+        inputEl.value = '';
+
+        // Build compact multi-turn history for backend
+        const historyPayload = state.chatHistory
+          .filter((m) => !m.working && m.text)
+          .slice(-8)
+          .map((m) => ({ role: m.role, content: m.text.slice(0, 1200) }));
+
+        state.chatHistory.push({ role: 'user', text, fileName: upload ? upload.name : '' });
+        const aiTurn = {
+          role: 'assistant',
+          text: '',
+          working: true,
+          statusText: '正在连接 Omni v6 引擎…',
+          livePills: [],
+          grounded: false,
+          trace_id: null,
+          draftsCount: 0,
+          actionsCount: 0,
+          warnings: [],
+          clarifications: [],
+          error: ''
+        };
+        state.chatHistory.push(aiTurn);
+        renderChatLog();
+
+        // Clear attachment bar after grabbing upload
+        if (upload) {
+          state.customUpload = null;
+          document.getElementById('fileUploadInput').value = '';
+          const bar = document.getElementById('uploadPreviewBar');
+          bar.classList.add('hidden');
+          bar.classList.remove('flex');
+        }
+
+        // Kick off right-hand stage immediately in real time!
+        onLiveStageEvent({ type: 'user_input', text, upload }, 'local');
+
+        const ctrl = new AbortController();
+        state.chatAbort = ctrl;
+        setChatBusy(true);
+
+        try {
+          if (upload && upload.file) {
+            // Multipart file/image upload endpoint (server.py expects file0, file1, ...)
+            const fd = new FormData();
+            fd.append('text', text);
+            fd.append('file0', upload.file, upload.name);
+            fd.append('history', JSON.stringify(historyPayload));
+
+            aiTurn.statusText = '正在识图并调用 ERP 工具…';
+            renderChatLog();
+
+            const resp = await fetch('/api/ask/files', {
+              method: 'POST',
+              headers: apiHeaders(),
+              body: fd,
+              signal: ctrl.signal
+            });
+            const data = await resp.json();
+            if (resp.status === 401 || data.need_auth) {
+              throw new Error(data.message || '请先在 ERP 控制台登录账号后再提问');
+            }
+            if (!resp.ok || data.ok === false) {
+              throw new Error(data.message || data.error || `请求失败 (${resp.status})`);
+            }
+            if (Array.isArray(data.steps)) {
+              data.steps.forEach((st) => onLiveStageEvent({ type: 'step', step: st, trace_id: data.trace_id }, 'local'));
+            }
+            onLiveStageEvent({ type: 'done', result: data }, 'local');
+            applyFinalResultToTurn(aiTurn, data, data.trace_id);
+            renderChatLog();
+          } else {
+            // Real-time SSE stream endpoint: POST /api/ask/stream
+            const resp = await fetch('/api/ask/stream', {
+              method: 'POST',
+              headers: apiHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ text, history: historyPayload }),
+              signal: ctrl.signal
+            });
+            if (resp.status === 401) {
+              let msg = '请先在 ERP 控制台登录账号后再提问';
+              try { const j = await resp.json(); if (j && j.message) msg = j.message; } catch (e) {}
+              throw new Error(msg);
+            }
+            const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+            if (ctype.includes('application/json')) {
+              const j = await resp.json();
+              if (!resp.ok || j.ok === false) {
+                throw new Error(j.message || j.error || `请求失败 (${resp.status})`);
+              }
+              onLiveStageEvent({ type: 'done', result: j }, 'local');
+              applyFinalResultToTurn(aiTurn, j, j.trace_id);
+              renderChatLog();
+              return;
+            }
+            if (!resp.ok || !resp.body) {
+              let errText = `请求失败 (${resp.status})`;
+              try { const j = await resp.json(); if (j && (j.message || j.error)) errText = j.message || j.error; } catch (e) {}
+              throw new Error(errText);
+            }
+
+            const handleStreamChunk = (chunk) => {
+              const dataLines = chunk.split('\n').filter((l) => l.startsWith('data:'));
+              if (!dataLines.length) return;
+              const rawJson = dataLines.map((l) => l.slice(5).trim()).join('\n');
+              let evt = null;
+              try { evt = JSON.parse(rawJson); } catch (e) { return; }
+              if (!evt || !evt.type) return;
+
+              // Feed right-hand stage engine immediately
+              onLiveStageEvent(evt, 'local');
+
+              // Update left-hand chat bubble status
+              if (evt.type === 'start') {
+                aiTurn.statusText = 'Omni v6 已启动，正在分析问题…';
+                renderChatLog();
+              } else if (evt.type === 'route_decision') {
+                const doms = Array.isArray(evt.domains) && evt.domains.length ? evt.domains : (evt.domain ? [evt.domain] : []);
+                const domNames = doms.map((d) => (DOMAIN_META_MAP[mapBackendDomain(d)] || {}).name || d);
+                aiTurn.statusText = `已路由至：${domNames.join(' · ') || '智能中枢'}`;
+                domNames.forEach((n) => { if (!aiTurn.livePills.includes(n)) aiTurn.livePills.push(n); });
+                renderChatLog();
+              } else if (evt.type === 'plan') {
+                const nSteps = evt.plan && Array.isArray(evt.plan.steps) ? evt.plan.steps.length : 0;
+                if (nSteps) {
+                  aiTurn.statusText = `已规划 ${nSteps} 个执行步骤…`;
+                  renderChatLog();
+                }
+              } else if (evt.type === 'action') {
+                const tn = evt.tool || evt.name || '';
+                if (tn) {
+                  aiTurn.statusText = `正在调用 ${tn}…`;
+                  if (!aiTurn.livePills.includes(tn)) aiTurn.livePills.push(tn);
+                  renderChatLog();
+                }
+              } else if (evt.type === 'step') {
+                const st = (evt.step && typeof evt.step === 'object') ? evt.step : evt;
+                const tn = st.tool || st.name || '';
+                if (tn && !aiTurn.livePills.includes(tn)) {
+                  aiTurn.livePills.push(tn);
+                  renderChatLog();
+                }
+              } else if (evt.type === 'draft') {
+                aiTurn.draftsCount++;
+                renderChatLog();
+              } else if (evt.type === 'action_draft') {
+                aiTurn.actionsCount++;
+                renderChatLog();
+              } else if (evt.type === 'guard_reject') {
+                aiTurn.statusText = 'L4 安全红线已拦截';
+                if (!aiTurn.livePills.includes('L4 拦截')) aiTurn.livePills.push('L4 拦截');
+                renderChatLog();
+              } else if (evt.type === 'done') {
+                const res = (evt.result && typeof evt.result === 'object') ? evt.result : evt;
+                applyFinalResultToTurn(aiTurn, res, evt.trace_id);
+                renderChatLog();
+              } else if (evt.type === 'error') {
+                aiTurn.working = false;
+                aiTurn.error = evt.message || evt.error || '执行出错';
+                renderChatLog();
+              }
+            };
+
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buf = '';
+
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += decoder.decode(value, { stream: true });
+              const chunks = buf.split('\n\n');
+              buf = chunks.pop() || '';
+              for (const chunk of chunks) handleStreamChunk(chunk);
+            }
+            if (buf.trim()) handleStreamChunk(buf);
+
+            if (aiTurn.working) {
+              aiTurn.working = false;
+              if (!aiTurn.text && !aiTurn.error) aiTurn.text = '已完成处理。';
+              renderChatLog();
+            }
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            aiTurn.working = false;
+            aiTurn.text = aiTurn.text || '已停止本次生成。';
+          } else {
+            aiTurn.working = false;
+            aiTurn.error = (err && err.message) ? err.message : '无法连接 ERP 服务，可切换「路演脚本」离线演示。';
+            onLiveStageEvent({ type: 'error', message: aiTurn.error }, 'local');
+          }
+          renderChatLog();
+        } finally {
+          state.chatAbort = null;
+          setChatBusy(false);
+        }
+      }
+
+      /* ============================================================
+         14. REAL RECORDED TRACES REPLAY & CROSS-DEVICE SSE
+         ============================================================ */
+      function formatTraceTime(ts) {
+        if (!ts) return '';
+        try {
+          const ms = (typeof ts === 'number' && ts < 1e12) ? ts * 1000 : ts;
+          const d = new Date(ms);
+          const hh = String(d.getHours()).padStart(2, '0');
+          const mm = String(d.getMinutes()).padStart(2, '0');
+          const ss = String(d.getSeconds()).padStart(2, '0');
+          return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}:${ss}`;
+        } catch (e) { return ''; }
+      }
+
+      function renderTracesList() {
+        const host = document.getElementById('tracesList');
+        if (!host) return;
+        if (!state.traces.length) {
+          host.innerHTML = '<div class="text-center text-[12px] text-[#909988] py-8">暂无真实执行记录，请在「真实对话」或 ERP 控制台提问后刷新。</div>';
+          return;
+        }
+        host.innerHTML = state.traces.map((tr) => {
+          const active = state.activeTraceId === tr.trace_id ? 'is-active' : '';
+          const modeCls = tr.mode === 'reject'
+            ? 'bg-[#faebe4] text-[#b54f2d]'
+            : (tr.mode === 'dag' ? 'bg-[#f8f0dc] text-[#9a741d]' : 'bg-[#e3f2eb] text-[#1b7a58]');
+          const modeTxt = tr.mode === 'reject' ? 'L4 拦截' : (tr.mode === 'dag' ? 'DAG 协同' : '单域');
+          return `
+            <button data-trace-id="${escHtml(tr.trace_id)}" class="trace-item ${active} w-full text-left px-3 py-2.5 block">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-[10.5px] text-[#909988] tabular-nums">${escHtml(formatTraceTime(tr.started_at))} · ${tr.total_ms || 0} ms</span>
+                <span class="shrink-0 text-[9.5px] px-2 py-0.5 rounded-full font-medium ${modeCls}">${modeTxt}</span>
+              </div>
+              <p class="text-[12px] font-medium text-[#0c1d17] line-clamp-2">${escHtml(tr.text || '(无文本)')}</p>
+              <div class="mt-1.5 flex items-center justify-between text-[10px] text-[#7a8372]">
+                <span>工具 ${tr.tool_count || tr.step_count || 0} 次</span>
+                <span>${tr.grounded === false ? '未核验' : '✓ 已核验'}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+
+        host.querySelectorAll('button[data-trace-id]').forEach((btn) => {
+          btn.addEventListener('click', () => replayTraceById(btn.dataset.traceId));
+        });
+      }
+
+      async function loadTracesList(silent = false) {
+        const host = document.getElementById('tracesList');
+        if (!silent && host) {
+          host.innerHTML = '<div class="text-center text-[12px] text-[#909988] py-8">正在加载真实执行记录…</div>';
+        }
+        try {
+          const resp = await fetch('/api/v2/traces?limit=30', { headers: apiHeaders() });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          state.traces = Array.isArray(data.traces) ? data.traces : [];
+          renderTracesList();
+        } catch (e) {
+          if (!silent && host) {
+            host.innerHTML = '<div class="text-center text-[12px] text-[#909988] py-8">当前处于离线模式，无法加载服务端回放记录。</div>';
+          }
+        }
+      }
+
+      async function replayTraceById(traceId) {
+        if (!traceId) return;
+        try {
+          const resp = await fetch(`/api/v2/traces/${encodeURIComponent(traceId)}`, { headers: apiHeaders() });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          if (!data || !data.trace) return;
+          const sc = compileTraceToScenario(data.trace);
+          runChoreography(sc, null);
+        } catch (e) {}
+      }
+
+      function connectStageSSE() {
+        if (state.stageEventSource) {
+          try { state.stageEventSource.close(); } catch (e) {}
+          state.stageEventSource = null;
+        }
+        try {
+          const tok = getAuthToken();
+          const url = tok ? `/api/v2/stage/stream?token=${encodeURIComponent(tok)}` : '/api/v2/stage/stream';
+          const es = new EventSource(url);
+          state.stageEventSource = es;
+          es.onopen = () => {
+            setConnStatus(true, `ERP 在线 · 双屏实时同步`);
+          };
+          es.onmessage = (ev) => {
+            try {
+              const data = JSON.parse(ev.data);
+              onLiveStageEvent(data, 'sse');
+            } catch (e) {}
+          };
+          es.onerror = () => {
+            // EventSource auto-reconnects; don't spam UI
+          };
+        } catch (e) {}
+      }
+
+      function jumpToStep(stepId) {
+        const sc = state.activeScenario;
+        if (!sc) return;
+        const constellation = document.getElementById('constellationLayer');
+        const ribbon = document.getElementById('promptRibbon');
+        const spotlight = document.getElementById('spotlightLayer');
+
+        ribbon.classList.remove('is-visible', 'is-condensing');
+        ribbon.classList.add('is-hidden');
+
+        if (stepId <= 3) {
+          spotlight.classList.remove('is-visible');
+          spotlight.classList.add('is-hidden');
+          constellation.classList.remove('is-receded', 'is-softened');
+          renderConstellation(stepId === 3 ? sc.activatedDomains : [], stepId === 3 ? sc.activatedTools : [], sc.isL4Block);
+          setPhase(stepId);
+        } else if (stepId === 4 && sc.agents && sc.agents.length > 0) {
+          constellation.classList.add('is-receded');
+          renderAgentSpotlight(sc.agents[0]);
+          sc.agents[0].thoughts.forEach((_, i) => document.getElementById(`spotThought_${i}`)?.classList.add('is-shown'));
+          sc.agents[0].tools.forEach((_, i) => {
+            document.getElementById(`spotTool_${i}`)?.classList.add('is-done');
+            const st = document.getElementById(`spotStatus_${i}`);
+            if (st) { st.textContent = '已返回'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium'; }
+            document.getElementById(`spotResult_${i}`)?.classList.remove('hidden');
+          });
+          spotlight.classList.remove('is-hidden');
+          spotlight.classList.add('is-visible');
+          setPhase(4);
+        } else if (stepId === 5 && sc.blackboard) {
+          constellation.classList.add('is-receded');
+          renderBlackboardSpotlight(sc.blackboard);
+          sc.blackboard.facts.forEach((_, i) => document.getElementById(`bbFact_${i}`)?.classList.add('is-shown'));
+          spotlight.classList.remove('is-hidden');
+          spotlight.classList.add('is-visible');
+          setPhase(5);
+        } else {
+          constellation.classList.add('is-receded');
+          renderGateSpotlight(sc);
+          spotlight.classList.remove('is-hidden');
+          spotlight.classList.add('is-visible');
+          setPhase(6);
+        }
+      }
+
+      function makeSampleNoteSvg() {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="200" viewBox="0 0 160 200">
+          <rect width="160" height="200" fill="#fbf8f0"/>
+          <rect x="8" y="8" width="144" height="184" rx="6" fill="#fffdf8" stroke="#c49b3b" stroke-width="1.5"/>
+          <text x="80" y="32" font-size="12" font-weight="bold" fill="#0c1d17" text-anchor="middle">玖龙纸业 · 送货单</text>
+          <line x1="18" y1="42" x2="142" y2="42" stroke="#ddd6c4"/>
+          <text x="20" y="66" font-size="9" fill="#5b6355">A4 复印纸 70g × 40 箱</text>
+          <text x="20" y="86" font-size="9" fill="#b54f2d" font-weight="bold">单价：¥108.00 / 箱</text>
+          <text x="20" y="106" font-size="9" fill="#0c1d17" font-weight="bold">合计：¥4,320.00</text>
+          <circle cx="116" cy="152" r="18" fill="none" stroke="#b54f2d" stroke-width="1.4" opacity="0.65"/>
+          <text x="116" y="155" font-size="7" fill="#b54f2d" text-anchor="middle">发货专用章</text>
+        </svg>`;
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      }
+
+      /* ============================================================
+         15. BROADCAST, TABS, VIEW MODES & INITIALIZATION
+         ============================================================ */
+      function broadcastMsg(payload) {
+        const msg = { ...payload, ts: Date.now() };
+        try { if (bc) bc.postMessage(msg); } catch (e) {}
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(msg)); } catch (e) {}
+      }
+
+      function triggerScenario(sc, shouldBroadcast = true) {
+        if (shouldBroadcast) broadcastMsg({ type: 'RUN', scenario: sc, upload: null });
+        runChoreography(sc, null);
+      }
+
+      function onRemote(msg) {
+        if (!msg || !msg.type) return;
+        if (msg.type === 'RUN' && msg.scenario) {
+          runChoreography(msg.scenario, msg.upload || null);
+        } else if (msg.type === 'RESET') {
+          resetToPanorama(false);
+        } else {
+          // Real live event forwarded from /ask via BroadcastChannel
+          onLiveStageEvent(msg, 'bc');
+        }
+      }
+
+      if (bc) bc.onmessage = (e) => onRemote(e.data);
+      window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEY && e.newValue) {
+          try { onRemote(JSON.parse(e.newValue)); } catch (err) {}
+        }
+      });
+
+      function setLeftTab(tab) {
+        state.activeTab = tab;
+        const panels = { chat: 'panelChat', replay: 'panelReplay', presets: 'panelPresets' };
+        const btns = { chat: 'tabBtnChat', replay: 'tabBtnReplay', presets: 'tabBtnPresets' };
+        Object.entries(panels).forEach(([k, id]) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          if (k === tab) { el.classList.remove('hidden'); el.classList.add('flex'); }
+          else { el.classList.add('hidden'); el.classList.remove('flex'); }
+        });
+        Object.entries(btns).forEach(([k, id]) => {
+          const b = document.getElementById(id);
+          if (!b) return;
+          b.classList.toggle('is-active', k === tab);
+        });
+        if (tab === 'replay') loadTracesList(false);
+      }
+
+      function setViewMode(mode) {
+        state.mode = mode;
+        const layout = document.getElementById('appLayout');
+        layout.classList.remove('mode-dual', 'mode-stage', 'mode-erp');
+        layout.classList.add(`mode-${mode}`);
+
+        const map = { dual: 'btnModeDual', stage: 'btnModeStage', erp: 'btnModeErp' };
+        Object.entries(map).forEach(([k, id]) => {
+          document.getElementById(id).className = k === mode
+            ? 'px-3.5 py-1 rounded-full font-medium transition-all bg-[#fffdf8] text-[#0c1d17] shadow-sm'
+            : 'px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]';
+        });
+        setTimeout(resizeCanvases, 100);
+      }
+
+      function init() {
+        document.getElementById('brandSealSlot').innerHTML = SEALS.router;
+        document.getElementById('routerCoreSeal').innerHTML = SEALS.router;
+        document.getElementById('sendIconSlot').innerHTML = UI_ICONS.send;
+        document.getElementById('uploadIconSlot').innerHTML = UI_ICONS.upload;
+        document.getElementById('soundIconSlot').innerHTML = UI_ICONS.soundOn;
+
+        renderPresets();
+        renderQuickAsks();
+        renderChatLog();
+        renderConstellation([], [], false);
+        renderTimeline();
+        resizeCanvases();
+        window.addEventListener('resize', resizeCanvases);
+        requestAnimationFrame(masterAnimationLoop);
+
+        // View modes
+        document.getElementById('btnModeDual').addEventListener('click', () => setViewMode('dual'));
+        document.getElementById('btnModeStage').addEventListener('click', () => setViewMode('stage'));
+        document.getElementById('btnModeErp').addEventListener('click', () => setViewMode('erp'));
+
+        // Left pane tabs
+        document.getElementById('tabBtnChat').addEventListener('click', () => setLeftTab('chat'));
+        document.getElementById('tabBtnReplay').addEventListener('click', () => setLeftTab('replay'));
+        document.getElementById('tabBtnPresets').addEventListener('click', () => setLeftTab('presets'));
+        document.getElementById('btnRefreshTraces').addEventListener('click', () => loadTracesList(false));
+
+        // New chat
+        document.getElementById('btnNewChat').addEventListener('click', () => {
+          stopRealChat();
+          state.chatHistory = [];
+          renderChatLog();
+          setLeftTab('chat');
+          resetToPanorama(false);
+        });
+
+        // Speed controls
+        document.querySelectorAll('.speed-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.speed = Number(btn.dataset.speed) || 1.0;
+            document.querySelectorAll('.speed-btn').forEach((b) => {
+              b.className = 'speed-btn px-2 py-0.5 rounded-full text-[#5b6355] hover:text-[#0c1d17] transition-all';
+            });
+            btn.className = 'speed-btn px-2 py-0.5 rounded-full bg-[#fffdf8] text-[#9a741d] font-semibold shadow-sm transition-all';
+          });
+        });
+
+        document.getElementById('btnResetPanorama').addEventListener('click', () => resetToPanorama(true));
+        document.getElementById('btnBackPanorama').addEventListener('click', () => resetToPanorama(true));
+
+        document.getElementById('btnPause').addEventListener('click', () => {
+          if (!state.isRunning) return;
+          state.isPaused = !state.isPaused;
+          document.getElementById('btnPause').textContent = state.isPaused ? '继续' : '暂停';
+          if (!state.isPaused) resumePaused();
+        });
+
+        document.getElementById('btnReplay').addEventListener('click', () => {
+          if (state.activeScenario) triggerScenario(state.activeScenario, false);
+        });
+
+        document.getElementById('btnSound').addEventListener('click', () => {
+          state.soundEnabled = !state.soundEnabled;
+          document.getElementById('soundIconSlot').innerHTML = state.soundEnabled ? UI_ICONS.soundOn : UI_ICONS.soundOff;
+          document.getElementById('soundLabel').textContent = state.soundEnabled ? '音效' : '静音';
+        });
+
+        // Real chat send
+        document.getElementById('btnSendPrompt').addEventListener('click', sendRealChat);
+        document.getElementById('erpPromptInput').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            sendRealChat();
+          }
+        });
+
+        // Real file/image upload
+        document.getElementById('fileUploadInput').addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const bar = document.getElementById('uploadPreviewBar');
+          const thumb = document.getElementById('uploadThumbImg');
+          document.getElementById('uploadFileName').textContent = file.name;
+          bar.classList.remove('hidden');
+          bar.classList.add('flex');
+          if (file.type.startsWith('image/')) {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              state.customUpload = { name: file.name, dataUrl: ev.target.result, file };
+              thumb.src = ev.target.result;
+              thumb.classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+          } else {
+            state.customUpload = { name: file.name, dataUrl: makeSampleNoteSvg(), file };
+            thumb.classList.add('hidden');
+          }
+        });
+
+        document.getElementById('btnClearUpload').addEventListener('click', () => {
+          state.customUpload = null;
+          document.getElementById('fileUploadInput').value = '';
+          const bar = document.getElementById('uploadPreviewBar');
+          bar.classList.add('hidden');
+          bar.classList.remove('flex');
+        });
+
+        // Connect live backend: real tools + cross-device SSE + traces
+        hydrateRealTools();
+        connectStageSSE();
+        loadTracesList(true);
+
+        // Handle URL query params (?mode=stage&trace_id=...)
+        const params = new URLSearchParams(window.location.search);
+        const reqMode = params.get('mode');
+        if (reqMode && ['dual', 'stage', 'erp'].includes(reqMode)) setViewMode(reqMode);
+        const reqTrace = params.get('trace_id');
+        if (reqTrace) {
+          setTimeout(() => replayTraceById(reqTrace), 350);
+        }
+      }
+
+      window.addEventListener('DOMContentLoaded', init);
+    })();
+  </script>
+</body>
+</html>

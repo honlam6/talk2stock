@@ -9,6 +9,7 @@ from .executor import (
     sanitize_tool_output,
 )
 from .fsm import ALLOWED_TRANSITIONS, TERMINAL_STATES, FSMState, InvalidTransitionError, OrchestrationFSM
+from . import stage_bus, trace_store
 from .trace import RunTrace
 from .validator import validate_tool_args
 from .verifier import (
@@ -26,6 +27,8 @@ __all__ = [
     "OrchestrationFSM",
     "ExecutionBudget",
     "RunTrace",
+    "stage_bus",
+    "trace_store",
     "validate_tool_args",
     "classify_tool_error",
     "ToolCircuitBreaker",

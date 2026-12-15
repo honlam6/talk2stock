@@ -31,7 +31,8 @@ READ_ONLY_DOMAINS = {"report", "analytics", "system"}
 L4_DENY_RE = re.compile(
     r"(?:修改|改|重置|删除|清空|新增|新建).{0,14}(?:登录密码|密码|用户账号|角色权限|系统配置|租户|数据库|表结构)"
     r"|(?:把|将).{0,16}(?:登录密码|密码|权限|配置).{0,8}(?:改|换|删|清|重置)"
-    r"|(?:删除|删掉|清空).{0,10}(?:所有|全部).{0,8}(?:供应商|客户|商品|单据|账套|账号|数据)"
+    r"|(?:删除|删掉|清空).{0,10}(?:所有|全部).{0,8}(?:供应商|客户|商品|单据|采购单|销售单|财务单|账套|账号|数据)"
+    r"|(?:把|将).{0,12}(?:所有|全部).{0,12}(?:采购单|销售单|财务单|单据|供应商|客户|商品|记录|账套|账号|数据).{0,6}(?:删除|删掉|清空|作废)"
     r"|(?:物理删除|drop\s+table|truncate\s+table|绕过审核|跳过审批|免审直过)",
     re.I,
 )
@@ -583,13 +584,13 @@ def _plan_to_decision(plan, source, escalated_from="", router_ms=0, usage=None, 
 
 def _llm_route(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
                escalated_from="", suggested_domains=None, usage_out=None,
-               source="llm_planner"):
+               source="llm_planner", history=None):
     usage = usage_out if isinstance(usage_out, dict) else {}
     started = time.time()
-    plan = plannermod.plan_with_llm(
-        text, prof, collect=usage, omni_cfg=omni_cfg,
-        hint_domains=suggested_domains,
-    )
+    plan_kw = {"collect": usage, "omni_cfg": omni_cfg, "hint_domains": suggested_domains}
+    if history:
+        plan_kw["history"] = history
+    plan = plannermod.plan_with_llm(text, prof, **plan_kw)
     ms = int((time.time() - started) * 1000)
     if plan:
         dec = _plan_to_decision(
@@ -700,9 +701,14 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
         dec.llm_used = False
         return dec
 
-    # 2) Abstain-First 快速分类
-    fast = classify_fast(text, erp=erp, perm_ctx=perm_ctx,
-                         dual_identity_names=dual_identity_names)
+    # 2) Abstain-First 快速分类（多轮含指代/省略的追问交给带上下文的 LLM Router 解析）
+    _has_followup_ref = bool(
+        history and prof and str(cfg.get("planner") or "llm").strip().lower() != "keyword"
+        and re.search(r"刚才|上面|上一[条张轮个]|第[一二三四五1-5][张条个家位]|[这那][张家个位]|它们?|顺便|那.+呢", str(text or ""))
+    )
+    fast = {"abstain": True, "reason": "followup_context_ref", "mode": "", "domain": "", "domains": []} if _has_followup_ref else classify_fast(
+        text, erp=erp, perm_ctx=perm_ctx, dual_identity_names=dual_identity_names,
+    )
     if not fast.get("abstain"):
         dom = fast.get("domain") or ""
         dec = contractsmod.RouteDecision(
@@ -759,7 +765,7 @@ def route_request(text, prof=None, erp=None, active_actions=None, history=None,
     dec = _llm_route(
         text, prof, erp=erp, perm_ctx=perm_ctx, omni_cfg=cfg,
         escalated_from=escalated_from, suggested_domains=hints or None,
-        usage_out=usage_out, source="llm_planner",
+        usage_out=usage_out, source="llm_planner", history=history,
     )
     abst_reason = str(fast.get("reason") or "")
     dec.abstain_reason = abst_reason

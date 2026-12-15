@@ -124,7 +124,7 @@
       conflicts: null,
       merge_status: '',
       confirm_code: '',
-      confirm_token: '',         // 仅内存，绝不持久化
+      confirm_token: str(raw.confirm_token || ''), // 仅内存，绝不持久化（不从 action_draft 读取）
       patchSeq: 0,
       pendingSeq: 0,
       appliedSeq: 0,
@@ -257,6 +257,13 @@
         var s = slot(i);
         if (!s) { return {}; }
         var edits = clone(s.edits) || {};
+        if (s.clarification && isObject(s.answers)) {
+          Object.keys(s.answers).forEach(function (k) {
+            if (edits[k] === undefined && s.answers[k] !== undefined && s.answers[k] !== '') {
+              edits[k] = s.answers[k];
+            }
+          });
+        }
         var spec = kindSpec(s.kind);
         if (spec.ops) {
           /* 变更类（bill.update / finance.update）只发结构化 ops，行级绑定 id */

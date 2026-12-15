@@ -31,9 +31,10 @@ PLANNER_PROMPT = """你是 ERP 合并式 Router + DAG Planner。一次调用同�
 6. 若写步骤带条件（如“库存低于 10 瓶才补货”），在 optional_condition 填条件原文，否则留空字符串。
 7. 最多 4 步，depends_on 只能引用小于当前 step 的正整数，天然无环。
 8. 若请求完全超出 ERP 进销存业务能力范围（如查天气、写诗、股票、外部发邮件/发微信等），不要强行塞进业务域，直接输出：{{"mode":"out_of_scope","reason":"超出ERP业务范围"}}；系统身份/操作帮助咨询（如“你是谁”“怎么用”）归 system。
+9. 若提供了「最近对话上下文」，且当前请求存在指代或省略（如“那另一个呢”“把第一张审核了”“换成微信账户”“再导出成Excel”），必须结合上下文在每步 goal 中补全具体商品/单号/往来单位，绝不误判为 out_of_scope。
 只输出 JSON：
 {{"steps":[{{"step":1,"domain":"inventory","mode":"read","goal":"...","depends_on":[],"needs":[],"expected_kind":"","optional_condition":""}}]}}
-提示域（若有）：{hint_domains}
+提示域（若有）：{hint_domains}{history_block}
 用户请求：{text}"""
 
 
@@ -222,7 +223,24 @@ def _coerce_single_plan(obj, text):
     return obj
 
 
-def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_domains=None):
+def _compact_history_block(history):
+    """把最近 4 条会话压缩成紧凑上下文块，帮助 Router/Planner 准确理解多轮追问与指代。"""
+    if not isinstance(history, list) or not history:
+        return ""
+    lines = []
+    for m in history[-4:]:
+        if not isinstance(m, dict):
+            continue
+        role = "用户" if m.get("role") == "user" else "助手"
+        content = re.sub(r"\s+", " ", str(m.get("content") or "").strip())
+        if content:
+            lines.append(f"- {role}：{content[:120]}")
+    if not lines:
+        return ""
+    return "\n最近对话上下文（用于理解追问与指代）：\n" + "\n".join(lines)
+
+
+def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_domains=None, history=None):
     """合并式单次 LLM Router/DAG Planner 调用。
 
     - `decision_max_tokens=1200`；
@@ -235,10 +253,11 @@ def plan_with_llm(text, prof, collect=None, timeout=30, omni_cfg=None, hint_doma
     prompt = PLANNER_PROMPT.format(
         text=str(text or "").strip(),
         hint_domains="、".join(hints) if hints else "（无）",
+        history_block=_compact_history_block(history),
     )
     messages = [{"role": "user", "content": prompt}]
     oc = omni_cfg if isinstance(omni_cfg, dict) else cfgmod.omni_config()
-    eff = str(oc.get("planner_reasoning_effort") or "low").strip() or "low"
+    eff = str(oc.get("planner_reasoning_effort") or "minimal").strip() or "minimal"
     try:
         mt = int(oc.get("planner_max_tokens") or 0) or 1200
     except (TypeError, ValueError):

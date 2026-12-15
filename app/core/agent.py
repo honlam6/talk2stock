@@ -116,12 +116,21 @@ LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意
 {goal}"""
 
 
-_LIST_ORDINAL_RE = re.compile(r"(?:^|(?<=[。；;：:\n]))\s*\d{1,2}\.\s+(?=\S)", re.MULTILINE)
+_LIST_ORDINAL_RE = re.compile(r"(?:^|(?<=[。；;：:\n]))\s*\d{1,2}[.、]\s*(?=\S)", re.MULTILINE)
+_RANK_ORDINAL_RE = re.compile(r"第\s*\d{1,2}\s*(?:名|位|条|张|笔|步)?")
+_API_VERSION_RE = re.compile(r"/api/v\d+/")
+_RISK_LEVEL_RE = re.compile(r"\bL[1-4]\b", re.I)
 
 
 def _strip_list_ordinals(text):
-    """剥离行首或句读后的有序列表序号前缀（如「1. 商品A」「；2. 商品B」），不碰小数或业务数字。"""
-    return _LIST_ORDINAL_RE.sub("", str(text or ""))
+    """剥离有序列表序号（1. / 1、）、排名序数（第 1 / 第 2 名）、风险等级（L1~L4）和 API 路径版本号（/api/v2/），
+    避免把非业务数字误判为模型编数。"""
+    s = str(text or "")
+    s = _API_VERSION_RE.sub("/api/v/", s)
+    s = _RISK_LEVEL_RE.sub("L", s)
+    s = _LIST_ORDINAL_RE.sub("", s)
+    s = _RANK_ORDINAL_RE.sub("第名", s)
+    return s
 
 
 def _numbers_in(text):
@@ -138,7 +147,7 @@ def _numbers_in(text):
 
 
 def _answer_numbers_in(text):
-    """从最终回答中提取数字（忽略有序列表编号前缀）。"""
+    """从最终回答中提取数字（忽略有序列表编号、排名序数与 API 版本号）。"""
     return _numbers_in(_strip_list_ordinals(text))
 
 
@@ -147,7 +156,14 @@ def _allow_numbers(observations):
     for obs in observations or []:
         if obs is None:
             continue
-        allow |= _numbers_in(json.dumps(obs, ensure_ascii=False))
+        for n in _numbers_in(json.dumps(obs, ensure_ascii=False)):
+            allow.add(n)
+            # ERP 采购/退货金额在表里常存负数（如 -1810.000000），自然语言说「1810 元」属合法绝对值
+            an = abs(n)
+            allow.add(an)
+            # 允许 1 位小数展示四舍五入（如 33.33% → 33.3%）
+            allow.add(round(n, 1))
+            allow.add(round(an, 1))
     return allow
 
 
@@ -190,6 +206,20 @@ def _fallback_answer(notes, steps):
         return non_sql[0]
     if non_sql:
         return "；".join(n.rstrip("。；;") for n in non_sql) + "。"
+    _SQL_KEY_LABELS = {
+        "sub_type": "类型", "type": "方向", "status": "状态",
+        "c": "单数", "cnt": "单数", "count": "单数",
+        "s": "金额", "amt": "金额", "amount": "金额", "total": "合计",
+        "qty": "数量", "name": "名称", "number": "单号", "party": "往来单位",
+    }
+    def _fmt_sql_val(k, v):
+        if k == "status" and str(v) in ("0", "1", "2", "3"):
+            return {"0": "未审核", "1": "已审核", "2": "已完成", "3": "部分完成"}[str(v)]
+        sv = str(v)
+        # 只清理数据库 DECIMAL(24,6) 产生的 4~6 位无意义尾零（如 1458.000000 → 1458），保留 19447.90 这类标准两位金额
+        if re.match(r"^-?\d+\.\d{4,}$", sv):
+            sv = sv.rstrip("0").rstrip(".")
+        return sv
     for st in reversed(steps or []):
         if st.get("tool") == "sql_query" and st.get("ok") and isinstance(st.get("observation"), dict):
             rows = st["observation"].get("rows") or []
@@ -197,9 +227,12 @@ def _fallback_answer(notes, steps):
                 parts = []
                 for r in rows[:6]:
                     if isinstance(r, dict):
-                        parts.append("，".join(f"{k}: {v}" for k, v in r.items() if v not in (None, "")))
+                        parts.append("，".join(
+                            f"{_SQL_KEY_LABELS.get(str(k).lower(), k)} {_fmt_sql_val(str(k).lower(), v)}"
+                            for k, v in r.items() if v not in (None, "")
+                        ))
                 if parts:
-                    return "查询结果：" + "；".join(parts) + ("（仅展示前6条）。" if len(rows) > 6 else "。")
+                    return "数据明细：" + "；".join(parts) + ("（仅展示前6条）。" if len(rows) > 6 else "。")
     clean = [
         n for n in dict.fromkeys(notes or [])
         if n and "取值样本：" not in n and "{" not in n
