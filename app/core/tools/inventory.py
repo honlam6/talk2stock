@@ -176,7 +176,20 @@ def _stock_warning_detail(args, ctx):
             "depot": {"type": "string", "description": "调出仓库"},
             "to_depot": {"type": "string", "description": "调入仓库"},
             "remark": {"type": "string"},
-            "items": {"type": "array", "description": "[{name, qty, unit, price?}]"},
+            "items": {
+                "type": "array",
+                "description": "调拨明细列表",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "商品名称"},
+                        "qty": {"type": "number", "description": "数量"},
+                        "unit": {"type": "string", "description": "单位，可选"},
+                        "price": {"type": "number", "description": "单价，可选"},
+                    },
+                    "required": ["name"],
+                },
+            },
         },
         "required": ["depot", "to_depot", "items"],
     },
@@ -201,7 +214,21 @@ def _draft_transfer(args, ctx):
             "biz": {"type": "string", "description": "assemble（组装单）或 disassemble（拆卸单）"},
             "depot": {"type": "string", "description": "仓库"},
             "remark": {"type": "string"},
-            "items": {"type": "array", "description": "[{name, qty, unit, price, m_type:'组合件'|'普通子件'}]"},
+            "items": {
+                "type": "array",
+                "description": "组装/拆卸明细列表（第1行为组合件，其余为普通子件）",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "商品名称"},
+                        "qty": {"type": "number", "description": "数量"},
+                        "unit": {"type": "string", "description": "单位，可选"},
+                        "price": {"type": "number", "description": "单价，可选"},
+                        "m_type": {"type": "string", "enum": ["组合件", "普通子件"], "description": "组合件或普通子件"},
+                    },
+                    "required": ["name"],
+                },
+            },
         },
         "required": ["biz", "items"],
     },
@@ -228,7 +255,17 @@ def _draft_assemble(args, ctx):
             "depot": {"type": "string", "description": "盘点仓库名称（必填）"},
             "items": {
                 "type": "array",
-                "description": "盘点明细 [{name: 商品名, actual_qty: 实盘数量, unit?: 单位}]",
+                "description": "盘点明细列表",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "商品名"},
+                        "actual_qty": {"type": "number", "description": "实盘数量"},
+                        "qty": {"type": "number", "description": "实盘数量别名（可选）"},
+                        "unit": {"type": "string", "description": "单位，可选"},
+                    },
+                    "required": ["name"],
+                },
             },
             "remark": {"type": "string", "description": "盘点备注"},
         },

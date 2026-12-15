@@ -12,6 +12,7 @@ _WRITE_COMPLETION_CLAIM_RE = re.compile(
 _PENDING_QUALIFIER_RE = re.compile(r"草稿|待确认|待人工确认|请核对|确认后|预览")
 _CLARIFY_TAIL_RE = re.compile(r"[？?]\s*$")
 _POLICY_REFUSAL_RE = re.compile(r"不能|无法|不支持|无权|仅支持|超出.{0,6}范围|只负责|只能处理|抱歉")
+_FAILURE_FALLBACK_RE = re.compile(r"没有得到可用的数据|未能通过工具获取|无法处理|执行失败|超时|预算已耗尽")
 
 
 def _digits_only(text, numbers_in_fn):
@@ -65,6 +66,8 @@ def verify_dag_grounding(combined, grounding_pool, goal, fallback_notes, fallbac
     txt = str(combined or "").strip()
     if is_clarification or _CLARIFY_TAIL_RE.search(txt):
         return txt, True, [], False
+    if _FAILURE_FALLBACK_RE.search(txt):
+        return txt, False, [], False
     if not grounding_pool:
         return txt, True, [], False
     if numeric_grounded_fn(txt, grounding_pool, goal=goal):

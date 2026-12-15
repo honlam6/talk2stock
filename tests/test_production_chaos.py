@@ -655,6 +655,71 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
         self.assertFalse(ok3)
         self.assertTrue(any("items" in e for e in errs3))
 
+    def test_nested_items_schema_aliases_and_failure_fallback_not_masked(self):
+        from core.actions import bill as billact
+
+        # 1) 嵌套 items Schema：支持可选 null 剥离，仍拦非法数字类型
+        po_schema = {
+            "type": "object",
+            "required": ["items"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name"],
+                        "properties": {
+                            "name": {"type": "string"},
+                            "qty": {"type": "number"},
+                            "unit": {"type": "string"},
+                            "price": {"type": "number"},
+                        },
+                    },
+                }
+            },
+        }
+        v_ok, v_clean, _ = rtmod.validate_tool_args(
+            po_schema, {"items": [{"name": "维达抽纸", "qty": 30, "unit": None, "price": "42"}]},
+        )
+        self.assertTrue(v_ok)
+        self.assertEqual(v_clean["items"][0], {"name": "维达抽纸", "qty": 30, "price": 42.0})
+        v_bad, _, v_errs = rtmod.validate_tool_args(
+            po_schema, {"items": [{"name": "维达抽纸", "qty": "abc"}]},
+        )
+        self.assertFalse(v_bad)
+        self.assertTrue(any("qty" in e for e in v_errs))
+
+        # 2) resolve_bill_create 规范化常见同义键（material / quantity / unit_price）
+        erp = _dummy_erp()
+        erp.default_depot_name.return_value = "总仓"
+        erp.find_depot.return_value = ({"id": 1, "name": "总仓"}, "exact")
+        erp.find_material.return_value = ({"id": 11, "name": "康师傅红烧牛肉面", "unit": "箱"}, "exact")
+        erp.find_party.return_value = (None, "none")
+        act = billact.resolve_bill_create(
+            {"biz": "purchase_apply", "depot": "总仓",
+             "items": [{"material": "康师傅红烧牛肉面", "quantity": 15, "unit": "箱", "unit_price": 38}]},
+            erp=erp,
+        )
+        self.assertEqual(act.get("errors"), [])
+        self.assertEqual(act["payload"]["items"][0]["name"], "康师傅红烧牛肉面")
+        self.assertEqual(act["payload"]["items"][0]["qty"], 15.0)
+        self.assertEqual(act["payload"]["items"][0]["price"], 38.0)
+
+        # 3) 失败兜底句绝不能被 verifier 掩盖为「已完成查询与处理」
+        fail_msg = "查询了 4 步但没有得到可用的数据，请稍后再试。"
+        safe_f, info_f = rtmod.verify_final_response(
+            fail_msg, goal="新建请购单", steps=[{"tool": "stock_query", "ok": True}],
+            observations=[{"stock": 6}], is_dag=False,
+            numeric_grounded_fn=agentmod.numeric_grounded,
+            answer_numbers_in_fn=agentmod._answer_numbers_in,
+            numbers_in_fn=agentmod._numbers_in,
+            allow_numbers_fn=agentmod._allow_numbers,
+            fallback_answer_fn=agentmod._fallback_answer,
+        )
+        self.assertEqual(safe_f, fail_msg)
+        self.assertFalse(info_f["grounded"])
+        self.assertFalse(info_f["grounding_fallback"])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)

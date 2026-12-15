@@ -156,7 +156,20 @@ def _draft_action_ret(action, ctx, desc_word):
             "deposit": {"type": "number", "description": "订金金额，可空"},
             "link_apply": {"type": "string", "description": "关联请购单号，可空"},
             "remark": {"type": "string", "description": "备注"},
-            "items": {"type": "array", "description": "[{name, qty, unit, price}]"},
+            "items": {
+                "type": "array",
+                "description": "商品明细列表",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "商品名称或规格型号"},
+                        "qty": {"type": "number", "description": "数量（缺省时由系统追问澄清）"},
+                        "unit": {"type": "string", "description": "单位，可选"},
+                        "price": {"type": "number", "description": "单价，可选"},
+                    },
+                    "required": ["name"],
+                },
+            },
         },
         "required": ["items"],
     },
@@ -211,7 +224,17 @@ def _order_fulfilled_qty_map(order_number, down_sub, erp):
             "order_number": {"type": "string", "description": "上游采购订单号或销售订单号"},
             "items": {
                 "type": "array",
-                "description": "可选：指定本次转换明细 [{name, qty, unit?, price?}]；省略则按全部未履约数量转换",
+                "description": "可选：指定本次转换明细；省略则按全部未履约数量转换",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "商品名称"},
+                        "qty": {"type": "number", "description": "本次转换数量"},
+                        "unit": {"type": "string", "description": "单位，可选"},
+                        "price": {"type": "number", "description": "单价，可选"},
+                    },
+                    "required": ["name"],
+                },
             },
             "depot": {"type": "string", "description": "出入库仓库，可选"},
             "remark": {"type": "string", "description": "备注，可选"},

@@ -75,12 +75,29 @@ def resolve_bill_create(payload, erp=None):
     resolved_items = []
     total = 0.0
     mtypes = set()
-    for idx, it in enumerate(raw_items, 1):
-        name = str(it.get("name") or "").strip()
-        raw_actual = it.get("actual_qty") if it.get("actual_qty") is not None else it.get("qty")
+    for idx, raw_it in enumerate(raw_items, 1):
+        if not isinstance(raw_it, dict):
+            errors.append(f"第{idx}行明细必须是对象")
+            continue
+        it = raw_it
+        name = str(
+            it.get("name") or it.get("material") or it.get("material_name")
+            or it.get("product") or it.get("product_name")
+            or it.get("goods") or it.get("goods_name") or ""
+        ).strip()
+        raw_actual = None
+        for qk in ("actual_qty", "actualQty", "qty", "quantity", "count", "num", "oper_number"):
+            if it.get(qk) is not None and it.get(qk) != "":
+                raw_actual = it.get(qk)
+                break
         qty = _num(raw_actual, default=-1.0 if biz == "stocktake" else 0.0)
-        price = _num(it.get("price"))
-        unit = str(it.get("unit") or "个").strip()
+        raw_price = None
+        for pk in ("price", "unit_price", "unitPrice"):
+            if it.get(pk) is not None and it.get(pk) != "":
+                raw_price = it.get(pk)
+                break
+        price = _num(raw_price)
+        unit = str(it.get("unit") or it.get("commodity_unit") or "个").strip() or "个"
         m_type = str(it.get("m_type") or "").strip()
         if not name:
             errors.append(f"第{idx}行缺少商品名称")

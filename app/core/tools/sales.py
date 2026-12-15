@@ -129,7 +129,20 @@ def _retail_summary(args, ctx):
             "link_number": {"type": "string", "description": "关联销售订单号，可空"},
             "pay_type": {"type": "string", "description": "现收/预付款/挂账"},
             "remark": {"type": "string"},
-            "items": {"type": "array", "description": "[{name, qty, unit, price}]"},
+            "items": {
+                "type": "array",
+                "description": "商品明细列表",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "商品名称或规格型号"},
+                        "qty": {"type": "number", "description": "数量（缺省时由系统追问澄清）"},
+                        "unit": {"type": "string", "description": "单位，可选"},
+                        "price": {"type": "number", "description": "单价，可选"},
+                    },
+                    "required": ["name"],
+                },
+            },
         },
         "required": ["items"],
     },
