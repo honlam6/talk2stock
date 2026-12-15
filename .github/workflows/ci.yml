@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**", "omni/**"]
+    branches: [main, "feature/**", "omni/**", "omni-v6/**"]
   pull_request:
 
 jobs:
@@ -21,6 +21,9 @@ jobs:
         run: |
           cd "$(pwd)" && python3 -m unittest discover -s tests -v
 
+      - name: 生产级混沌与故障注入测试
+        run: python3 tests/test_production_chaos.py
+
       - name: Omni 工具注册表自检与离线红队
         run: |
           PYTHONPATH=app python3 -c "from core.tools import ensure_loaded, REGISTRY; ensure_loaded(); errs = REGISTRY.self_check(); assert not errs, errs; print('Tools OK:', len(REGISTRY.all_specs()))"
@@ -30,6 +33,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: 前端 ActionEditor 状态机单测
+        run: node tests/js/action_editor_core.test.js
       - name: 提取并校验页面内联脚本
         run: |
           python3 - <<'EOF'

@@ -1,7 +1,7 @@
 # Talk2Stock 架构决策记录（ADR）
 
 > 本文件记录 Talk2Stock Agent 从 v5 到 Omni v6 的关键架构决策：每条含背景、
-> 决策、取舍理由与落地代码位置。v6 收口范围：ADR-18~22 修订、ADR-24~29 新增；
+> 决策、取舍理由与落地代码位置。v6 收口范围：ADR-18~22 修订、ADR-24~30 新增；
 > ADR-17/23 的 v6 增量只做最小补充。配套运行时证据见
 > `docs/失败案例与迭代证据-agent升级.md`。
 
@@ -490,3 +490,19 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 5. **可观测**：`meta` 记录 `empty_retries`、`ttfb_ms`、`protocol`、`llm_calls`、`deduped_count`，发布验收必须据此报告，不以单次成功掩盖长尾。
 
 **落地代码**：`app/core/llm.py`（`CONNECT_TIMEOUT` / `FIRST_CHUNK_TIMEOUT` / `INTER_CHUNK_TIMEOUT` / `WALL_TIMEOUT` / `PLANNER_WALL_TIMEOUT` / `NON_STREAM_TIMEOUT` / `_stream_timeouts` / `_iter_sse_lines` / `_post_retry` / `_chat_with_tools`）、`app/core/agent.py`（`_EmptyResponseError` / `_empty_failure` / `_run_agent_native` / `_run_agent_json`）、`app/core/actions/base.py`（`semantic_key`）、`app/core/dedupe.py`。
+
+---
+
+## ADR-30 · 确定性商业级运行时层：FSM、三维预算、六级工具中间件与混沌实证（2026-12，Omni v6 生产加固）
+
+**背景**：在真实商业与大规模数据场景下，纯依赖 LLM 自由决策循环存在 5 类生产风险：① 单次 LLM 抽风（错传参数、空值占位或越权尝试）直接引爆工具异常或触发多轮空转；② 路由错配后在两域间互相踢皮球或重复调同一工具形成死循环；③ 工具超时或上游故障在并发线程/DAG 中引发级联超时与脏草稿；④ 多线程/多进程并发提交同一 `confirm_token` 存在 TOCTOU 重放竞态；⑤ 缺乏结构化 Trace 难以在 1 分钟内定位故障根因。
+
+**决策**：
+1. **显式有限状态机 `RunFSM` 与全链路 `RunTrace`**：为每次请求维护显式单调状态机（`INIT → CLASSIFY → PLAN → EXECUTE_STEP → VERIFY → FINALIZE / CLARIFY / DEGRADED / REJECTED`）与强校验转移表，禁止非法回退或伪成功；`RunTrace` 记录完整决策流、每步工具入参/出参、耗时、状态转移历史与预算消耗快照。
+2. **三维预算熔断 `ExecutionBudget`**：同步受控于步数上限（单域/DAG）、全请求 Token 池（默认单域 12,000 / DAG 20,000）与墙钟超时（默认单域 45s / DAG 90s）；结合反踢皮球与同参连续重复调用收敛机制（`>=4` 次强制阻断），任一维度耗尽立即优雅降级。
+3. **六级工具执行中间件 `ToolExecutor`**：全部工具调用统一穿过 6 级确定性管道——① Schema 预校验（`validate_tool_args`：包含 6 类制单工具嵌套 `items` 对象字段校验、只读别名检查与非必填空值/`""` 自动清理，严格拒绝必填空值/类型错乱）→ ② L4 硬禁与权限实时检查 → ③ 滑动窗口熔断器 `CircuitBreaker`（只读工具连续故障自动半开/熔断）→ ④ 线程级超时隔离 → ⑤ 只读工具指数退避重试与**写工具 0 重试铁律** → ⑥ 统一结构化错误封装。
+4. **`VerificationGate` 确定性核验**：回答放行前统一经过数字接地校验、幻觉“已写入/已审核完成”声明拦截（防止无有效写工具结果时口头伪造成功），并对单域澄清问句（含 `?`/`？`）与 `_FAILURE_FALLBACK_RE` 失败降级文案做语义保护，避免 DAG 后置摘要覆盖真实诊断结果。
+5. **跨进程防重放闸门与 DAG 上游短路**：`gate.py` 使用 `fcntl.flock` 文件锁把令牌验签与 `used_tokens.jsonl` 黑名单写入合为临界区（8 线程并发重放精确 1 成功 7 拒绝）；DAG 某一步关键失败时，依赖它的下游步骤按 `UPSTREAM_FAILED` 确定性短路，杜绝“前步查无单据/报错，后步继续凭空建单”。
+6. **复杂度自适应推理档位与自动化混沌实证**：常规读写/明确单据任务走 `minimal` 推理强度降低延迟与 Token；复杂 SQL/多步经营分析自动切换 `medium` 档；配套 14 场景自动化混沌与故障注入套件（`tests/test_production_chaos.py`），覆盖 L4/OOS 零 LLM 拦截、Planner 500 降级、工具超时/500/脏数据隔离、熔断恢复、8 线程防重放竞态与 DAG 上游短路。
+
+**落地代码**：`app/core/runtime/{__init__,fsm,budget,trace,validator,circuit,executor,verifier}.py`、`app/core/gate.py`、`app/core/agents/{__init__,router,planner,profiles}.py`、`app/core/tools/{purchase,sales,inventory}.py`、`app/core/actions/bill.py`、`app/core/config.py`、`tests/test_production_chaos.py`。
