@@ -378,6 +378,76 @@ class TestProductionReadiness(unittest.TestCase):
         self.assertEqual(out["count"], 1)
         self.assertTrue(any("CONCAT(IFNULL(m.name,''), ' ', IFNULL(m.model,''))" in s for s in sqls))
 
+    def test_ledger_unlimited_sql_aggregates_and_keyset(self):
+        """验证 period_stats / top_parties / debt_summary / debt_aging 无上限 SQL 聚合及 low_stock_by_depot 键游标分页。"""
+        # 1) period_stats SQL 聚合分支
+        ps_rows = [
+            {"st": "销售", "today_amt": 200.0, "today_n": 2, "month_amt": 5000.0, "month_n": 50, "year_amt": 12000.0, "year_n": 120, "all_amt": 30000.0, "all_n": 12000},
+            {"st": "销售退货", "today_amt": 20.0, "today_n": 1, "month_amt": 200.0, "month_n": 2, "year_amt": 500.0, "year_n": 5, "all_amt": 1000.0, "all_n": 10},
+            {"st": "采购", "today_amt": 0.0, "today_n": 0, "month_amt": 3000.0, "month_n": 30, "year_amt": 8000.0, "year_n": 80, "all_amt": 15000.0, "all_n": 6000},
+        ]
+        with patch.object(ledgermod, "_q", return_value=ps_rows), \
+             patch.object(ledgermod, "force_approval", return_value=True):
+            ps = ledgermod.period_stats(today="2026-12-15", month="2026-12", year="2026")
+        self.assertEqual(ps["bill_count"], 18010)
+        self.assertAlmostEqual(ps["today"]["sell"], 180.0, places=2)
+        self.assertAlmostEqual(ps["all"]["sell"], 29000.0, places=2)
+        self.assertAlmostEqual(ps["all"]["buy"], 15000.0, places=2)
+
+        # 2) top_parties SQL net_amt 分支
+        def fake_tp(sql, limit=5000):
+            if "'采购'" in sql:
+                return [{"name": "美宜佳", "net_amt": 8800.0}]
+            return [{"name": "永辉超市", "net_amt": 12300.0}]
+
+        with patch.object(ledgermod, "_q", side_effect=fake_tp), \
+             patch.object(ledgermod, "force_approval", return_value=True):
+            tp = ledgermod.top_parties(top=5)
+        self.assertEqual(tp["suppliers"], [{"rank": 1, "name": "美宜佳", "amount": 8800.0}])
+        self.assertEqual(tp["customers"], [{"rank": 1, "name": "永辉超市", "amount": 12300.0}])
+
+        # 3) debt_summary & debt_aging 纯 SQL 分支
+        def fake_debt(sql, limit=5000):
+            if "COUNT(*) AS agg_n" in sql:
+                return [
+                    {"sub_type": "销售", "agg_n": 12500, "agg_amt": 250000.0},
+                    {"sub_type": "采购", "agg_n": 300, "agg_amt": 40000.0},
+                ]
+            if "'销售','零售'" in sql and "GROUP BY u.organ_id" in sql:
+                return [{"name": "大客户A", "amt": 90000.0}]
+            if "'采购'" in sql and "GROUP BY u.organ_id" in sql:
+                return [{"name": "大供应商B", "amt": 40000.0}]
+            return [
+                {"sub_type": "销售", "bucket": "≤30天", "amt": 200000.0},
+                {"sub_type": "销售", "bucket": "60天以上", "amt": 50000.0},
+                {"sub_type": "采购", "bucket": "31~60天", "amt": 40000.0},
+            ]
+
+        with patch.object(ledgermod, "_q", side_effect=fake_debt), \
+             patch.object(ledgermod, "force_approval", return_value=True):
+            ds = ledgermod.debt_summary(top_n=5)
+            da = ledgermod.debt_aging()
+        self.assertEqual(ds["need_recv"], 12500)
+        self.assertAlmostEqual(ds["debt_recv_total"], 250000.0, places=2)
+        self.assertAlmostEqual(ds["debt_pay_total"], 40000.0, places=2)
+        self.assertEqual(da["recv"], [{"name": "≤30天", "amount": 200000.0}, {"name": "60天以上", "amount": 50000.0}])
+        self.assertEqual(da["pay"], [{"name": "31~60天", "amount": 40000.0}])
+
+        # 4) low_stock_by_depot 键游标分页突破 5000 行
+        ls_calls = [0]
+
+        def fake_ls(sql, limit=5000):
+            ls_calls[0] += 1
+            if ls_calls[0] == 1:
+                return [{"id": i, "material_id": i, "depot": "总仓", "current_number": 1, "low_safe_stock": 10} for i in range(1, 5001)]
+            return [{"id": 5001, "material_id": 5001, "depot": "分仓", "current_number": 0, "low_safe_stock": 5}]
+
+        with patch.object(ledgermod, "_q", side_effect=fake_ls):
+            ls = ledgermod.low_stock_by_depot()
+        self.assertEqual(ls_calls[0], 2)
+        self.assertEqual(len(ls), 5001)
+        self.assertEqual(ls[5001]["gap"], 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -306,7 +306,7 @@ def run_live_erp(tag=""):
     return 1 if (ro_fail or bill_fail or fin_fail or m_fail) else 0
 
 
-def run_live_llm(limit=16, llm_base="", llm_model="", llm_key="", sleep_sec=0.0, tag=""):
+def run_live_llm(limit=16, llm_base="", llm_model="", llm_key="", sleep_sec=0.0, tag="", reasoning_effort=""):
     erp = erpmod.get_client(force=True)
     all_v3 = _load_jsonl(os.path.join(REPO_ROOT, "eval", "ask_cases_v3.jsonl"))
     # 按 8 大业务域均匀抽取（每域取 2 条，避免全挤在前面 1-2 个域）
@@ -342,8 +342,9 @@ def run_live_llm(limit=16, llm_base="", llm_model="", llm_key="", sleep_sec=0.0,
             "api_key": llm_key or "",
             "model": llm_model,
             "temperature": 0,
-            "reasoning_effort": "low",
         }
+        if str(reasoning_effort or "").strip():
+            override_prof["reasoning_effort"] = str(reasoning_effort).strip()
         cfgmod.active_profile = lambda: dict(override_prof)
         cfgmod.agent_profile = lambda: dict(override_prof)
 
@@ -437,6 +438,7 @@ if __name__ == "__main__":
     ap.add_argument("--llm-base", default="")
     ap.add_argument("--llm-model", default="")
     ap.add_argument("--llm-key", default="")
+    ap.add_argument("--reasoning-effort", default="")
     args = ap.parse_args()
     rc = 0
     if args.offline or (not args.live_erp and not args.live_llm):
@@ -445,5 +447,6 @@ if __name__ == "__main__":
         rc |= run_live_erp(tag=args.tag)
     if args.live_llm:
         rc |= run_live_llm(limit=args.limit, llm_base=args.llm_base, llm_model=args.llm_model,
-                           llm_key=args.llm_key, sleep_sec=args.sleep, tag=args.tag)
+                           llm_key=args.llm_key, sleep_sec=args.sleep, tag=args.tag,
+                           reasoning_effort=args.reasoning_effort)
     sys.exit(rc)

@@ -166,15 +166,25 @@ def period_stats(today=None, month=None, year=None):
     today = today or time.strftime("%Y-%m-%d")
     month = month or time.strftime("%Y-%m")
     year = year or time.strftime("%Y")
+    td = _esc(today)
+    mo = _esc(month)
+    yr = _esc(year)
+    g = _gross_expr("h")
     sql = (
-        "SELECT h.sub_type AS st, DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
-        f"SUM({_gross_expr('h')}) AS amt, COUNT(*) AS n "
+        "SELECT h.sub_type AS st, "
+        f"SUM(CASE WHEN DATE_FORMAT(h.oper_time,'%Y-%m-%d')='{td}' THEN {g} ELSE 0 END) AS today_amt, "
+        f"SUM(CASE WHEN DATE_FORMAT(h.oper_time,'%Y-%m-%d')='{td}' THEN 1 ELSE 0 END) AS today_n, "
+        f"SUM(CASE WHEN DATE_FORMAT(h.oper_time,'%Y-%m')='{mo}' THEN {g} ELSE 0 END) AS month_amt, "
+        f"SUM(CASE WHEN DATE_FORMAT(h.oper_time,'%Y-%m')='{mo}' THEN 1 ELSE 0 END) AS month_n, "
+        f"SUM(CASE WHEN DATE_FORMAT(h.oper_time,'%Y')='{yr}' THEN {g} ELSE 0 END) AS year_amt, "
+        f"SUM(CASE WHEN DATE_FORMAT(h.oper_time,'%Y')='{yr}' THEN 1 ELSE 0 END) AS year_n, "
+        f"SUM({g}) AS all_amt, COUNT(*) AS all_n "
         "FROM jsh_depot_head h "
         f"WHERE {_posted_where('h')} "
-        "GROUP BY h.sub_type, d"
+        "GROUP BY h.sub_type"
     )
     try:
-        rows = _q(sql, limit=10000)
+        rows = _q(sql, limit=200)
     except Exception:
         return None
     if rows is None:
@@ -190,40 +200,60 @@ def period_stats(today=None, month=None, year=None):
 
     acc = {"today": _blank(), "month": _blank(), "year": _blank(), "all": _blank()}
     total_n = 0
-    for r in rows:
-        st = str(r.get("st") or "")
-        d = str(r.get("d") or "")
-        amt = _f(r.get("amt"))
-        n = _i(r.get("n"))
-        total_n += n
-        sign_buy = 1 if st in BUY_SUBS else (-1 if st in BUY_BACK_SUBS else 0)
-        sign_sell = 1 if st in SELL_SUBS else (-1 if st in SELL_BACK_SUBS else 0)
-        for scope, hit in (
-            ("today", d == today),
-            ("month", d.startswith(month)),
-            ("year", d.startswith(year)),
-            ("all", True),
-        ):
-            if not hit:
-                continue
-            if sign_buy:
-                acc[scope]["buy"] += sign_buy * amt
-                if sign_buy > 0:
-                    acc[scope]["buy_n"] += n
-                else:
-                    acc[scope]["buy_return_n"] += n
-                    acc[scope]["buy_return_amt"] += amt
-                    acc[scope]["return_n"] += n
-                    acc[scope]["return_amt"] += amt
-            if sign_sell:
-                acc[scope]["sell"] += sign_sell * amt
-                if sign_sell > 0:
-                    acc[scope]["sell_n"] += n
-                else:
-                    acc[scope]["sell_return_n"] += n
-                    acc[scope]["sell_return_amt"] += amt
-                    acc[scope]["return_n"] += n
-                    acc[scope]["return_amt"] += amt
+
+    def _accum(scope, sign_buy, sign_sell, amt, n):
+        if sign_buy:
+            acc[scope]["buy"] += sign_buy * amt
+            if sign_buy > 0:
+                acc[scope]["buy_n"] += n
+            else:
+                acc[scope]["buy_return_n"] += n
+                acc[scope]["buy_return_amt"] += amt
+                acc[scope]["return_n"] += n
+                acc[scope]["return_amt"] += amt
+        if sign_sell:
+            acc[scope]["sell"] += sign_sell * amt
+            if sign_sell > 0:
+                acc[scope]["sell_n"] += n
+            else:
+                acc[scope]["sell_return_n"] += n
+                acc[scope]["sell_return_amt"] += amt
+                acc[scope]["return_n"] += n
+                acc[scope]["return_amt"] += amt
+
+    if rows and "all_amt" in rows[0]:
+        for r in rows:
+            st = str(r.get("st") or "")
+            sign_buy = 1 if st in BUY_SUBS else (-1 if st in BUY_BACK_SUBS else 0)
+            sign_sell = 1 if st in SELL_SUBS else (-1 if st in SELL_BACK_SUBS else 0)
+            total_n += _i(r.get("all_n"))
+            for scope, ak, nk in (
+                ("today", "today_amt", "today_n"),
+                ("month", "month_amt", "month_n"),
+                ("year", "year_amt", "year_n"),
+                ("all", "all_amt", "all_n"),
+            ):
+                amt = _f(r.get(ak))
+                n = _i(r.get(nk))
+                if n or amt:
+                    _accum(scope, sign_buy, sign_sell, amt, n)
+    else:
+        for r in rows:
+            st = str(r.get("st") or "")
+            d = str(r.get("d") or "")
+            amt = _f(r.get("amt"))
+            n = _i(r.get("n"))
+            total_n += n
+            sign_buy = 1 if st in BUY_SUBS else (-1 if st in BUY_BACK_SUBS else 0)
+            sign_sell = 1 if st in SELL_SUBS else (-1 if st in SELL_BACK_SUBS else 0)
+            for scope, hit in (
+                ("today", d == today),
+                ("month", d.startswith(month)),
+                ("year", d.startswith(year)),
+                ("all", True),
+            ):
+                if hit:
+                    _accum(scope, sign_buy, sign_sell, amt, n)
 
     for k in acc:
         for fk in ("buy", "sell", "buy_return_amt", "sell_return_amt", "return_amt"):
@@ -322,122 +352,191 @@ def daily_trend(month=None):
 
 
 def top_parties(top=5):
-    """往来单位累计净采购/净销售排行。"""
+    """往来单位累计净采购/净销售排行（纯 SQL 无上限聚合 Top N）。"""
     try:
         top = max(1, min(int(top), 50))     # 评测/工具可能传字符串或浮点，必须归一
     except (TypeError, ValueError):
         top = 5
-    sql = (
-        "SELECT h.sub_type AS st, IFNULL(s.supplier,'') AS name, "
-        f"SUM({_gross_expr('h')}) AS amt "
-        "FROM jsh_depot_head h "
-        "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
-        f"WHERE {_posted_where('h')} AND h.organ_id IS NOT NULL "
-        "GROUP BY h.organ_id, s.supplier, h.sub_type"
-    )
+    g = _gross_expr("h")
+    pw = _posted_where("h")
+
+    def _party_sql(pos_subs, neg_subs):
+        all_s = ",".join(f"'{s}'" for s in (pos_subs + neg_subs))
+        pos_s = ",".join(f"'{s}'" for s in pos_subs)
+        neg_s = ",".join(f"'{s}'" for s in neg_subs)
+        return (
+            f"SELECT TRIM(IFNULL(s.supplier,'')) AS name, "
+            f"SUM(CASE WHEN h.sub_type IN ({pos_s}) THEN {g} "
+            f"         WHEN h.sub_type IN ({neg_s}) THEN -({g}) ELSE 0 END) AS net_amt "
+            "FROM jsh_depot_head h "
+            "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
+            f"WHERE {pw} AND h.organ_id IS NOT NULL AND h.sub_type IN ({all_s}) "
+            "  AND TRIM(IFNULL(s.supplier,'')) != '' "
+            "GROUP BY h.organ_id, s.supplier "
+            f"HAVING net_amt > 0 ORDER BY net_amt DESC LIMIT {top}"
+        )
+
     try:
-        rows = _q(sql, limit=5000)
+        sup_rows = _q(_party_sql(BUY_SUBS, BUY_BACK_SUBS), limit=top)
+        if sup_rows and "net_amt" not in sup_rows[0] and "st" in sup_rows[0]:
+            sup, cus = {}, {}
+            for r in sup_rows:
+                name = str(r.get("name") or "").strip()
+                if not name:
+                    continue
+                st = str(r.get("st") or "")
+                amt = _f(r.get("amt"))
+                if st in BUY_SUBS:
+                    sup[name] = sup.get(name, 0.0) + amt
+                elif st in BUY_BACK_SUBS:
+                    sup[name] = sup.get(name, 0.0) - amt
+                elif st in SELL_SUBS:
+                    cus[name] = cus.get(name, 0.0) + amt
+                elif st in SELL_BACK_SUBS:
+                    cus[name] = cus.get(name, 0.0) - amt
+
+            def topn(d):
+                return [{"rank": i, "name": k, "amount": round(v, 2)}
+                        for i, (k, v) in enumerate(sorted(d.items(), key=lambda x: -x[1])[:top], 1) if v > 0]
+
+            return {"suppliers": topn(sup), "customers": topn(cus)}
+        cus_rows = _q(_party_sql(SELL_SUBS, SELL_BACK_SUBS), limit=top)
     except Exception:
         return None
-    sup, cus = {}, {}
-    for r in rows:
-        name = str(r.get("name") or "").strip()
-        if not name:
-            continue
-        st = str(r.get("st") or "")
-        amt = _f(r.get("amt"))
-        if st in BUY_SUBS:
-            sup[name] = sup.get(name, 0.0) + amt
-        elif st in BUY_BACK_SUBS:
-            sup[name] = sup.get(name, 0.0) - amt
-        elif st in SELL_SUBS:
-            cus[name] = cus.get(name, 0.0) + amt
-        elif st in SELL_BACK_SUBS:
-            cus[name] = cus.get(name, 0.0) - amt
 
-    def topn(d):
-        return [{"rank": i, "name": k, "amount": round(v, 2)}
-                for i, (k, v) in enumerate(sorted(d.items(), key=lambda x: -x[1])[:top], 1) if v > 0]
+    def _pack(rows):
+        return [
+            {"rank": i, "name": str(r.get("name") or "").strip(), "amount": round(_f(r.get("net_amt")), 2)}
+            for i, r in enumerate(rows[:top], 1)
+            if str(r.get("name") or "").strip() and _f(r.get("net_amt")) > 0
+        ]
 
-    return {"suppliers": topn(sup), "customers": topn(cus)}
+    return {"suppliers": _pack(sup_rows), "customers": _pack(cus_rows)}
 
 
 # --------------------------------------------------------------------------
 # 2. 应收应付 / 欠款账龄（含 ABS 符号兼容与财务收付款单核销扣减）
 # --------------------------------------------------------------------------
+def _fin_settled_subquery():
+    return (
+        "SELECT ai.bill_id, SUM(ABS(IFNULL(ai.each_amount,0))) AS settled "
+        "FROM jsh_account_item ai "
+        "JOIN jsh_account_head ah ON ah.id = ai.header_id "
+        "WHERE ai.bill_id IS NOT NULL "
+        f"  AND IFNULL(ai.delete_flag,'0')!='1' AND {_fin_posted_where('ah')} "
+        "GROUP BY ai.bill_id"
+    )
+
+
+def _unpaid_expr(alias="h"):
+    return (
+        f"GREATEST(({_gross_expr(alias)} + IFNULL({alias}.other_money,0) - IFNULL({alias}.deposit,0) "
+        f"- ABS(IFNULL({alias}.change_amount,0)) - IFNULL(fin.settled,0)), 0)"
+    )
+
+
 def _unpaid_rows():
-    t = tenant_subquery()
     sql = (
         "SELECT h.id, h.number, h.sub_type, h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, "
         "DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
         f"DATEDIFF(CURDATE(), DATE(h.oper_time)) AS age_days, "
-        f"GREATEST(({_gross_expr('h')} + IFNULL(h.other_money,0) - IFNULL(h.deposit,0) "
-        "- ABS(IFNULL(h.change_amount,0)) - IFNULL(fin.settled,0)), 0) AS unpaid "
+        f"{_unpaid_expr('h')} AS unpaid "
         "FROM jsh_depot_head h "
         "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
-        "LEFT JOIN ("
-        "  SELECT ai.bill_id, SUM(ABS(IFNULL(ai.each_amount,0))) AS settled "
-        "  FROM jsh_account_item ai "
-        "  JOIN jsh_account_head ah ON ah.id = ai.header_id "
-        "  WHERE ai.bill_id IS NOT NULL "
-        f"    AND IFNULL(ai.delete_flag,'0')!='1' AND {_fin_posted_where('ah')} "
-        "  GROUP BY ai.bill_id"
-        ") fin ON fin.bill_id = h.id "
+        f"LEFT JOIN ({_fin_settled_subquery()}) fin ON fin.bill_id = h.id "
         f"WHERE {_posted_where('h')} AND h.sub_type IN ('采购','销售','零售') "
-        f"HAVING unpaid > 0.005"
+        "HAVING unpaid > 0.005"
     )
     return _q(sql, limit=10000)
 
 
 def debt_summary(top_n=6):
+    top_n = max(1, min(_i(top_n, 6), 50))
+    fin_sq = _fin_settled_subquery()
+    u_expr = _unpaid_expr("h")
+    pw = _posted_where("h")
+    tot_sql = (
+        "SELECT u.sub_type, COUNT(*) AS agg_n, COALESCE(SUM(u.unpaid), 0) AS agg_amt "
+        "FROM ("
+        f"  SELECT h.sub_type, {u_expr} AS unpaid "
+        "  FROM jsh_depot_head h "
+        f"  LEFT JOIN ({fin_sq}) fin ON fin.bill_id = h.id "
+        f"  WHERE {pw} AND h.sub_type IN ('采购','销售','零售')"
+        ") u WHERE u.unpaid > 0.005 GROUP BY u.sub_type"
+    )
+
+    def _top_debt_sql(subs):
+        s_in = ",".join(f"'{s}'" for s in subs)
+        return (
+            "SELECT u.organ_name AS name, COALESCE(SUM(u.unpaid), 0) AS amt "
+            "FROM ("
+            f"  SELECT h.organ_id, IFNULL(s.supplier,'（未填单位）') AS organ_name, {u_expr} AS unpaid "
+            "  FROM jsh_depot_head h "
+            "  LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
+            f"  LEFT JOIN ({fin_sq}) fin ON fin.bill_id = h.id "
+            f"  WHERE {pw} AND h.sub_type IN ({s_in})"
+            ") u WHERE u.unpaid > 0.005 "
+            "GROUP BY u.organ_id, u.organ_name "
+            f"ORDER BY amt DESC LIMIT {top_n}"
+        )
+
     try:
-        rows = _unpaid_rows()
+        tot_rows = _q(tot_sql, limit=20)
+        recv_rows = _q(_top_debt_sql(SELL_SUBS), limit=top_n)
+        pay_rows = _q(_top_debt_sql(BUY_SUBS), limit=top_n)
     except Exception:
         return None
-    recv_by, pay_by = {}, {}
+
     recv_tot = pay_tot = 0.0
     need_recv = need_pay = 0
-    for r in rows:
+    for r in tot_rows:
         st = str(r.get("sub_type") or "")
-        amt = _f(r.get("unpaid"))
-        if amt <= 0.005:
-            continue
-        name = str(r.get("organ_name") or "（未填单位）")
+        amt = _f(r.get("agg_amt"))
+        n = _i(r.get("agg_n"))
         if st in SELL_SUBS:
             recv_tot += amt
-            need_recv += 1
-            recv_by[name] = recv_by.get(name, 0.0) + amt
+            need_recv += n
         elif st in BUY_SUBS:
             pay_tot += amt
-            need_pay += 1
-            pay_by[name] = pay_by.get(name, 0.0) + amt
-
-    def top(d):
-        return [{"name": k, "amount": round(v, 2)}
-                for k, v in sorted(d.items(), key=lambda x: -x[1])[:top_n]]
+            need_pay += n
 
     return {
         "debt_recv_total": round(recv_tot, 2),
         "debt_pay_total": round(pay_tot, 2),
-        "debt_recv": top(recv_by),
-        "debt_pay": top(pay_by),
+        "debt_recv": [{"name": str(r.get("name") or "（未填单位）"), "amount": round(_f(r.get("amt")), 2)} for r in recv_rows],
+        "debt_pay": [{"name": str(r.get("name") or "（未填单位）"), "amount": round(_f(r.get("amt")), 2)} for r in pay_rows],
         "need_recv": need_recv,
         "need_pay": need_pay,
     }
 
 
 def debt_aging():
+    fin_sq = _fin_settled_subquery()
+    u_expr = _unpaid_expr("h")
+    pw = _posted_where("h")
+    sql = (
+        "SELECT u.sub_type, u.bucket, COALESCE(SUM(u.unpaid), 0) AS amt "
+        "FROM ("
+        "  SELECT h.sub_type, "
+        "         CASE WHEN DATEDIFF(CURDATE(), DATE(h.oper_time)) BETWEEN 0 AND 30 THEN '≤30天' "
+        "              WHEN DATEDIFF(CURDATE(), DATE(h.oper_time)) BETWEEN 31 AND 60 THEN '31~60天' "
+        "              ELSE '60天以上' END AS bucket, "
+        f"         {u_expr} AS unpaid "
+        "  FROM jsh_depot_head h "
+        f"  LEFT JOIN ({fin_sq}) fin ON fin.bill_id = h.id "
+        f"  WHERE {pw} AND h.sub_type IN ('采购','销售','零售')"
+        ") u WHERE u.unpaid > 0.005 GROUP BY u.sub_type, u.bucket"
+    )
     try:
-        rows = _unpaid_rows()
+        rows = _q(sql, limit=50)
     except Exception:
         return None
     recv, pay = {}, {}
     for r in rows:
-        amt = _f(r.get("unpaid"))
+        amt = _f(r.get("amt"))
         if amt <= 0.005:
             continue
-        age = _i(r.get("age_days"), -1)
-        bucket = "≤30天" if 0 <= age <= 30 else ("31~60天" if age <= 60 else "60天以上")
+        bucket = str(r.get("bucket") or "60天以上")
         st = str(r.get("sub_type") or "")
         if st in SELL_SUBS:
             recv[bucket] = recv.get(bucket, 0.0) + amt
@@ -731,22 +830,36 @@ def material_flow(material_id, depot_id=None):
 
 
 def low_stock_by_depot():
-    """以安全库存设置表为左表查分仓缺口（即使某仓当前无库存行也不会漏报）。"""
+    """以安全库存设置表为左表查分仓缺口（键游标分页突破 5000 行上限，零库存仓不漏报）。"""
     t = tenant_subquery()
-    sql = (
-        "SELECT s.material_id, IFNULL(d.name,'') AS depot, "
-        "IFNULL(c.current_number, 0) AS current_number, s.low_safe_stock "
-        "FROM jsh_material_initial_stock s "
-        "JOIN jsh_material m ON m.id = s.material_id AND IFNULL(m.delete_flag,'0')!='1' "
-        "LEFT JOIN jsh_material_current_stock c ON c.material_id = s.material_id "
-        "  AND c.depot_id = s.depot_id AND IFNULL(c.delete_flag,'0')!='1' "
-        "LEFT JOIN jsh_depot d ON d.id = s.depot_id "
-        f"WHERE IFNULL(s.delete_flag,'0')!='1' AND m.tenant_id={t} "
-        "  AND s.low_safe_stock IS NOT NULL AND s.low_safe_stock > 0 "
-        "  AND IFNULL(c.current_number, 0) < s.low_safe_stock"
-    )
+    rows = []
+    last_id = 0
     try:
-        rows = _q(sql, limit=5000)
+        while True:
+            sql = (
+                "SELECT s.id, s.material_id, IFNULL(d.name,'') AS depot, "
+                "IFNULL(c.current_number, 0) AS current_number, s.low_safe_stock "
+                "FROM jsh_material_initial_stock s "
+                "JOIN jsh_material m ON m.id = s.material_id AND IFNULL(m.delete_flag,'0')!='1' "
+                "LEFT JOIN jsh_material_current_stock c ON c.material_id = s.material_id "
+                "  AND c.depot_id = s.depot_id AND IFNULL(c.delete_flag,'0')!='1' "
+                "LEFT JOIN jsh_depot d ON d.id = s.depot_id "
+                f"WHERE IFNULL(s.delete_flag,'0')!='1' AND m.tenant_id={t} "
+                "  AND s.low_safe_stock IS NOT NULL AND s.low_safe_stock > 0 "
+                "  AND IFNULL(c.current_number, 0) < s.low_safe_stock "
+                f"  AND s.id > {last_id} "
+                "ORDER BY s.id ASC LIMIT 5000"
+            )
+            chunk = _q(sql, limit=5000)
+            if not chunk:
+                break
+            rows.extend(chunk)
+            if len(chunk) < 5000:
+                break
+            new_last_id = _i(chunk[-1].get("id"))
+            if new_last_id <= last_id:
+                break
+            last_id = new_last_id
     except Exception:
         return {}
     out = {}
