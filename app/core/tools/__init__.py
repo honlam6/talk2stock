@@ -534,6 +534,7 @@ def ensure_loaded():
         from . import report    # noqa: F401
         from . import workflow  # noqa: F401
         from . import system    # noqa: F401
+        from . import memory_skills  # noqa: F401
         _LOADED = True
     return REGISTRY
 

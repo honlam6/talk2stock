@@ -292,18 +292,26 @@ def _attach_trace(res, fsm=None, trace=None, budget=None, timeline=None):
             pass
         try:
             meta = res.get("meta") if isinstance(res.get("meta"), dict) else {}
+            tk = res.get("tokens") if isinstance(res.get("tokens"), dict) else {}
             stage_bus.publish({
                 "type": "run_done",
                 "trace_id": trace.trace_id,
                 "ok": bool(res.get("ok", True)),
                 "grounded": bool(res.get("grounded", True)),
                 "fsm_state": str(res.get("fsm_state") or ""),
+                "architecture": str(meta.get("architecture") or "multi_agent"),
                 "mode": str(meta.get("mode") or ((trace_dict.get("route") or {}).get("mode")) or "single"),
                 "total_ms": int(trace_dict.get("total_ms") or 0),
                 "answer": str(res.get("answer") or res.get("message") or "")[:1200],
                 "step_count": len(res.get("steps") or []),
                 "drafts_count": len(res.get("drafts") or []),
                 "actions_count": len(res.get("actions") or []),
+                "tokens": {
+                    "prompt": int(tk.get("prompt") or 0),
+                    "completion": int(tk.get("completion") or 0),
+                    "total": int(tk.get("prompt") or 0) + int(tk.get("completion") or 0),
+                },
+                "deferred_tools_loaded": list(meta.get("deferred_tools_loaded") or []),
             })
         except Exception:
             pass

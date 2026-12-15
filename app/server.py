@@ -1737,6 +1737,73 @@ def api_v2_traces(q, _body):
     return {"ok": True, "traces": trace_store.list_traces(limit)}
 
 
+def api_v2_memory_get(q, _body):
+    """列出企业专属业务规则记忆（v7 Business Memory）。"""
+    from core import memory as memmod
+    cat = ((q.get("category") or [""])[0] or "").strip()
+    kw = ((q.get("query") or [""])[0] or "").strip()
+    items = memmod.list_memories(category=cat or None, query=kw or None)
+    return {"ok": True, "count": len(items), "items": items, "categories": memmod.CATEGORIES}
+
+
+def api_v2_memory_post(_q, body):
+    """新增、更新或删除业务规则记忆。"""
+    from core import memory as memmod
+    b = body if isinstance(body, dict) else {}
+    action = str(b.get("action") or "save").strip().lower()
+    if action == "delete":
+        return memmod.delete_memory(b.get("id"))
+    return memmod.save_memory(
+        rule=b.get("rule"),
+        category=b.get("category") or "ops_pref",
+        subject=b.get("subject") or "",
+        keywords=b.get("keywords"),
+        source=str(b.get("source") or "manual"),
+        mem_id=b.get("id"),
+    )
+
+
+def api_v2_memory_delete(q, body):
+    """按 ID 删除业务规则记忆。"""
+    from core import memory as memmod
+    mid = ((q.get("id") or [""])[0] or (body or {}).get("id") or "").strip()
+    return memmod.delete_memory(mid)
+
+
+def api_v2_skills_get(_q, _body):
+    """列出内置与自定义可复用经营 SOP 技能。"""
+    from core import skills as skillmod
+    items = skillmod.list_skills(include_builtin=True)
+    return {"ok": True, "count": len(items), "skills": items, "items": items}
+
+
+def api_v2_skills_post(_q, body):
+    """新增、更新或删除自定义经营 SOP 技能。"""
+    from core import skills as skillmod
+    b = body if isinstance(body, dict) else {}
+    action = str(b.get("action") or "save").strip().lower()
+    if action == "delete":
+        return skillmod.delete_skill(b.get("id"))
+    return skillmod.save_skill(
+        name=b.get("name"),
+        prompt=b.get("prompt"),
+        description=b.get("description") or "",
+        triggers=b.get("triggers"),
+        tools_hint=b.get("tools_hint"),
+        checklist=b.get("checklist"),
+        category=b.get("category") or "自定义 SOP",
+        icon=b.get("icon") or "⚡",
+        skill_id=b.get("id"),
+    )
+
+
+def api_v2_skills_delete(q, body):
+    """按 ID 删除自定义经营 SOP 技能。"""
+    from core import skills as skillmod
+    sid = ((q.get("id") or [""])[0] or (body or {}).get("id") or "").strip()
+    return skillmod.delete_skill(sid)
+
+
 _VALID_OMNI_DOMAINS = {
     "core", "purchase", "sales", "retail", "inventory",
     "finance", "master", "report", "workflow", "system",
@@ -1849,6 +1916,12 @@ ROUTES = {
     ("POST", "/api/v2/tasks/refresh"): api_v2_tasks_refresh,
     ("GET", "/api/v2/events"): api_v2_events,
     ("GET", "/api/v2/traces"): api_v2_traces,
+    ("GET", "/api/v2/memory"): api_v2_memory_get,
+    ("POST", "/api/v2/memory"): api_v2_memory_post,
+    ("DELETE", "/api/v2/memory"): api_v2_memory_delete,
+    ("GET", "/api/v2/skills"): api_v2_skills_get,
+    ("POST", "/api/v2/skills"): api_v2_skills_post,
+    ("DELETE", "/api/v2/skills"): api_v2_skills_delete,
 }
 
 # multipart/form-data 路由：_handle 里单独解析，字段字典经 body["_multipart"] 传入

@@ -32,10 +32,11 @@
   <div class="agent-shell">
   <header class="agent-header">
     <div class="agent-brand"><button class="agent-menu" id="menuBtn" title="展开导航与历史" aria-label="展开导航与历史" aria-expanded="false">☰</button><span class="agent-mark" id="brandMark" title="Talk2Stock · ERP Agent"></span><strong>ERP Agent</strong><span class="agent-presence">正在连接 ERP</span></div>
-    <div class="agent-header-actions"><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋</button><button type="button" class="header-cmd-btn" id="headerCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button><a href="/stage" target="t2s_stage" title="演示舞台 · 双屏实时可视化" aria-label="演示舞台"><span class="ha-ico">✦</span><span class="ha-txt">舞台</span></a><a href="/tasks" title="任务中心" aria-label="任务中心"><span class="ha-ico">☑</span><span class="ha-txt">任务</span></a><a href="/dashboard" title="经营看板" aria-label="经营看板"><span class="ha-ico">◫</span><span class="ha-txt">看板</span></a><a href="/settings" title="模型与账号设置" aria-label="模型与账号设置"><span class="ha-ico">⚙</span><span class="ha-txt">设置</span></a></div>
+    <div class="agent-header-actions"><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋</button><button type="button" class="header-cmd-btn" id="headerCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button><button type="button" class="header-mem-btn" id="headerMemBtn" title="企业专属业务记忆"><span class="ha-ico">🧠</span><span class="ha-txt">记忆</span><em id="memCountBadge" hidden>0</em></button><a href="/stage" target="t2s_stage" title="演示舞台 · 双屏实时可视化" aria-label="演示舞台"><span class="ha-ico">✦</span><span class="ha-txt">舞台</span></a><a href="/tasks" title="任务中心" aria-label="任务中心"><span class="ha-ico">☑</span><span class="ha-txt">任务</span></a><a href="/dashboard" title="经营看板" aria-label="经营看板"><span class="ha-ico">◫</span><span class="ha-txt">看板</span></a><a href="/settings" title="模型与账号设置" aria-label="模型与账号设置"><span class="ha-ico">⚙</span><span class="ha-txt">设置</span></a></div>
   </header>
   <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div><button type="button" class="agent-scroll-down" id="scrollDownBtn" aria-label="回到底部" title="回到底部" hidden>↓</button></main>
   <footer class="agent-dock">
+    <div class="sop-bar" id="sopBar" hidden aria-label="经营 SOP 快捷执行"></div>
     <div class="agent-composer" id="composer">
       <button class="agent-icon" id="plus" title="添加图片或表格" aria-label="添加图片或表格" aria-expanded="false">＋</button>
       <textarea id="q" rows="1" maxlength="1000" placeholder="问经营，或说一句要办的事" aria-label="给 ERP Agent 发消息"></textarea>
@@ -47,6 +48,27 @@
   </footer>
   </div>
 </div>
+<div class="mem-mask" id="memMask" hidden></div>
+<aside class="mem-drawer" id="memDrawer" aria-label="企业业务记忆" hidden>
+  <div class="mem-drawer-head">
+    <div class="mem-drawer-title">
+      <span class="mem-ico">🧠</span>
+      <div><strong>企业业务记忆</strong><small>跨会话自动注入 · 越用越懂你的生意</small></div>
+    </div>
+    <button type="button" class="mem-close" id="memClose" aria-label="关闭">×</button>
+  </div>
+  <form class="mem-form" id="memForm">
+    <select id="memCat" aria-label="规则分类">
+      <option value="party_rule">往来规则</option>
+      <option value="material_alias">商品别名</option>
+      <option value="price_policy">价格政策</option>
+      <option value="ops_pref">经营偏好</option>
+    </select>
+    <input id="memRule" type="text" maxlength="200" placeholder="例如：可乐补货默认首选美宜佳商贸" required />
+    <button type="submit" class="mem-add-btn">记住</button>
+  </form>
+  <div class="mem-list" id="memList"><div class="mem-empty">正在加载业务记忆…</div></div>
+</aside>
 <script src="/common.js"></script>
 <script src="/import.js"></script>
 <script src="/action_editor_core.js"></script>
@@ -112,7 +134,9 @@ const TOOL_LABEL = {
   system_logs:'查询系统审计日志', system_messages:'查看站内预警消息',
   // 校验/兼容
   stock_check:'校验可用库存', last_price:'参考最近成交价', habit_defaults:'参考录入习惯',
-  party_history:'核对往来记录', submit_verdict:'整理校验结论', response_review:'检查回答', decide:'思考规划'
+  party_history:'核对往来记录', submit_verdict:'整理校验结论', response_review:'检查回答', decide:'思考规划',
+  load_tools:'按需挂载工具', memory_list:'读取业务记忆', memory_save:'保存业务记忆', memory_delete:'删除业务记忆',
+  skill_list:'查阅经营 SOP', skill_save:'保存经营 SOP'
 };
 const TOOL_VERB = {
   today_stats:'正在汇总今日经营', month_stats:'正在汇总本月经营', query_bills:'正在查单据明细',
@@ -142,7 +166,9 @@ const TOOL_VERB = {
   search_docs:'正在查阅操作指引', my_permissions:'正在核对当前账号权限',
   system_logs:'正在查系统审计日志', system_messages:'正在查看站内预警消息',
   stock_check:'正在校验库存', last_price:'正在核对历史成交价', habit_defaults:'正在参考录入习惯',
-  party_history:'正在核对往来记录', submit_verdict:'正在整理校验结论'
+  party_history:'正在核对往来记录', submit_verdict:'正在整理校验结论',
+  load_tools:'正在按需挂载扩展工具', memory_list:'正在检索企业业务记忆', memory_save:'正在写入企业业务记忆',
+  memory_delete:'正在清理业务记忆', skill_list:'正在查阅经营 SOP 技能库', skill_save:'正在保存经营 SOP'
 };
 
 /* ---- 零依赖安全 Markdown 渲染器（表格 / 标题 / 列表 / 代码 / 下载链接） ---- */
@@ -485,14 +511,15 @@ function welcome() {
     + '<span class="am-ring" aria-hidden="true"></span>'
     + '<span class="am-portrait" id="heroAgent" role="img" aria-label="Talk2Stock ERP Agent">' + avatarHTML('agent') + '</span>'
     + '</div>'
-    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · ERP Omni Agent</span>'
+    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · v7 单核 ERP Agent</span>'
     + '<h1>今天，先处理哪件事？</h1>'
-    + '<p class="am-lede">54 工具多域协同 · 报表分析一键导出 · 14 类草稿可视化编辑与分级确认</p>'
+    + '<p class="am-lede">16 核心 + 按需延迟挂载 · 企业专属记忆 & 经营 SOP · 数字接地与零信任写入闸门</p>'
     + '</div>'
     + '<div class="agent-cap-grid">' + CAPS.map((c, idx) =>
       '<button type="button" data-q="' + esc(c.q) + '" data-send="' + (c.send ? '1' : '0') + '" style="--cap-i:' + idx + '">'
       + '<span class="cap-top"><span class="cap-ico">' + c.ico + '</span><b>' + c.t + '</b><span class="cap-fill">' + (c.send ? '直达 →' : '填入可改') + '</span></span>'
       + '<small>' + c.d + '</small></button>').join('') + '</div>'
+    + '<div class="welcome-sop-wrap" id="welcomeSopWrap" hidden></div>'
     + '<div class="agent-cap-foot">'
     + '<button type="button" class="cap-util" id="welcomeUpload">▧ 拍单据 / 传文件</button>'
     + '<button type="button" class="cap-util" id="welcomeImport">▦ Excel / CSV 批量导入</button>'
@@ -501,6 +528,7 @@ function welcome() {
   const wu = $id('welcomeUpload'), wi = $id('welcomeImport');
   if (wu) wu.onclick = () => $id('imageFile').click();
   if (wi) wi.onclick = openImportTool;
+  renderWelcomeSops();
 }
 function userView(t, idx) {
   const row = node('agent-turn agent-turn-user');
@@ -741,6 +769,10 @@ function answerView(t, _idx, isFresh) {
   }
   if (t.grounded === true && allSteps.some(s => s.tool && s.ok)) {
     tools.appendChild(node('agent-grounded-badge', '✓ 数据已核对'));
+  }
+  const tokTotal = t.tokens && (t.tokens.total || ((t.tokens.prompt || 0) + (t.tokens.completion || 0)));
+  if (tokTotal > 0) {
+    tools.appendChild(node('agent-token-badge', '⚡ ' + Number(tokTotal).toLocaleString() + ' tok'));
   }
   const meta = runMeta(t);
   if (meta) {
@@ -1045,6 +1077,7 @@ function workingView() {
   const live = node('agent-working-line');
   live.innerHTML = '<span class="agent-thinking"></span><span class="agent-live-text">正在理解你的需求</span><span class="agent-live-step"></span><time class="agent-live-time">0s</time>';
   card.appendChild(live);
+  const ctxBox = node('agent-live-ctx'); ctxBox.hidden = true; card.appendChild(ctxBox);
   const planBox = node('agent-live-plan'); planBox.hidden = true; card.appendChild(planBox);
   const pills = node('agent-live-pills'); card.appendChild(pills);
   body.appendChild(card);
@@ -1058,7 +1091,7 @@ function workingView() {
     const el = row.querySelector('.agent-live-time');
     if (el) el.textContent = Math.round((Date.now() - started) / 1000) + 's';
   }, 400);
-  return {article:row,live,planBox,pills,steps:[],started,tick,stepNo:0};
+  return {article:row,live,ctxBox,planBox,pills,steps:[],deferredLoaded:[],started,tick,stepNo:0};
 }
 function setLivePlan(plan) {
   if (!currentBubble || !currentBubble.planBox || !plan || !Array.isArray(plan.steps) || !plan.steps.length) return;
@@ -1074,13 +1107,40 @@ function setLive(text, step) {
   const st = currentBubble.live.querySelector('.agent-live-step');
   if (st) st.textContent = step ? '第 ' + step + ' 步' : '';
 }
+function addLiveCtxPill(text, cls) {
+  if (!currentBubble || !currentBubble.ctxBox || !text) return;
+  currentBubble.ctxBox.hidden = false;
+  const sp = node('agent-ctx-pill ' + (cls || ''));
+  sp.textContent = text;
+  currentBubble.ctxBox.appendChild(sp);
+  scrollEnd();
+}
+function briefObsText(s) {
+  const obs = s && s.observation;
+  if (!obs) return '';
+  if (typeof obs === 'string') return obs.slice(0, 36);
+  if (typeof obs === 'object') {
+    if (obs.message) return String(obs.message).slice(0, 36);
+    if (typeof obs.count === 'number') return '命中 ' + obs.count + ' 条';
+    if (typeof obs.total === 'number') return '共 ' + obs.total + ' 项';
+    if (Array.isArray(obs.items)) return '返回 ' + obs.items.length + ' 条';
+    if (Array.isArray(obs.loaded)) return '挂载 ' + obs.loaded.join(', ');
+  }
+  return '';
+}
 function eventStep(s) {
   if (!currentBubble || (!s.tool && !s.correction && !s.note)) return;
   currentBubble.steps.push(s);
   const err = isStepErr(s);
   const label = TOOL_LABEL[s.tool] || s.tool || (s.correction ? '自我校验' : (s.note ? '说明' : '思考'));
-  const pill = node('agent-live-pill' + (err ? ' is-error' : ''));
+  const isLazy = s.tool && currentBubble.deferredLoaded && currentBubble.deferredLoaded.includes(s.tool);
+  const inBrief = argBrief({args: s.args || s.params});
+  const outBrief = briefObsText(s);
+  const ioHint = [inBrief ? ('IN:' + inBrief.slice(0, 22)) : '', outBrief ? ('OUT:' + outBrief) : ''].filter(Boolean).join(' → ');
+  const pill = node('agent-live-pill' + (err ? ' is-error' : '') + (isLazy ? ' is-lazy' : ''));
   pill.innerHTML = '<i aria-hidden="true">' + (err ? '!' : '✓') + '</i><span>' + esc(label) + '</span>'
+    + (isLazy ? '<em class="pill-lazy">按需</em>' : '')
+    + (ioHint ? '<small class="pill-io">' + esc(ioHint) + '</small>' : '')
     + (s.latency_ms ? '<time>' + s.latency_ms + 'ms</time>' : '');
   currentBubble.pills.appendChild(pill);
   scrollEnd();
@@ -1285,7 +1345,17 @@ async function doAsk(text, planOverride) {
       while ((idx = buffer.indexOf('\n\n')) >= 0) {
         const chunk = buffer.slice(0,idx); buffer = buffer.slice(idx + 2); const line = chunk.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; } gotAny = true; emitStage(ev);
-        if (ev.type === 'start') setLive('正在理解你的需求…');
+        if (ev.type === 'start') setLive('v7 单核大脑启动中…');
+        else if (ev.type === 'span_start') {
+          if (ev.matched_skill && ev.matched_skill.name) addLiveCtxPill('⚡ SOP · ' + ev.matched_skill.name, 'is-sop');
+          if (Array.isArray(ev.matched_memories) && ev.matched_memories.length) addLiveCtxPill('🧠 业务记忆 ×' + ev.matched_memories.length, 'is-mem');
+        }
+        else if (ev.type === 'deferred_tools_loaded') {
+          const loaded = Array.isArray(ev.loaded) ? ev.loaded : [];
+          loaded.forEach(t => { if (currentBubble && !currentBubble.deferredLoaded.includes(t)) currentBubble.deferredLoaded.push(t); });
+          if (loaded.length) { addLiveCtxPill('⚙ 按需挂载 +' + loaded.length + ' · ' + loaded.slice(0, 2).join(', '), 'is-lazy'); setLive('已按需挂载扩展工具：' + loaded.join('、') + '…'); }
+        }
+        else if (ev.type === 'verify_done' && ev.grounded !== false) { addLiveCtxPill('✓ 数字接地已核验', 'is-ground'); }
         else if (ev.type === 'plan') { activePlan = ev.plan || null; setLivePlan(activePlan); setLive('已制定 ' + ((ev.plan && ev.plan.steps && ev.plan.steps.length) || 2) + ' 步跨域执行计划…'); }
         else if (ev.type === 'action') { const brief = argBrief({args: ev.args}); setLive((TOOL_VERB[ev.tool] || TOOL_LABEL[ev.tool] || ('正在执行 ' + (ev.tool || '工具'))) + (brief ? ' · ' + brief : '') + '…', ++currentBubble.stepNo); }
         else if (ev.type === 'step') eventStep(ev.step);
@@ -1435,6 +1505,148 @@ if (EMBED) {
     }
   });
 }
+
+/* ---------- v7 企业业务记忆抽屉 & 经营 SOP 快捷条 ---------- */
+const MEM_CAT_LABEL = {
+  party_rule: '往来规则',
+  material_alias: '商品别名',
+  price_policy: '价格政策',
+  ops_pref: '经营偏好'
+};
+let cachedSkills = [];
+let cachedMemories = [];
+
+function runSopSkill(sk) {
+  const tpl = sk && (sk.prompt || sk.prompt_template);
+  if (!tpl || busy) return;
+  q.value = tpl;
+  resizeInput();
+  doAsk(tpl);
+}
+
+function renderWelcomeSops() {
+  const host = $id('welcomeSopWrap');
+  if (!host) return;
+  if (!cachedSkills.length) { host.hidden = true; return; }
+  host.hidden = false;
+  host.innerHTML = '<div class="welcome-sop-head"><span>⚡ 经营 SOP 一键执行</span><small>v7 可复用标准作业流程</small></div>'
+    + '<div class="welcome-sop-grid">' + cachedSkills.slice(0, 4).map((sk, i) =>
+      '<button type="button" class="welcome-sop-btn" data-sop-idx="' + i + '">'
+      + '<span class="ws-ico">' + esc(sk.icon || '⚡') + '</span>'
+      + '<span class="ws-body"><b>' + esc(sk.name) + '</b><small>' + esc((sk.description || sk.prompt || sk.prompt_template || '').slice(0, 34)) + '…</small></span>'
+      + '</button>'
+    ).join('') + '</div>';
+  host.querySelectorAll('[data-sop-idx]').forEach(btn => {
+    btn.onclick = () => runSopSkill(cachedSkills[Number(btn.dataset.sopIdx)]);
+  });
+}
+
+function renderSopBar() {
+  const bar = $id('sopBar');
+  if (!bar) return;
+  if (EMBED || !cachedSkills.length) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = '<span class="sop-bar-lbl">⚡ SOP</span>' + cachedSkills.slice(0, 6).map((sk, i) =>
+    '<button type="button" class="sop-chip" data-sop-bar="' + i + '" title="' + esc(sk.prompt || sk.prompt_template || '') + '">'
+    + '<span>' + esc(sk.icon || '⚡') + '</span><b>' + esc(sk.name) + '</b></button>'
+  ).join('');
+  bar.querySelectorAll('[data-sop-bar]').forEach(btn => {
+    btn.onclick = () => runSopSkill(cachedSkills[Number(btn.dataset.sopBar)]);
+  });
+}
+
+async function loadSkills() {
+  try {
+    const r = await api('/api/v2/skills');
+    const skList = (r && (r.skills || r.items)) || [];
+    if (r && r.ok && Array.isArray(skList)) {
+      cachedSkills = skList;
+      renderWelcomeSops();
+      renderSopBar();
+    }
+  } catch (_) {}
+}
+
+function updateMemBadge() {
+  const b = $id('memCountBadge');
+  if (!b) return;
+  b.hidden = !cachedMemories.length;
+  b.textContent = String(cachedMemories.length);
+}
+
+function renderMemList() {
+  const list = $id('memList');
+  if (!list) return;
+  if (!cachedMemories.length) {
+    list.innerHTML = '<div class="mem-empty">还没有保存业务规则。<br>你可以在上方添加，或在对话中说「记住：可乐补货优先找美宜佳商贸」。</div>';
+    return;
+  }
+  list.innerHTML = cachedMemories.map(m =>
+    '<div class="mem-item" data-mem-id="' + esc(m.id) + '">'
+    + '<div class="mem-item-top"><span class="mem-cat is-' + esc(m.category || 'ops_pref') + '">' + esc(MEM_CAT_LABEL[m.category] || m.category || '规则') + '</span>'
+    + '<span class="mem-hits">' + (m.hits ? ('已命中 ' + m.hits + ' 次') : '待命中') + '</span>'
+    + '<button type="button" class="mem-del" data-del-mem="' + esc(m.id) + '" title="删除这条记忆">×</button></div>'
+    + '<p class="mem-rule">' + esc(m.rule || '') + '</p>'
+    + '</div>'
+  ).join('');
+  list.querySelectorAll('[data-del-mem]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.delMem;
+      try {
+        const r = await api('/api/v2/memory?id=' + encodeURIComponent(id), { method: 'DELETE' });
+        if (r && r.ok) {
+          cachedMemories = cachedMemories.filter(x => x.id !== id);
+          updateMemBadge(); renderMemList();
+          toast('已删除该条业务记忆', 'ok');
+        }
+      } catch (e) { toast(e.message || '删除失败', 'bad'); }
+    };
+  });
+}
+
+async function loadMemories() {
+  try {
+    const r = await api('/api/v2/memory');
+    if (r && r.ok && Array.isArray(r.items)) {
+      cachedMemories = r.items;
+      updateMemBadge();
+      renderMemList();
+    }
+  } catch (_) {}
+}
+
+function toggleMemDrawer(open) {
+  const d = $id('memDrawer'), m = $id('memMask');
+  if (!d || !m) return;
+  d.hidden = !open; m.hidden = !open;
+  if (open) { loadMemories(); setTimeout(() => { const inp = $id('memRule'); if (inp) inp.focus(); }, 60); }
+}
+
+if ($id('headerMemBtn')) $id('headerMemBtn').onclick = () => toggleMemDrawer(true);
+if ($id('memClose')) $id('memClose').onclick = () => toggleMemDrawer(false);
+if ($id('memMask')) $id('memMask').onclick = () => toggleMemDrawer(false);
+if ($id('memForm')) {
+  $id('memForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const rule = ($id('memRule').value || '').trim();
+    const category = $id('memCat').value || 'ops_pref';
+    if (!rule) return;
+    try {
+      const r = await api('/api/v2/memory', { method: 'POST', body: { category, rule } });
+      if (r && r.ok) {
+        $id('memRule').value = '';
+        await loadMemories();
+        toast('已记住这条业务规则', 'ok');
+      } else {
+        toast((r && r.message) || '保存失败', 'bad');
+      }
+    } catch (err) { toast(err.message || '保存失败', 'bad'); }
+  };
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $id('memDrawer') && !$id('memDrawer').hidden) toggleMemDrawer(false);
+});
+
 // 启动：默认停留在干净欢迎页；历史对话仍加载到左侧边栏，仅显式带 ?conv= 时打开对应会话
 (async function boot() {
   try { await loadConvs(); } catch (_) { renderSide(); }
@@ -1445,7 +1657,7 @@ if (EMBED) {
       if (r.ok && r.item) { currentId = urlConv; turns = r.item.turns || []; }
     } catch (_) { /* 读取失败退回欢迎页 */ }
   }
-  renderHistory(); ctxNote(); renderSide();
+  renderHistory(); ctxNote(); renderSide(); loadSkills(); loadMemories();
   api('/api/auth/me').then(me => { if (me && !me.local) $id('sideUser').textContent = me.username || me.login || ''; }).catch(() => {});
   resizeInput(); if (!matchMedia('(pointer:coarse)').matches) q.focus({preventScroll:true});
 })();

@@ -215,6 +215,9 @@ def run_single_core_ask(
     dedup_fn=None, build_slots_fn=None,
 ):
     """执行单核 v7 ERP Agent 主循环并返回与 v6 完全兼容的响应契约。"""
+    from .. import memory as memmod
+    from .. import skills as skillmod
+
     t0 = time.time()
     specs, want_write, write_domains = assemble_single_core_tools(
         text, perm_ctx=eff_perm, omni_cfg=omni_cfg,
@@ -224,6 +227,20 @@ def run_single_core_ask(
     active_specs, deferred_specs = split_single_core_tools(specs, lazy=lazy_enabled)
     rules_txt = assemble_single_core_rules(text, want_write=want_write, write_domains=write_domains)
     sticky = _single_core_sticky(active_specs, text)
+
+    # 业务规则记忆 & 可复用经营 SOP 按需匹配注入（写入动态用户上下文，不破坏 Prefix Cache）
+    matched_memories, memory_block = [], ""
+    matched_skill, skill_block = None, ""
+    try:
+        matched_memories, memory_block = memmod.match_memory_for_prompt(text)
+    except Exception:
+        matched_memories, memory_block = [], ""
+    try:
+        matched_skill, skill_block = skillmod.match_skill_for_prompt(text)
+    except Exception:
+        matched_skill, skill_block = None, ""
+
+    full_rules_txt = "\n\n".join(b for b in (rules_txt, memory_block, skill_block) if b)
 
     tool_ctx = toolsmod.ToolContext(
         erp=erp, on_event=emit, images=images,
@@ -242,8 +259,8 @@ def run_single_core_ask(
 
     compact_ctx = bool((omni_cfg or {}).get("compact_context", True))
     ctx_parts = [base_context] if base_context else []
-    if rules_txt and not compact_ctx:
-        ctx_parts.append(rules_txt)
+    if full_rules_txt and not compact_ctx:
+        ctx_parts.append(full_rules_txt)
     step_ctx = "\n\n".join(x for x in ctx_parts if x)
 
     max_steps = int((omni_cfg or {}).get("single_core_max_steps") or SINGLE_CORE_MAX_STEPS)
@@ -256,12 +273,22 @@ def run_single_core_ask(
             emit({
                 "type": "span_start",
                 "span_id": span_id,
+                "architecture": "single_core",
                 "domain": "single_core",
-                "title": "全能单核 Agent",
+                "title": "v7 单核智能中枢",
                 "mode": "single_core",
                 "wave": 0,
                 "tools": [s.name for s in active_specs],
                 "deferred_tools": [s.name for s in deferred_specs],
+                "write_tools_mounted": bool(want_write),
+                "matched_memories": [
+                    {"id": m.get("id"), "category": m.get("category_label") or m.get("category"), "rule": str(m.get("rule") or "")[:90]}
+                    for m in matched_memories
+                ],
+                "matched_skill": (
+                    {"id": matched_skill.get("id"), "name": matched_skill.get("name"), "icon": matched_skill.get("icon", "⚡")}
+                    if matched_skill else None
+                ),
                 "goal": str(text or "")[:160],
             })
         except Exception:
@@ -281,7 +308,7 @@ def run_single_core_ask(
         active_actions=prev_slots,
         token_budget=budget,
         can_escalate=False,
-        domain_rules=rules_txt if compact_ctx else "",
+        domain_rules=full_rules_txt if compact_ctx else "",
         reasoning_effort=_single_core_effort(text, omni_cfg),
         trace=trace,
         span_id=span_id,
@@ -410,6 +437,9 @@ def run_single_core_ask(
         "deferred_tools_names": [s.name for s in deferred_specs],
         "write_tools_mounted": bool(want_write),
         "write_domains": list(write_domains),
+        "matched_memories": [m.get("id") for m in matched_memories],
+        "matched_skill": matched_skill.get("id") if matched_skill else "",
+        "matched_skill_name": matched_skill.get("name") if matched_skill else "",
         "llm_calls": int(out_meta.get("llm_calls") or 0),
         "length_truncations": int(out_meta.get("length_truncations") or 0),
         "budget_exhausted": bool(out_meta.get("budget_exhausted") or (budget is not None and budget.exhausted())),

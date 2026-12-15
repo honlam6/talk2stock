@@ -1270,6 +1270,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 deferred_loaded.append(n)
             else:
                 unknown.append(n)
+        if loaded:
+            _emit(on_event, {
+                "type": "deferred_tools_loaded",
+                "loaded": list(loaded),
+                "remaining": len(deferred_pool),
+            })
         return loaded, already, unknown
 
     deferred_catalog_text = ""
