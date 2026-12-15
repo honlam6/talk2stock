@@ -1994,12 +1994,13 @@ document.addEventListener('keydown', e => {
 // 入口收敛：ERP Agent 是唯一主入口；录单页降级为助手内的工具（/new?mode=…）
 const NAV_ITEMS = [
   ['/ask', 'ERP Agent', '❝', 'Agent'],
+  ['/stage', '演示舞台', '✦', '舞台'],
   ['/dashboard', '经营看板', '◫', '看板'],
   ['/tasks', '任务中心', '☑', '任务'],
   ['/new', '录单工具', '▤', '录单'],
   ['/settings', '系统设置', '⚙', '设置'],
 ];
-const PAGE_TITLE = { '/ask': 'ERP Agent', '/dashboard': '经营看板', '/tasks': '任务中心', '/new': '录单工具', '/settings': '系统设置', '/': '工作台' };
+const PAGE_TITLE = { '/ask': 'ERP Agent', '/stage': '演示舞台', '/dashboard': '经营看板', '/tasks': '任务中心', '/new': '录单工具', '/settings': '系统设置', '/': '工作台' };
 const ERP_URL = location.protocol + '//' + location.hostname + ':8080';
 
 function shell(active) {
@@ -2012,7 +2013,7 @@ function shell(active) {
     <div class="chat-side-top">
       <div class="side-brand">
         <span class="agent-mark"><img src="/avatars/agent-cat-v3.jpg" alt=""></span>
-        <div class="side-brand-txt"><strong>Talk2Stock</strong><small>ERP AGENT</small></div>
+        <div class="side-brand-txt"><strong>Talk2Stock</strong><small>v7 SINGLE-CORE</small></div>
       </div>
       <button type="button" class="chat-side-fold" id="__shellFold" title="收起侧栏" aria-label="收起侧栏">«</button>
     </div>

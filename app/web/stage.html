@@ -7,19 +7,19 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
     :root {
-      --paper: #f4f0e6;
+      --paper: #f4f1e8;
       --paper-light: #faf7f0;
-      --paper-deep: #e9e2d2;
-      --ivory: #fffdf8;
-      --ink-950: #07120e;
-      --ink-900: #0c1d17;
-      --ink-800: #132c22;
-      --ink-700: #1c3f30;
-      --gold: #c49b3b;
-      --gold-deep: #9a741d;
-      --gold-bright: #e8ca78;
-      --gold-mist: #f8f0dc;
-      --jade: #1b7a58;
+      --paper-deep: #ece7d9;
+      --ivory: #fffdf7;
+      --ink-950: #07100d;
+      --ink-900: #0b1a15;
+      --ink-800: #12291f;
+      --ink-700: #1a3a2c;
+      --gold: #c29a3b;
+      --gold-deep: #a87f26;
+      --gold-bright: #e8c97a;
+      --gold-mist: #f7eed6;
+      --jade: #1e7d5a;
       --jade-mist: #e3f2eb;
       --rust: #b54f2d;
       --rust-mist: #faebe4;
@@ -31,6 +31,7 @@
       --line: rgba(196, 155, 59, 0.24);
       --line-soft: rgba(196, 155, 59, 0.14);
       --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
       --ease-breath: cubic-bezier(0.45, 0.05, 0.55, 0.95);
     }
 
@@ -147,25 +148,23 @@
       animation: scanBeam 2.2s var(--ease-breath) infinite;
     }
 
-    /* Constellation Spatial Transitions */
+    /* Constellation Spatial Transitions (60fps GPU-composited) */
     .constellation-layer {
       transition:
-        opacity 1.2s var(--ease-silk),
-        transform 1.3s var(--ease-silk),
-        filter 1.2s var(--ease-silk);
-      will-change: transform, opacity, filter;
+        opacity 0.58s var(--ease-spring),
+        transform 0.68s var(--ease-spring);
+      will-change: transform, opacity;
+      transform: translate3d(0, 0, 0);
     }
 
     .constellation-layer.is-softened {
-      opacity: 0.62;
-      transform: scale(0.988);
-      filter: blur(0.8px);
+      opacity: 0.66;
+      transform: translate3d(0, 0, 0) scale(0.988);
     }
 
     .constellation-layer.is-receded {
-      opacity: 0.1;
-      transform: scale(0.935);
-      filter: blur(3px) saturate(0.6);
+      opacity: 0.11;
+      transform: translate3d(0, 0, 0) scale(0.945);
       pointer-events: none;
     }
 
@@ -180,24 +179,23 @@
         0 12px 30px -20px rgba(12, 29, 23, 0.24),
         inset 0 1px 0 rgba(255, 255, 255, 0.9);
       transition:
-        opacity 1.15s var(--ease-silk),
-        transform 1.2s var(--ease-silk),
-        filter 1.15s var(--ease-silk),
-        border-color 0.8s var(--ease-silk),
-        box-shadow 0.9s var(--ease-silk);
-      will-change: transform, opacity, filter;
+        opacity 0.52s var(--ease-spring),
+        transform 0.58s var(--ease-spring),
+        border-color 0.36s var(--ease-silk),
+        box-shadow 0.42s var(--ease-silk);
+      will-change: transform, opacity;
+      transform: translate3d(0, 0, 0);
     }
 
     .agent-pavilion:hover {
-      border-color: rgba(196, 155, 59, 0.58);
-      box-shadow: 0 20px 40px -22px rgba(196, 155, 59, 0.42), inset 0 1px 0 rgba(255, 255, 255, 1);
-      transform: translateY(-3px);
+      border-color: rgba(194, 154, 59, 0.62);
+      box-shadow: 0 20px 40px -22px rgba(194, 154, 59, 0.42), inset 0 1px 0 rgba(255, 255, 255, 1);
+      transform: translate3d(0, -3px, 0);
     }
 
     .agent-pavilion.is-faded {
-      opacity: 0.08;
-      transform: scale(0.89);
-      filter: blur(2.2px) grayscale(0.5);
+      opacity: 0.12;
+      transform: translate3d(0, 0, 0) scale(0.93);
     }
 
     .agent-pavilion.is-awakened {
@@ -246,52 +244,48 @@
       transform: scale(1.05);
     }
 
-    /* Floating Prompt Calligraphy Ribbon */
+    /* Floating Prompt Calligraphy Ribbon (60fps Spring) */
     .prompt-ribbon {
       transition:
-        opacity 0.9s var(--ease-silk),
-        transform 1s var(--ease-silk),
-        filter 0.9s var(--ease-silk);
+        opacity 0.48s var(--ease-spring),
+        transform 0.56s var(--ease-spring);
+      will-change: transform, opacity;
     }
 
     .prompt-ribbon.is-hidden {
       opacity: 0;
-      transform: translate(-50%, -22px) scale(0.95);
+      transform: translate3d(-50%, -18px, 0) scale(0.96);
       pointer-events: none;
     }
 
     .prompt-ribbon.is-visible {
       opacity: 1;
-      transform: translate(-50%, 0) scale(1);
+      transform: translate3d(-50%, 0, 0) scale(1);
     }
 
     .prompt-ribbon.is-condensing {
       opacity: 0;
-      transform: translate(-50%, 16px) scale(0.82);
-      filter: blur(8px) brightness(1.45);
+      transform: translate3d(-50%, 14px, 0) scale(0.86);
       pointer-events: none;
     }
 
-    /* Centered Cinema Spotlight Overlay */
+    /* Centered Cinema Spotlight Overlay (60fps Spring) */
     .spotlight-layer {
       transition:
-        opacity 1.1s var(--ease-silk),
-        transform 1.2s var(--ease-silk),
-        filter 1s var(--ease-silk);
+        opacity 0.48s var(--ease-spring),
+        transform 0.56s var(--ease-spring);
       will-change: transform, opacity;
     }
 
     .spotlight-layer.is-hidden {
       opacity: 0;
-      transform: scale(0.9) translateY(18px);
-      filter: blur(4px);
+      transform: translate3d(0, 14px, 0) scale(0.95);
       pointer-events: none;
     }
 
     .spotlight-layer.is-visible {
       opacity: 1;
-      transform: scale(1) translateY(0);
-      filter: blur(0);
+      transform: translate3d(0, 0, 0) scale(1);
       pointer-events: auto;
     }
 
@@ -317,9 +311,10 @@
       position: relative;
       overflow: hidden;
       background: rgba(255, 253, 248, 0.96);
-      border: 1px solid rgba(196, 155, 59, 0.24);
+      border: 1px solid rgba(194, 154, 59, 0.24);
       border-radius: 16px;
-      transition: all 0.9s var(--ease-silk);
+      transition: transform 0.42s var(--ease-spring), border-color 0.35s ease, box-shadow 0.42s ease, background 0.35s ease;
+      animation: v7PillIn 0.42s var(--ease-spring) both;
     }
 
     .exec-tool-card.is-running {
@@ -345,8 +340,8 @@
 
     .thought-row {
       opacity: 0;
-      transform: translateY(12px);
-      transition: opacity 0.95s var(--ease-silk), transform 0.95s var(--ease-silk);
+      transform: translate3d(0, 10px, 0);
+      transition: opacity 0.46s var(--ease-spring), transform 0.52s var(--ease-spring);
     }
 
     .thought-row.is-shown {
@@ -675,9 +670,13 @@
           <button id="btnModeStage" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">大屏</button>
           <button id="btnModeErp" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">对话</button>
         </div>
-        <a href="/ask" target="t2s_ask" class="px-3 py-1 rounded-full text-xs font-medium text-[#5b6355] hover:text-[#0c1d17] bg-[#fffdf8]/85 border border-[#c49b3b]/25 hover:border-[#c49b3b] transition-all" title="打开主 ERP 控制台（双屏实时同步）">
-          ← ERP 控制台
-        </a>
+        <nav class="hidden xl:flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#fffdf7]/88 border border-[#c29a3b]/22 text-[11.5px]" aria-label="全站导航">
+          <a href="/ask" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">问答</a>
+          <a href="/dashboard" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">看板</a>
+          <a href="/tasks" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">任务</a>
+          <a href="/new" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">录单</a>
+          <a href="/settings" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">设置</a>
+        </nav>
       </div>
 
       <!-- Subtle Playback Controls -->
@@ -2396,15 +2395,33 @@
         renderTimeline();
       }
 
+      const _metricVals = { latency: 0, tokens: 0 };
+      function _tweenMetric(el, key, target, fmt) {
+        if (!el) return;
+        const to = Math.max(0, Math.round(Number(target) || 0));
+        const from = _metricVals[key] || 0;
+        _metricVals[key] = to;
+        if (Math.abs(to - from) < 2) { el.textContent = fmt(to); return; }
+        const start = performance.now();
+        const dur = 360;
+        function tick(now) {
+          const t = Math.min(1, (now - start) / dur);
+          const ease = 1 - Math.pow(1 - t, 3);
+          el.textContent = fmt(Math.round(from + (to - from) * ease));
+          if (t < 1 && _metricVals[key] === to) requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+      }
       function setTelemetry(latency, stepsVal, toolsText, sec = '0', realTokens = null) {
-        document.getElementById('metricLatency').textContent = `${Math.round(latency || 0)} ms`;
+        _tweenMetric(document.getElementById('metricLatency'), 'latency', latency || 0, (v) => `${v} ms`);
         document.getElementById('metricTokens').textContent = String(stepsVal ?? 0);
         document.getElementById('metricTools').textContent = toolsText || `16 / ${state.totalToolsCount}`;
         document.getElementById('metricSecurity').textContent = sec;
         const rt = document.getElementById('metricRealTokens');
         if (rt && realTokens !== undefined) {
-          if (realTokens === null || realTokens === '') rt.textContent = '—';
-          else rt.textContent = Number(realTokens) > 0 ? Number(realTokens).toLocaleString() : '—';
+          if (realTokens === null || realTokens === '') { _metricVals.tokens = 0; rt.textContent = '—'; }
+          else if (Number(realTokens) > 0) _tweenMetric(rt, 'tokens', Number(realTokens), (v) => v.toLocaleString());
+          else rt.textContent = '—';
         }
       }
 
