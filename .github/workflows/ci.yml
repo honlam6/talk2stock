@@ -62,6 +62,10 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: test
     runs-on: ubuntu-latest
+    # 同一时间只允许一个部署在服务器上执行 git pull，避免连续推送并发互踩工作树
+    concurrency:
+      group: t2s-deploy-main
+      cancel-in-progress: false
     steps:
       - name: SSH 部署（拉取最新代码并重启服务）
         uses: appleboy/ssh-action@v1
@@ -69,7 +73,6 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: root
           key: ${{ secrets.SSH_KEY }}
-          script_stop: true
           command_timeout: 5m
           script: /opt/t2s-deploy-lite.sh
       - name: 部署后公网探测（参考项）
