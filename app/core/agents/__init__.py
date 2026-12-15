@@ -266,6 +266,14 @@ def _request_token_limit(omni_cfg, is_dag=False):
 # --------------------------------------------------------------------------
 # Mode A / Mode B 单域执行
 # --------------------------------------------------------------------------
+def _step_reasoning_effort(domain, mode, omni_cfg):
+    """按任务复杂度分配推理档位：常规读写用 minimal，analytics 复杂 SQL/跨表用 medium。"""
+    oc = omni_cfg if isinstance(omni_cfg, dict) else {}
+    if str(domain or "").strip().lower() == "analytics" or str(mode or "").strip().lower() == "analytics":
+        return str(oc.get("analytics_reasoning_effort") or "medium").strip() or "medium"
+    return str(oc.get("agent_reasoning_effort") or "minimal").strip() or "minimal"
+
+
 def _run_single_once(decision, text, prof, erp, history, active_actions, eff_perm,
                      omni_cfg, native_mode, tool_ctx, emit, base_context="",
                      prior_facts_block="", max_steps_override=None, max_tokens_override=None,
@@ -301,6 +309,7 @@ def _run_single_once(decision, text, prof, erp, history, active_actions, eff_per
         token_budget=token_budget, can_escalate=can_escalate,
         domain_rules=rtxt if compact_ctx else "",
         prior_facts=prior_facts_block if compact_ctx else "",
+        reasoning_effort=_step_reasoning_effort(dom, mode, omni_cfg),
     )
     ms = int((time.time() - t0) * 1000)
     return out, specs, ms
@@ -762,6 +771,7 @@ def _execute_dag_step(pstep, common):
             step_max_tokens = agentmod.DEFAULT_MAX_TOKENS
 
         t0 = time.time()
+        step_effort = _step_reasoning_effort(d, mode, common.get("omni_cfg"))
         sub_out = agentmod.run_agent(
             sub_goal, run_tools, max_steps=max_steps, max_tokens=step_max_tokens, context_block=step_ctx,
             on_event=step_emit, sticky_context=sticky, native_tools=common["native_mode"],
@@ -770,6 +780,7 @@ def _execute_dag_step(pstep, common):
             token_budget=budget, can_escalate=False,
             domain_rules=rtxt if compact_ctx else "",
             prior_facts=facts_block if compact_ctx else "",
+            reasoning_effort=step_effort,
         )
         ms = int((time.time() - t0) * 1000)
         if budget is not None and isinstance(sub_out, dict) and not (sub_out.get("meta") or {}).get("budget_consumed"):
@@ -844,6 +855,7 @@ def _execute_dag_step(pstep, common):
                     token_budget=budget, can_escalate=False,
                     domain_rules=rtxt if compact_ctx else "",
                     prior_facts=facts_block if compact_ctx else "",
+                    reasoning_effort=step_effort,
                 )
                 ms += int((time.time() - t1) * 1000)
                 if budget is not None and isinstance(retry_out, dict) and not (retry_out.get("meta") or {}).get("budget_consumed"):

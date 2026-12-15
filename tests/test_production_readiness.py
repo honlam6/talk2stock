@@ -19,6 +19,7 @@ from core import llm as llmmod  # noqa: E402
 from core import perms as permsmod  # noqa: E402
 from core import report as rptmod  # noqa: E402
 from core import tools as toolsmod  # noqa: E402
+from core import agents as agentsmod  # noqa: E402
 from core.agents import planner as plannermod  # noqa: E402
 from core.agents import router as routermod  # noqa: E402
 from core.tools import master as master_tool  # noqa: E402
@@ -447,6 +448,19 @@ class TestProductionReadiness(unittest.TestCase):
         self.assertEqual(ls_calls[0], 2)
         self.assertEqual(len(ls), 5001)
         self.assertEqual(ls[5001]["gap"], 5.0)
+
+    def test_step_reasoning_effort_adaptive(self):
+        """验证 _step_reasoning_effort 按任务域/模式分配推理档位，并受 T2S_ANALYTICS_REASONING_EFFORT 控制。"""
+        oc = cfgmod.omni_config({"omni": {"enabled": True}})
+        self.assertEqual(oc["analytics_reasoning_effort"], "medium")
+        self.assertEqual(agentsmod._step_reasoning_effort("sales", "read", oc), "minimal")
+        self.assertEqual(agentsmod._step_reasoning_effort("purchase", "write", oc), "minimal")
+        self.assertEqual(agentsmod._step_reasoning_effort("analytics", "read", oc), "medium")
+        self.assertEqual(agentsmod._step_reasoning_effort("report", "analytics", oc), "medium")
+
+        with patch.dict(os.environ, {"T2S_ANALYTICS_REASONING_EFFORT": "high"}, clear=False):
+            oc2 = cfgmod.omni_config({"omni": {"enabled": True}})
+        self.assertEqual(agentsmod._step_reasoning_effort("analytics", "analytics", oc2), "high")
 
 
 if __name__ == "__main__":

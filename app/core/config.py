@@ -94,6 +94,7 @@ DEFAULTS = {
         "max_request_tokens_dag": 36000,      # 跨域 DAG 请求总 token 预算上限（含规划与各子步）
         "planner_reasoning_effort": "minimal",  # Matrix A 实盘最优：18/18 (100%) 且 P50 延迟降 41%
         "agent_reasoning_effort": "minimal",    # Matrix A 实盘最优：压缩无谓思考 token（30% vs 72%）
+        "analytics_reasoning_effort": "medium", # 复杂自定义 SQL / 跨表分析单独给 medium 推理
         "planner_max_tokens": 0,              # 0 表示沿用默认(1200)并按推理强度自动保底
         "agent_max_tokens": 0,                # 0 表示沿用默认(2000)并按推理强度自动保底
     },
@@ -469,10 +470,13 @@ def omni_config(cfg=None):
     shared_eff = str(env("T2S_REASONING_EFFORT", "")).strip()
     pe = str(env("T2S_PLANNER_REASONING_EFFORT", "")).strip() or shared_eff
     ae = str(env("T2S_AGENT_REASONING_EFFORT", "")).strip() or shared_eff
+    ane = str(env("T2S_ANALYTICS_REASONING_EFFORT", "")).strip() or shared_eff
     if pe:
         base["planner_reasoning_effort"] = pe
     if ae:
         base["agent_reasoning_effort"] = ae
+    if ane:
+        base["analytics_reasoning_effort"] = ane
     for env_k, cfg_k in (
         ("T2S_PLANNER_MAX_TOKENS", "planner_max_tokens"),
         ("T2S_AGENT_MAX_TOKENS", "agent_max_tokens"),
