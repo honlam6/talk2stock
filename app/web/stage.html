@@ -6,6 +6,8 @@
   <title>Talk2Stock · ERP Omni Agent 智能经营中枢</title>
   <!-- Tailwind 运行时本地化：断网/内网演示不再整页崩掉（原来依赖 CDN） -->
   <script src="/vendor/tailwindcss.js"></script>
+  <!-- v8 全站共享动效层：首屏错峰入场 / 中枢 flare / 聚焦卡 reveal 全走这里 -->
+  <script src="/motion.js" defer></script>
   <style>
     :root {
       --paper: #f4f1e8;
@@ -122,6 +124,28 @@
       100% { transform: translateX(260%) skewX(-18deg); }
     }
 
+    /* 光点激活瞬间：光束抵达展馆锚点时的点燃脉冲 */
+    @keyframes nodeIgnite {
+      0% { box-shadow: 0 0 0 0 rgba(218, 176, 70, 0.0), 0 18px 30px -20px rgba(12, 29, 23, 0.24); }
+      28% { box-shadow: 0 0 0 10px rgba(218, 176, 70, 0.30), 0 0 34px 2px rgba(218, 176, 70, 0.45); }
+      100% { box-shadow: 0 0 0 16px rgba(218, 176, 70, 0), 0 18px 30px -20px rgba(12, 29, 23, 0.24); }
+    }
+
+    .agent-pavilion.flash-ignite {
+      animation: nodeIgnite 0.9s var(--ease-silk) both;
+    }
+
+    /* 中枢受令 flare：用户指令到达/回放启动的一瞬 */
+    @keyframes coreFlare {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(218, 176, 70, 0); }
+      26% { transform: scale(1.045); box-shadow: 0 0 44px 6px rgba(218, 176, 70, 0.5), 0 0 0 6px rgba(218, 176, 70, 0.18); }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(218, 176, 70, 0); }
+    }
+
+    .router-core-flare {
+      animation: coreFlare 0.85s var(--ease-silk) both;
+    }
+
     .anim-spin-slow { animation: spinSlow 48s linear infinite; }
     .anim-spin-rev { animation: spinReverse 64s linear infinite; }
     .anim-core-pulse { animation: corePulse 4.6s var(--ease-breath) infinite; }
@@ -164,7 +188,8 @@
     }
 
     .constellation-layer.is-receded {
-      opacity: 0.11;
+      /* 聚焦时星盘不熄灭：光点继续在背景里流动（0.11 会把整个舞台褪成空白） */
+      opacity: 0.3;
       transform: translate3d(0, 0, 0) scale(0.945);
       pointer-events: none;
     }
@@ -1860,8 +1885,9 @@
         [95, 165, 245, 330].forEach((rad, i) => {
           bgCtx.beginPath();
           bgCtx.arc(hub.x, hub.y, rad, 0, Math.PI * 2);
-          bgCtx.strokeStyle = `rgba(196, 155, 59, ${(baseAlpha * (0.14 - i * 0.022)).toFixed(3)})`;
-          bgCtx.lineWidth = i === 0 ? 1.1 : 0.85;
+          const breath = 0.82 + 0.18 * Math.sin(now * 0.0006 + i * 1.7);
+          bgCtx.strokeStyle = `rgba(196, 155, 59, ${(baseAlpha * (0.26 - i * 0.042) * breath).toFixed(3)})`;
+          bgCtx.lineWidth = i === 0 ? 1.2 : 0.9;
           if (i % 2 === 1) bgCtx.setLineDash([4, 7]);
           else bgCtx.setLineDash([]);
           bgCtx.stroke();
@@ -1879,8 +1905,8 @@
           bgCtx.beginPath();
           bgCtx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
           bgCtx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
-          bgCtx.strokeStyle = `rgba(196, 155, 59, ${(baseAlpha * (k % 3 === 0 ? 0.28 : 0.14)).toFixed(3)})`;
-          bgCtx.lineWidth = k % 3 === 0 ? 1.2 : 0.7;
+          bgCtx.strokeStyle = `rgba(196, 155, 59, ${(baseAlpha * (k % 3 === 0 ? 0.42 : 0.2)).toFixed(3)})`;
+          bgCtx.lineWidth = k % 3 === 0 ? 1.3 : 0.8;
           bgCtx.stroke();
         }
         bgCtx.restore();
@@ -1893,8 +1919,8 @@
           const target = getRelCenter(cardEl);
           const isAwakened = state.awakenedDomains.includes(mp.domainId);
           const lineAlpha = !hasAwakened
-            ? 0.2 * baseAlpha
-            : (isAwakened ? 0.65 * baseAlpha : 0.04 * baseAlpha);
+            ? 0.34 * baseAlpha
+            : (isAwakened ? 0.75 * baseAlpha : 0.06 * baseAlpha);
 
           const p0 = { x: hub.x, y: hub.y };
           const p3 = { x: target.x, y: target.y };
@@ -1908,23 +1934,49 @@
           bgCtx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
           const strokeRgb = (isAwakened && state.isAlertState) ? '181, 79, 45' : '196, 155, 59';
           bgCtx.strokeStyle = `rgba(${strokeRgb}, ${lineAlpha.toFixed(3)})`;
-          bgCtx.lineWidth = isAwakened ? 1.8 : 1.0;
+          bgCtx.lineWidth = isAwakened ? 2.0 : 1.1;
           bgCtx.stroke();
 
-          // Ambient slow-gliding pulse dot along each meridian
+          // Ambient slow-gliding pulse dot along each meridian（光点沿经线巡游 + 小拖尾）
           mp.t = (mp.t + dt * mp.speed * (isAwakened ? 1.8 : 0.85)) % 1;
           if (!hasAwakened || isAwakened) {
-            const pt = cubicPt(p0, p1, p2, p3, mp.t);
-            const dotAlpha = Math.sin(mp.t * Math.PI) * (isAwakened ? 0.9 : 0.48) * baseAlpha;
-            const g = bgCtx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, isAwakened ? 7 : 4.5);
-            g.addColorStop(0, `rgba(255, 252, 240, ${dotAlpha.toFixed(3)})`);
-            g.addColorStop(0.45, `rgba(${strokeRgb}, ${(dotAlpha * 0.85).toFixed(3)})`);
-            g.addColorStop(1, `rgba(${strokeRgb}, 0)`);
-            bgCtx.fillStyle = g;
-            bgCtx.beginPath();
-            bgCtx.arc(pt.x, pt.y, isAwakened ? 7 : 4.5, 0, Math.PI * 2);
-            bgCtx.fill();
+            const drawSpark = (t, rad, mul) => {
+              if (t < 0 || t > 1) return;
+              const pt = cubicPt(p0, p1, p2, p3, t);
+              const dotAlpha = Math.sin(t * Math.PI) * (isAwakened ? 0.95 : 0.72) * mul * baseAlpha;
+              const g = bgCtx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, rad);
+              g.addColorStop(0, `rgba(255, 252, 240, ${dotAlpha.toFixed(3)})`);
+              g.addColorStop(0.45, `rgba(${strokeRgb}, ${(dotAlpha * 0.85).toFixed(3)})`);
+              g.addColorStop(1, `rgba(${strokeRgb}, 0)`);
+              bgCtx.fillStyle = g;
+              bgCtx.beginPath();
+              bgCtx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+              bgCtx.fill();
+            };
+            drawSpark(mp.t, isAwakened ? 8 : 6, 1);
+            drawSpark(mp.t - 0.045, isAwakened ? 4.5 : 3.4, 0.55);
           }
+
+          // Pavilion 锚点光点：每座展馆朝中枢一侧的常驻呼吸星点（激活时点燃）
+          const dx = hub.x - target.x, dy = hub.y - target.y;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+          const edge = Math.max(target.w, target.h) / 2 + 12;
+          const anchor = { x: target.x + (dx / dist) * edge, y: target.y + (dy / dist) * edge };
+          const nodeBreath = 0.6 + 0.4 * Math.sin(now * 0.0016 + mp.domainId.length * 2.1);
+          const nodeR = isAwakened ? 5.4 : 2.6 + nodeBreath * 1.2;
+          const nodeAlpha = (isAwakened ? 0.95 : 0.5 + nodeBreath * 0.3) * baseAlpha;
+          const ng = bgCtx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, isAwakened ? 16 : 7);
+          ng.addColorStop(0, `rgba(255, 251, 235, ${nodeAlpha.toFixed(3)})`);
+          ng.addColorStop(0.4, `rgba(218, 176, 70, ${(nodeAlpha * 0.8).toFixed(3)})`);
+          ng.addColorStop(1, 'rgba(218, 176, 70, 0)');
+          bgCtx.fillStyle = ng;
+          bgCtx.beginPath();
+          bgCtx.arc(anchor.x, anchor.y, isAwakened ? 16 : 7, 0, Math.PI * 2);
+          bgCtx.fill();
+          bgCtx.fillStyle = `rgba(255, 252, 240, ${Math.min(1, nodeAlpha * 1.25).toFixed(3)})`;
+          bgCtx.beginPath();
+          bgCtx.arc(anchor.x, anchor.y, nodeR * 0.55, 0, Math.PI * 2);
+          bgCtx.fill();
           bgCtx.restore();
         });
 
@@ -1933,12 +1985,18 @@
           m.x = (m.x + m.vx * dt + 1) % 1;
           m.y = (m.y + m.vy * dt + 1) % 1;
           const flicker = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now * 0.0014 + m.phase));
-          bgCtx.save();
-          bgCtx.fillStyle = `rgba(196, 155, 59, ${(0.24 * flicker * baseAlpha).toFixed(3)})`;
+          const mr = m.r + 0.6;
+          const mg = bgCtx.createRadialGradient(m.x * w, m.y * h, 0, m.x * w, m.y * h, mr * 3.2);
+          mg.addColorStop(0, `rgba(218, 176, 70, ${(0.5 * flicker * baseAlpha).toFixed(3)})`);
+          mg.addColorStop(1, 'rgba(218, 176, 70, 0)');
+          bgCtx.fillStyle = mg;
           bgCtx.beginPath();
-          bgCtx.arc(m.x * w, m.y * h, m.r, 0, Math.PI * 2);
+          bgCtx.arc(m.x * w, m.y * h, mr * 3.2, 0, Math.PI * 2);
           bgCtx.fill();
-          bgCtx.restore();
+          bgCtx.fillStyle = `rgba(255, 248, 226, ${(0.55 * flicker * baseAlpha).toFixed(3)})`;
+          bgCtx.beginPath();
+          bgCtx.arc(m.x * w, m.y * h, mr * 0.6, 0, Math.PI * 2);
+          bgCtx.fill();
         });
       }
 
@@ -1979,25 +2037,44 @@
             if (s === 0) fxCtx.moveTo(pt.x, pt.y);
             else fxCtx.lineTo(pt.x, pt.y);
           }
-          fxCtx.strokeStyle = b.color.replace('ALPHA', (0.85 * fade).toFixed(3));
-          fxCtx.lineWidth = 3.6;
+          fxCtx.strokeStyle = b.color.replace('ALPHA', (0.9 * fade).toFixed(3));
+          fxCtx.lineWidth = 4.4;
           fxCtx.shadowColor = b.glow;
-          fxCtx.shadowBlur = 18;
+          fxCtx.shadowBlur = 22;
           fxCtx.lineCap = 'round';
           fxCtx.stroke();
 
           const head = cubicPt(b.p0, b.p1, b.p2, b.p3, headT);
-          const g = fxCtx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 20);
+          const g = fxCtx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 26);
           g.addColorStop(0, `rgba(255, 253, 245, ${(0.98 * fade).toFixed(3)})`);
           g.addColorStop(0.35, b.color.replace('ALPHA', (0.85 * fade).toFixed(3)));
           g.addColorStop(1, 'rgba(196, 155, 59, 0)');
           fxCtx.fillStyle = g;
           fxCtx.beginPath();
-          fxCtx.arc(head.x, head.y, 20, 0, Math.PI * 2);
+          fxCtx.arc(head.x, head.y, 26, 0, Math.PI * 2);
           fxCtx.fill();
           fxCtx.restore();
 
-          if (p >= 1) fxBeams.splice(i, 1);
+          if (p >= 1) {
+            // 光束抵达：锚点光点被「点燃」——小涟漪在终点爆开
+            fxRipples.push({
+              x: b.p3.x, y: b.p3.y, startR: 6, maxR: 74, lineWidth: 2.6,
+              maxAlpha: 0.8, age: 0, duration: 0.62,
+              color: b.isAlert ? 'rgba(181, 79, 45, ALPHA)' : 'rgba(218, 176, 70, ALPHA)',
+            });
+            const st = document.getElementById('spatialStage');
+            if (st) {
+              const r = st.getBoundingClientRect();
+              const hitCard = document.elementFromPoint(r.left + b.p3.x, r.top + b.p3.y);
+              const hitPavilion = hitCard && hitCard.closest ? hitCard.closest('.agent-pavilion') : null;
+              if (hitPavilion) {
+                hitPavilion.classList.remove('flash-ignite');
+                void hitPavilion.offsetWidth;
+                hitPavilion.classList.add('flash-ignite');
+              }
+            }
+            fxBeams.splice(i, 1);
+          }
         }
 
         // 3. Traveling Radiant Light Orb
@@ -2150,6 +2227,7 @@
           p3: toPt,
           age: 0,
           duration: durationSec,
+          isAlert,
           color: isAlert ? 'rgba(181, 79, 45, ALPHA)' : 'rgba(212, 168, 62, ALPHA)',
           glow: isAlert ? 'rgba(181, 79, 45, 0.78)' : 'rgba(224, 184, 80, 0.85)'
         });
@@ -2820,6 +2898,7 @@
          11. CINEMATIC SLOW & SILKY CHOREOGRAPHY ENGINE (Replay & Presets)
          ============================================================ */
       async function runChoreography(sc, uploadObj) {
+        flashCoreNode();
         const runId = ++state.runId;
         state.activeScenario = sc;
         state.activeTraceId = sc.traceId || null;
@@ -3042,7 +3121,27 @@
       /* ============================================================
          12. LIVE SMOOTH VISUAL CONTROLLER (Real-Time Stream / BC / SSE)
          ============================================================ */
+      /* ---- 光点激活原语：中枢受令 flare + 首屏错峰入场 ---- */
+      function flashCoreNode() {
+        const core = document.getElementById('routerCoreNode');
+        if (!core) return;
+        core.classList.remove('router-core-flare');
+        void core.offsetWidth;
+        core.classList.add('router-core-flare');
+      }
+
+      function playStageEntrance() {
+        if (!window.V8Motion || V8Motion.reduced) return;
+        const core = document.getElementById('routerCoreNode');
+        if (core) V8Motion.reveal(core, { y: 10, duration: 460, blurPx: 3 });
+        ['topArcGrid', 'bottomArcGrid'].forEach((id, row) => {
+          const grid = document.getElementById(id);
+          if (grid) V8Motion.stagger(grid, { delay: 120 + row * 140, step: 64, duration: 380, y: 12, blur: false });
+        });
+      }
+
       function startLiveVisualSession(prompt, source, traceId, uploadObj) {
+        flashCoreNode();
         const runId = ++state.runId;
         state.isRunning = true;
         state.isPaused = false;
@@ -4024,7 +4123,8 @@
         bindStageDrawer();
 
         // Connect live backend: real tools + cross-device SSE + traces
-        hydrateRealTools();
+        // 首屏错峰入场放在工具水合之后：hydrateRealTools 会重渲染展馆卡，先入场会被打断
+        hydrateRealTools().then(() => playStageEntrance()).catch(() => playStageEntrance());
         connectStageSSE();
         loadTracesList(true);
 

@@ -1186,11 +1186,14 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     catalog = "\n".join(
         "- %s：%s args: %s" % (name, t.get("desc", ""), t.get("args_hint", "{}"))
         for name, t in tools.items())
-    # R3：omni 模式下改用「静在前、动在后、历史只追加不回改」的 Prefix Cache 布局；
-    # omni 关闭（或专用 prompt_template 的 v4 agent）保持 v5 原行为（R6）。
+    # R3：JSON 循环统一走「静在前、动在后、历史只追加不回改」的 Prefix Cache 布局——
+    # v8 起 JSON 循环与 native 共用同一份系统提示（V8_JSON_SYSTEM），其声明「工具目录、
+    # 步骤、轮数与用户需求都在用户消息里」，只有 append-only 布局真正兑现这一点。
+    # 此前以 omni 开关做门导致 omni 关闭时三处回归：① native→JSON 续跑丢弃已执行的
+    # tool_call/观察消息；② goal 与工具目录进不了任何消息；③ prompt 动态估算恒为 0。
+    # 旧 v5 重建式布局只保留给显式传 prompt_template 的 v4 子代理（R6）。
     omni_cfg = _omni_runtime_cfg()
-    append_only = (bool(omni_cfg) and bool(omni_cfg.get("compact_context", True))
-                   and prompt_template is None)
+    append_only = prompt_template is None
     ingest_fn = _ingest_obs_for_llm if append_only else _truncate_obs_for_llm
     messages = state.messages
     if append_only:
@@ -1203,8 +1206,10 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             })
             state.json_protocol_sent = True
         elif not messages:
-            dyn_ctx = _compact_context_block(goal, context_block, erp, history,
-                                             active_actions, omni_cfg, perm_ctx=perm_ctx)
+            # omni 关闭时沿用调用方自建上下文（与 native 关闭分支一致），不做精简重建
+            dyn_ctx = (_compact_context_block(goal, context_block, erp, history,
+                                              active_actions, omni_cfg, perm_ctx=perm_ctx)
+                       if omni_cfg else str(context_block or ""))
             extra_sections = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts,
                                                      sticky_context=sticky_context)
             _seed_messages(messages, V8_JSON_SYSTEM, history, "\n\n".join(p for p in [

@@ -2,7 +2,7 @@
 """Omni v8 架构硬红线与端到端回归测试。
 
 验证：
-1. 13 个收口领域工具 Schema 估算严格 <= 2,000 tokens（0% 缓存命中冷启动封顶）；
+1. 收口领域门面工具 Schema 估算严格 <= 2,000 tokens（0% 缓存命中冷启动封顶）；
 2. 静态全量挂载（无 load_tools 懒拆、无正则写门控）、行级受限用户自动剔除 erp_sql；
 3. 门面分发 100% 映射至真实底层 REGISTRY 工具并强制执行权限校验；
 4. 单核废除正则 is_out_of_scope 硬拦截，混合输入不再误杀；
@@ -35,6 +35,18 @@ from core.tools import v8_facade as facademod
 
 
 class TestV8FacadeAndCeiling(unittest.TestCase):
+    # 挂载面断言必须钉死显式 omni 配置：环境配置（如 omni 关闭的干净检出）会改变
+    # write_levels/domains 门下的挂载数量，测试意图是「permissive 上限面」而不是环境值。
+    PERMISSIVE_OMNI = {
+        "enabled": True,
+        "architecture": "single_core",
+        "write_levels": ["L1", "L2", "L3"],
+        "allow_l3_admin": True,
+        "allow_l3_without_auth": True,
+        "domains": ["core", "purchase", "sales", "retail", "inventory",
+                    "finance", "master", "report", "workflow", "system"],
+    }
+
     def test_hard_token_ceiling_under_2000(self):
         est, chars = facademod.estimate_schema_tokens()
         self.assertEqual(len(facademod.V8_FACADE_SPECS), 16)
@@ -46,8 +58,10 @@ class TestV8FacadeAndCeiling(unittest.TestCase):
 
     def test_static_sorted_mount_no_lazy_no_regex(self):
         admin_perm = permsmod.PermissionContext(role="admin")
-        specs_r, want_r, _ = scmod.assemble_single_core_tools("查一下可口可乐还有多少", perm_ctx=admin_perm)
-        specs_w, want_w, _ = scmod.assemble_single_core_tools("帮我起草一张采购入库单", perm_ctx=admin_perm)
+        specs_r, want_r, _ = scmod.assemble_single_core_tools(
+            "查一下可口可乐还有多少", perm_ctx=admin_perm, omni_cfg=self.PERMISSIVE_OMNI)
+        specs_w, want_w, _ = scmod.assemble_single_core_tools(
+            "帮我起草一张采购入库单", perm_ctx=admin_perm, omni_cfg=self.PERMISSIVE_OMNI)
         names_r = [s.name for s in specs_r]
         names_w = [s.name for s in specs_w]
         self.assertEqual(names_r, sorted(names_r))
@@ -62,7 +76,9 @@ class TestV8FacadeAndCeiling(unittest.TestCase):
         member_perm = permsmod.PermissionContext(
             role="member", depot_flag=True, customer_flag=False,
         )
-        specs = facademod.get_v8_facade_specs(perm_ctx=member_perm)
+        # 钉死 permissive 配置：行级受限必须在「其余全放开」时仍然剔除 erp_sql
+        specs = facademod.get_v8_facade_specs(perm_ctx=member_perm,
+                                              omni_cfg=self.PERMISSIVE_OMNI)
         names = [s.name for s in specs]
         self.assertNotIn("erp_sql", names)
 

@@ -505,23 +505,7 @@ def real_tokens(obj, encoding="o200k_base"):
         import tiktoken  # type: ignore
         return len(tiktoken.get_encoding(encoding).encode(text))
     except Exception:  # noqa: BLE001
-        pass
-    venv_py = "/tmp/v8-tok-venv/bin/python"
-    if os.path.isfile(venv_py):
-        try:
-            import subprocess
-            code = (
-                "import sys,json,tiktoken;"
-                "t=sys.stdin.read();"
-                "print(len(tiktoken.get_encoding(%r).encode(t)))" % encoding
-            )
-            out = subprocess.run([venv_py, "-c", code], input=text, capture_output=True,
-                                 text=True, timeout=60)
-            if out.returncode == 0 and out.stdout.strip().isdigit():
-                return int(out.stdout.strip())
-        except Exception:  # noqa: BLE001
-            pass
-    return None
+        return None
 
 
 def openai_tools_payload(specs):

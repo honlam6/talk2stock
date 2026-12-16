@@ -349,8 +349,10 @@ class TestK9ColdStartBudget(SurfaceContractBase):
             self.assertLessEqual(real, H.TOOL_PAYLOAD_TOKEN_BUDGET, "K9 冷启动工具预算超标：" + msg)
         else:
             # 无真实分词器时不做「通过」也不做「失败」的结论，只保留防回归护栏。
+            # 上界系数 0.35 比实测口径（≈0.25 tok/byte）高约 40%，护栏乘数取 1.45 才与
+            # 「预算按真实 token 校准」自洽——1.25 会让无分词器的环境（CI/新机器）误报超标。
             self.assertLessEqual(
-                upper, int(H.TOOL_PAYLOAD_TOKEN_BUDGET * 1.25),
+                upper, int(H.TOOL_PAYLOAD_TOKEN_BUDGET * 1.45),
                 "K9 工具 payload 体积回归（未装真实分词器，仅保守上界护栏）：" + msg,
             )
 

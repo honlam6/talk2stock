@@ -226,7 +226,11 @@ def _build_desc(name):
         if tsp is None:
             continue
         req = [r for r in (tsp.args_schema.get("required") or []) if r != sel]
-        parts.append("%s=%s" % (action, "/".join(req) if req else "无"))
+        # 无必填参数的动作不进「必填」清单——「action=无」对模型是零信息字节
+        if req:
+            parts.append("%s=%s" % (action, "/".join(req)))
+    if not parts:
+        return str(cfg["base"])
     return "%s。必填：%s。" % (cfg["base"], "；".join(parts))
 
 
@@ -238,8 +242,45 @@ _DESC_KEEP = {
     "enabled", "fields", "items", "text", "sql", "table", "amount", "account",
 }
 
+#: 按 (门面工具, 参数名) 给出「完整且更短」的模型可见说明，替代旧的 16 字符盲截——
+#: 盲截会把「material|supplier|…」「delete_flag='0'」这类关键信息截成半句话，
+#: 模型甚至可能照着截断值传参（如 entity="supplie"）。
+#: 未命中的参数仍按参数名级 _DESC_SHORT 兜底，再退回 max_desc 截断。
+_DESC_SHORT = {
+    "entity": "material|supplier|customer|member|depot|account|person|in_out_item|unit",
+    "fields": "字段字典；entity=supplier 需含 supplier（名称）与 type（客户/供应商/会员）",
+    "enabled": "true=启用，false=停用",
+    "changes": "要修改的表头字段",
+    "reason": "修改/变更/作废原因，必填",
+    "numbers": "批量单据编号，可空",
+    "date": "YYYY-MM-DD，可空",
+    "status": "0=草稿；1=已审核；空=全部",
+    "sub_type": "销售/采购/销售订单/采购订单/销售退货/采购退货，可空",
+    "order_type": "采购订单 或 销售订单",
+    "ftype": "收款|付款|收入|支出|转账|收预付款",
+    "begin_date": "开始日期 YYYY-MM-DD",
+    "end_date": "结束日期 YYYY-MM-DD",
+    "material": "商品名，可带型号",
+    "limit": "返回条数上限",
+    "sql": "单条 SELECT；软删除表加 delete_flag='0'",
+    "table": "表名，如 jsh_supplier",
+}
 
-def _build_compact_schema(schema, max_desc=16):
+#: 工具相关的参数说明（同名参数在不同门面工具里语义不同，必须按工具区分）
+_DESC_SHORT_BY_TOOL = {
+    ("draft_bill", "text"): "业务原话，代词按会话补全",
+    ("draft_bill", "party"): "供应商名称；采购订单必填",
+    ("draft_bill", "account"): "收款账户名称（零售/销售可选）",
+    ("draft_finance", "party"): "客户/供应商/会员名称（转账可空）",
+    ("draft_finance", "number"): "财务单编号，如 SK001",
+    ("draft_finance_update", "number"): "财务单编号，如 SK001",
+    ("draft_void", "number"): "单据编号；可唯一定位并生成乐观锁快照",
+    ("draft_workflow", "number"): "原单据编号，无需先查 ID",
+    ("erp_bills", "number"): "单据编号，如 XSCK001",
+}
+
+
+def _build_compact_schema(schema, max_desc=16, tool_name=""):
     """模型可见的精简 schema：保留 type/enum/items；仅对语义不自明的参数保留极短说明。"""
     props = {}
     for k, p in (schema.get("properties") or {}).items():
@@ -249,7 +290,8 @@ def _build_compact_schema(schema, max_desc=16):
         nv = {kk: vv for kk, vv in p.items() if kk in ("type", "enum", "items")}
         desc = str(p.get("description") or "").strip()
         if desc and not nv.get("enum") and k in _DESC_KEEP:
-            nv["description"] = desc[:max_desc]
+            short = _DESC_SHORT_BY_TOOL.get((tool_name, k)) or _DESC_SHORT.get(k)
+            nv["description"] = short or desc[:max_desc]
         props[k] = nv
     out = {"type": "object", "properties": props}
     if schema.get("required"):
@@ -443,7 +485,7 @@ def _build_specs():
             domains=domains,
             desc=_build_desc(name),
             args_schema=schema,
-            compact_schema=_build_compact_schema(schema),
+            compact_schema=_build_compact_schema(schema, tool_name=name),
             handler=_make_handler(name),
             read_only=all(t.read_only for t in targets),
             mutates=any(t.mutates for t in targets),

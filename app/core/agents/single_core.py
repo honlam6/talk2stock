@@ -4,7 +4,7 @@
 架构核心升级（v7 → v8）：
 1. **工具收口（59 → 13 强类型静态领域工具，冷启动硬封顶 ≤ 2,000 tokens）**：
    - 彻底废弃 v7 的 `load_tools` 懒加载拆包与 `_WRITE_INTENT_RE` 正则写意图门控；
-   - 每轮请求静态、按字母序全量挂载 13 个领域门面工具（行级受限用户自动剔除 `erp_sql`），
+   - 每轮请求静态、按字母序全量挂载全部领域门面工具（行级受限用户自动剔除 `erp_sql`），
      100% 覆盖底层 59 个 ERP 工具能力，0% 缓存命中时冷启动成本也严格封顶；
 2. **三层记忆（零正则匹配）**：
    - L1：`USER.md`（≤500字）+ `BIZ_RULES.md`（≤1500字）作为冻结快照全量注入，模型通过 `memory` 工具自管理；
@@ -30,7 +30,7 @@ SINGLE_CORE_MAX_STEPS = 10
 
 # v8 单核高管简报式行为准则（精简、无冲突、零多 Agent 套话）
 _SINGLE_CORE_BASE_RULES = [
-    "你是统一的全能 ERP 业务助手，所有进销存、仓储、采销、财务、主数据、报表、记忆与历史检索能力均已通过 13 个领域工具常驻就绪。",
+    "你是统一的全能 ERP 业务助手，所有进销存、仓储、采销、财务、主数据、报表、记忆与历史检索能力均已通过常驻领域工具就绪。",
     "混合输入容错：若用户既包含闲聊/非 ERP 问题（如天气、百科）又包含真实 ERP 业务需求，用不超过半句话礼貌说明不查外部天气/非 ERP 事项，并立即执行其中的 ERP 业务；若纯属非 ERP 闲聊，简短礼貌告知专注范围即可。",
     "并行取证：面对复合查询（如同时查低库存、补货建议与总货值），优先在同一轮并行调用多个只读工具一次性取齐数据。",
     "高管简报式表达：第一句直接给核心结论与带单位的精确数字；禁止「好的」「根据查询」「我为您查询了」「如有需要请随时告诉我」等废话前后缀；禁止向用户报内部工具名或数据库字段名；≥3 条明细用紧凑 Markdown 表格（≤5 列，汇总行加粗）且不重复复述表格内容。",
@@ -42,14 +42,14 @@ _SINGLE_CORE_BASE_RULES = [
 
 def assemble_single_core_tools(text="", perm_ctx=None, omni_cfg=None,
                                images=None, attachments=None, previous_draft=None):
-    """v8 静态全量挂载 13 个强类型领域门面工具（零正则、零懒加载、按名排序）。"""
+    """v8 静态全量挂载强类型领域门面工具（零正则、零懒加载、按名排序）。"""
     specs = facademod.get_v8_facade_specs(perm_ctx=perm_ctx, omni_cfg=omni_cfg)
     # 返回签名与 v7 保持兼容：(specs, want_write, write_domains)
     return specs, True, ["all"]
 
 
 def split_single_core_tools(specs, lazy=False):
-    """v8 废弃懒加载拆分：全部 13 个收口工具一步静态常驻，deferred 恒为空。"""
+    """v8 废弃懒加载拆分：全部收口工具一步静态常驻，deferred 恒为空。"""
     return list(specs), []
 
 

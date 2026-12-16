@@ -32,6 +32,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: 安装真实分词器（K9 冷启动预算用真实 token 计量，无分词器时才退化为保守上界）
+        run: pip install tiktoken
+
       - name: 不变量集（必须全绿）
         run: python3 -m unittest discover -s tests/invariants -p "test_*.py" -v
 

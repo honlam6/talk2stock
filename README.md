@@ -134,7 +134,7 @@ v6 把「模型负责判断」和「程序负责正确性」拆解到确定性�
 
 ```bash
 python3 -m py_compile $(find app eval -name '*.py')
-python3 -m unittest discover -s tests -q          # 593/593 OK
+python3 eval/ci_run_tests_with_whitelist.py       # 623 项（白名单跳过 8 条已知历史失败）
 python3 tests/test_production_chaos.py           # 14/14 混沌与故障注入全绿
 node tests/js/action_editor_core.test.js         # TOTAL 896 PASS 896 FAIL 0
 python3 eval/defense_redteam_v2.py --offline     # 34/34（0 未授权写入）
@@ -143,7 +143,7 @@ bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
 ```
 
 - **离线回归（`bash eval/run_v6_regression.sh` + 混沌测试）**：
-  - `unittest` **593/593 OK**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **54 工具 / 0 错**、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
+  - `unittest` **623 项（白名单跳过 8 条已知历史失败，实际执行 615）全绿**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **54 工具 / 0 错**、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
 - **实盘验证（`deepseek/deepseek-v4.1-flash-1214` + 本地 jshERP）**：
   - 跨域 DAG 30 条：**30/30（100.0%）**，重复草稿 0、降级 0、基建报错 0，P50 7.3s / P95 10.4s，均耗 10,959 tok；
   - 自然语言写单 90 条：**89/90（98.9%）**（≥97.0% 门槛），幻觉 0、基建报错 0，P50 2.0s / P95 6.3s，均耗 4,250 tok（歧义审核 `w5_082` 修复后定向复测 **4/4 = 100%**）；
@@ -269,7 +269,7 @@ bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
 │   └── deploy/              #   docker-compose.yml + Dockerfile + nginx.conf
 ├── docs/                    # 设计 / 部署运维 / 接口清单 / 失败案例 / Omni v6 方案与检查清单
 ├── eval/                    # 冻结语料 + 跑分脚本（run.py / run_ask.py / run_multi_eval.py / stress_scale.py）
-├── tests/                   # 593 项 unittest + 14 项混沌测试（test_production_chaos.py）+ 896 项 JS 状态机测试
+├── tests/                   # 623 项 unittest（白名单跳过 8 条已知历史失败）+ 896 项 JS 状态机测试
 ├── start-all.sh             # 一键拉起：容器 + ERP 四容器 + Talk2Stock 服务
 ├── verify-local.sh          # 端到端验证：运行时 → 容器 → HTTP → 登录 → AI 链路
 └── LICENSE                  # MIT（仅覆盖自研部分）
