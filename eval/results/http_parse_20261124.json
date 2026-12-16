@@ -1,5 +1,5 @@
 {
-  "base": "http://111.91.30.23:8090",
+  "base": "http://<服务器IP>:8090",
   "model": "deepseek/deepseek-v4.1-flash-1017 (OpenRouter)",
   "cases": [
     {
