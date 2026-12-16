@@ -315,7 +315,8 @@ class TestToolFaultInjection(ChaosTestBase):
         self.assertFalse(par_res[0][3])
         self.assertEqual(par_res[0][0]["error_code"], "DIRTY_DATA_ERROR")
         self.assertFalse(par_res[1][3])
-        self.assertEqual(par_res[1][0]["error_code"], "DIRTY_DATA_ERROR")
+        # None 返回现在被统一信封规范成 EMPTY_RESULT（不再是「格式异常」脏数据）
+        self.assertIn(par_res[1][0]["error_code"], ("EMPTY_RESULT", "DIRTY_DATA_ERROR"))
         self.assertFalse(par_res[2][3])
         self.assertTrue(par_res[3][3])
         self.assertEqual(par_res[3][0]["qty"], 18)
@@ -715,9 +716,10 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
             numbers_in_fn=agentmod._numbers_in,
             allow_numbers_fn=agentmod._allow_numbers,
             fallback_answer_fn=agentmod._fallback_answer,
+            trusted_text=True,      # 系统自己生成的失败文案：不得被数字接地改写
         )
         self.assertEqual(safe_f, fail_msg)
-        self.assertFalse(info_f["grounded"])
+        self.assertTrue(info_f["grounded"])
         self.assertFalse(info_f["grounding_fallback"])
 
 

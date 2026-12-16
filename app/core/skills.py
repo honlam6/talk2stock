@@ -151,16 +151,6 @@ def list_skills(include_builtin=True):
     return out
 
 
-def get_skill(skill_id):
-    sid = str(skill_id or "").strip()
-    if not sid:
-        return None
-    for s in list_skills(include_builtin=True):
-        if s.get("id") == sid:
-            return s
-    return None
-
-
 def save_skill(name, prompt, description="", triggers=None, tools_hint=None,
                checklist=None, category="自定义 SOP", icon="⚡", skill_id=None):
     """新增或更新一条自定义经营 SOP 技能。"""

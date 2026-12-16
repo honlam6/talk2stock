@@ -50,14 +50,6 @@ BIZ_LABEL = {
 }
 
 
-def new_draft(biz="purchase_in"):
-    return {
-        "biz": biz, "party": "", "depot": "", "items": [],
-        "oper_time": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "pay_type": "现付", "account_id": None, "remark": "",
-    }
-
-
 def _num(v, default=0.0):
     try:
         if v in (None, ""):

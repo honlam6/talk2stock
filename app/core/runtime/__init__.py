@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 """Omni 确定性工程运行态基础设施（FSM / 预算 / 链路追踪 / 参数校验 / 熔断 / 验证门）。"""
-from .budget import ExecutionBudget
+from .budget import (
+    CancelToken,
+    ExecutionBudget,
+    UsageLedger,
+    cancel_current,
+    current_cancel_token,
+    current_usage_ledger,
+    is_cancelled,
+    reset_cancel_token,
+    reset_usage_ledger,
+    set_cancel_token,
+    set_usage_ledger,
+)
 from .circuit import TOOL_CIRCUIT_BREAKER, ToolCircuitBreaker, classify_tool_error
 from .executor import (
     LoopDetector,
@@ -26,6 +38,16 @@ __all__ = [
     "InvalidTransitionError",
     "OrchestrationFSM",
     "ExecutionBudget",
+    "UsageLedger",
+    "CancelToken",
+    "current_usage_ledger",
+    "set_usage_ledger",
+    "reset_usage_ledger",
+    "current_cancel_token",
+    "set_cancel_token",
+    "reset_cancel_token",
+    "is_cancelled",
+    "cancel_current",
     "RunTrace",
     "stage_bus",
     "trace_store",

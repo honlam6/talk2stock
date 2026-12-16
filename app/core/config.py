@@ -28,7 +28,16 @@ APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 CONFIG_EXAMPLE_PATH = os.path.join(APP_DIR, "config.example.json")
 ENV_PATH = os.path.join(APP_DIR, ".env")
-DATA_DIR = os.path.join(APP_DIR, "data")
+#: 数据根目录。默认 app/data；设置 T2S_DATA_DIR 可整体改道（测试/多实例隔离用，
+#: 保证测试绝不碰真实会话、记忆、审计与闸门状态）。
+DATA_DIR = os.environ.get("T2S_DATA_DIR") or os.path.join(APP_DIR, "data")
+
+# 进程级私密 umask：本进程创建的所有数据文件默认 0600、目录默认 0700
+# （memory/oplog/usage/conversations 等不由本模块直接写的落盘方也一并覆盖）。
+try:
+    os.umask(0o077)
+except Exception:
+    pass
 
 
 def _seed_config():
@@ -159,7 +168,9 @@ def _write_env_key(env_name, value):
     tmp = ENV_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\n".join(out).rstrip("\n") + "\n")
+    _try_chmod(tmp, 0o600)
     os.replace(tmp, ENV_PATH)
+    _try_chmod(ENV_PATH, 0o600)
     _FILE_ENV[env_name] = value
 
 
@@ -176,7 +187,9 @@ def _remove_env_key(env_name):
     tmp = ENV_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\n".join(out).rstrip("\n") + "\n")
+    _try_chmod(tmp, 0o600)
     os.replace(tmp, ENV_PATH)
+    _try_chmod(ENV_PATH, 0o600)
     _FILE_ENV.pop(env_name, None)
 
 
@@ -189,13 +202,21 @@ def env(key, default=""):
 
 
 def demo_password():
-    """演示口令。默认值仅用于本地开发，部署时务必用 T2S_DEMO_PASS 覆盖。"""
-    return env("T2S_DEMO_PASS", "talk2stock")
+    """静态演示口令。未配置 T2S_DEMO_PASS 时返回空串=静态口令通道关闭（fail-closed），
+    不再回落到人人皆知的默认值。"""
+    return env("T2S_DEMO_PASS", "")
 
 
 def require_auth():
-    """是否要求访问口令：设 T2S_REQUIRE_AUTH=1/true/yes/on 时开启。默认关闭（本地开发无感）。"""
-    return str(env("T2S_REQUIRE_AUTH", "")).strip().lower() in ("1", "true", "yes", "on")
+    """是否要求鉴权。
+
+    默认**开启**（fail-closed）：公网/局域网演示不再裸奔。
+    本地开发在 .env 里显式写 T2S_REQUIRE_AUTH=0 关闭。
+    """
+    v = str(env("T2S_REQUIRE_AUTH", "")).strip().lower()
+    if v == "":
+        return True
+    return v not in ("0", "false", "no", "off")
 
 
 def check_pass(given):
@@ -207,8 +228,57 @@ def check_pass(given):
     return hmac.compare_digest(str(given or ""), str(want))
 
 
+_HARDENED_DIRS = set()
+
+
+def _try_chmod(path, mode):
+    """私密文件/目录权限收口；任何失败（只读卷/竞态删除）静默忽略。"""
+    try:
+        if os.path.islink(path):
+            return
+        os.chmod(path, int(mode))
+    except OSError:
+        pass
+
+
+def secure_file(path, mode=0o600):
+    """公开的写入后 chmod 助手（导出/审计/会话等落盘文件统一调它）。"""
+    _try_chmod(path, mode)
+
+
+def harden_permissions():
+    """启动时安全加固：umask 077 + data/ 与 .env 统一 0700/0600。
+
+    - umask 077 覆盖所有后续新建文件（memory/oplog/usage/conversations 等
+      不在本模块内的写入方也自动拿到 0600/0700）；
+    - 已有的历史文件在启动时遍历收口，避免升级前的 0644/0755 遗留。
+    """
+    try:
+        os.umask(0o077)
+    except Exception:
+        pass
+    _try_chmod(ENV_PATH, 0o600)
+    root = os.path.abspath(DATA_DIR)
+    if not os.path.isdir(root):
+        return
+    _try_chmod(root, 0o700)
+    for cur, dirs, files in os.walk(root):
+        _try_chmod(cur, 0o700)
+        for d in dirs:
+            p = os.path.join(cur, d)
+            if os.path.isdir(p) and not os.path.islink(p):
+                _try_chmod(p, 0o700)
+        for fn in files:
+            p = os.path.join(cur, fn)
+            if os.path.isfile(p) and not os.path.islink(p):
+                _try_chmod(p, 0o600)
+
+
 def data_dir():
-    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    if DATA_DIR not in _HARDENED_DIRS:
+        _try_chmod(DATA_DIR, 0o700)
+        _HARDENED_DIRS.add(DATA_DIR)
     return DATA_DIR
 
 

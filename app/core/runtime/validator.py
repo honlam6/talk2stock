@@ -8,7 +8,7 @@ _INT_STR_RE = re.compile(r"^[+-]?\d+$")
 _NUM_STR_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)$")
 
 
-def _validate_value(val, sch, path, errs, coerce=True):
+def _validate_value(val, sch, path, errs, coerce=True, strict=False):
     if not isinstance(sch, dict):
         return val
     typ = sch.get("type")
@@ -60,6 +60,11 @@ def _validate_value(val, sch, path, errs, coerce=True):
                 if isinstance(val, str):
                     matched = True
                     break
+                if coerce and isinstance(val, (int, float)) and not isinstance(val, bool):
+                    # 模型常把 "0"/"1" 这类枚举发成数字：按字符串语义收敛，避免无谓的校验失败
+                    val = str(int(val)) if float(val).is_integer() else str(val)
+                    matched = True
+                    break
             elif t == "array":
                 if isinstance(val, list):
                     matched = True
@@ -99,7 +104,8 @@ def _validate_value(val, sch, path, errs, coerce=True):
         if isinstance(item_sch, dict):
             cleaned_list = []
             for idx, item in enumerate(val):
-                cleaned_list.append(_validate_value(item, item_sch, f"{path}[{idx}]", errs, coerce=coerce))
+                cleaned_list.append(_validate_value(item, item_sch, f"{path}[{idx}]", errs,
+                                                    coerce=coerce, strict=strict))
             val = cleaned_list
 
     if isinstance(val, dict):
@@ -107,6 +113,11 @@ def _validate_value(val, sch, path, errs, coerce=True):
         req = sch.get("required") or []
         req_set = set(req)
         cleaned_obj = copy.deepcopy(val)
+        if strict:
+            unknown = sorted(k for k in cleaned_obj if k not in props)
+            if unknown:
+                errs.append(f"{path} 含未声明参数：{', '.join(unknown)}"
+                            f"（允许：{', '.join(sorted(props)) or '无'}）")
         for rk in req:
             if rk not in cleaned_obj or cleaned_obj[rk] is None:
                 errs.append(f"{path}.{rk} 为必填参数")
@@ -123,14 +134,18 @@ def _validate_value(val, sch, path, errs, coerce=True):
                     ):
                         cleaned_obj.pop(pk, None)
                         continue
-                cleaned_obj[pk] = _validate_value(cleaned_obj[pk], psch, f"{path}.{pk}", errs, coerce=coerce)
+                cleaned_obj[pk] = _validate_value(cleaned_obj[pk], psch, f"{path}.{pk}", errs,
+                                                  coerce=coerce, strict=strict)
         val = cleaned_obj
 
     return val
 
 
-def validate_tool_args(schema, args, coerce=True):
-    """校验并规范化工具入参，返回 `(ok: bool, cleaned_args: dict, errors: list[str])`。"""
+def validate_tool_args(schema, args, coerce=True, strict=False):
+    """校验并规范化工具入参，返回 `(ok: bool, cleaned_args: dict, errors: list[str])`。
+
+    strict=True 时拒绝 schema 未声明的参数（防止「模型乱发参数 → 底层静默忽略」）。
+    """
     if args is None:
         raw = {}
     elif not isinstance(args, dict):
@@ -142,7 +157,7 @@ def validate_tool_args(schema, args, coerce=True):
         return True, raw, []
 
     errs = []
-    cleaned = _validate_value(raw, schema, "$", errs, coerce=coerce)
+    cleaned = _validate_value(raw, schema, "$", errs, coerce=coerce, strict=strict)
     if not isinstance(cleaned, dict):
         cleaned = raw
     return (len(errs) == 0), cleaned, errs

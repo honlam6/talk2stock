@@ -81,15 +81,6 @@ def _recent_rows(btype, sub_type, window, organ_id):
     return rows
 
 
-def fingerprint(draft):
-    """草稿指纹：往来单位 + 商品名/数量（归一后），供日志与前端调试。"""
-    party = _norm_text(draft.get("party") or "")
-    items = sorted(
-        (_norm_text(it.get("name") or ""), round(_num(it.get("qty")), 4))
-        for it in (draft.get("items") or []))
-    return {"party": party, "items": items}
-
-
 def check(draft, organ_id=None, window_minutes=WINDOW_MINUTES):
     """返回 {hit, window_minutes, matches, skipped}。永远不抛异常。
 

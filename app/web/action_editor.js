@@ -24,7 +24,7 @@
     draft: '待确认', clarifying: '待补充', committed: '已写入', dismissed: '已驳回'
   };
   var RISK_TEXT = {
-    L1: 'L1 · 新增写入', L2: 'L2 · 变更审核', L3: 'L3 · 高危作废'
+    L1: '新增写入', L2: '变更审核', L3: '高危作废'
   };
   var FIELD_LABELS = {
     party: '往来单位', depot: '仓库', depot_id: '仓库', oper_time: '业务日期',
@@ -454,7 +454,7 @@
       if (needCode) {
         var expectCode = (s.action_draft || {}).confirm_code;
         bar.appendChild(h('input', {
-          class: 'ae-input ae-confirm-code', type: 'text', 'aria-label': 'L3 确认码',
+          class: 'ae-input ae-confirm-code', type: 'text', 'aria-label': '高危操作确认码',
           placeholder: expectCode ? ('输入 ' + expectCode + ' 确认') : '输入确认码',
           value: s.confirm_code || '',
           oninput: function (e) { store.setConfirmCode(s.slot_index, e.target.value); }

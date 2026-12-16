@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """报表与零依赖导出工具（L0 只读）。"""
 from .. import dbread as dbmod
+from .. import config as cfgmod
 from .. import export as exportmod
 from .. import ledger as ledgermod
 from .. import perms as permsmod
@@ -271,8 +272,8 @@ def _report_party_rank(args, ctx):
 
 
 @register_tool(
-    name="export_report", domain="report", risk="L0", read_only=True,
-    desc="把指定表格数据导出成 Excel (.xlsx) 或 CSV 文件并返回下载链接",
+    name="export_report", domain="report", risk="L1", read_only=False,
+    desc="把指定表格数据导出成 Excel (.xlsx) 或 CSV 文件并返回下载链接（会在本人导出目录写文件）",
     args_schema={
         "type": "object",
         "properties": {
@@ -284,17 +285,20 @@ def _report_party_rank(args, ctx):
         "required": ["headers", "rows"],
     },
     examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载", "将数据导出为 CSV 文件"],
-    domains=["report", "analytics"],
+    domains=["report"],
 )
 def _export_report(args, ctx):
     headers = list((args or {}).get("headers") or [])
     rows = list((args or {}).get("rows") or [])
     fmt = str((args or {}).get("format") or "xlsx").lower()
     fname = str((args or {}).get("filename") or f"erp_report.{fmt}")
+    pctx = getattr(ctx, "perm_ctx", None)
+    owner = (getattr(pctx, "login", "") or getattr(ctx, "operator", "")
+             or cfgmod.current_request_user() or "local")
     if fmt == "csv":
-        out = exportmod.export_csv(headers, rows, filename=fname)
+        out = exportmod.export_csv(headers, rows, filename=fname, owner=owner)
     else:
-        out = exportmod.export_xlsx(headers, rows, filename=fname)
+        out = exportmod.export_xlsx(headers, rows, filename=fname, owner=owner)
     return out, f"报表已导出为 {out['filename']}（共 {out['rows']} 行），下载地址：{out['download_url']}。"
 
 
@@ -330,7 +334,7 @@ def _export_report(args, ctx):
         "拉官方账户统计和调拨明细报表",
         "查官方客户对账和供应商对账报表",
     ],
-    domains=["report", "analytics"],
+    domains=["report"],
 )
 def _report_official(args, ctx):
     a = args or {}

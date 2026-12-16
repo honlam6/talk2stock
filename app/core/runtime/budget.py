@@ -1,7 +1,155 @@
 #!/usr/bin/env python3
-"""三维统一资源预算守卫：Token 上限 + 步数上限 + 墙钟截止时间。"""
+"""三维统一资源预算守卫：Token 上限 + 步数上限 + 墙钟截止时间。
+
+补充（v8 运行时健壮性）：
+- `UsageLedger`：单请求级 token 成本账本（agent 循环调用 + 工具内 LLM 调用统一记账，
+  prompt/completion/reasoning/cached/estimated 全量透传）；
+- `CancelToken` / ContextVar：客户端断开或事件推送失败时向循环与工具执行器传播取消信号。
+"""
+import contextvars
 import threading
 import time
+
+
+class UsageLedger(object):
+    """单请求 token 账本（线程安全）。所有 LLM 调用（含工具内部解析/改单）都应记到这里。"""
+
+    def __init__(self, budget=None):
+        self._lock = threading.RLock()
+        self.budget = budget
+        self.prompt = 0
+        self.completion = 0
+        self.reasoning = 0
+        self.cached = 0
+        self.calls = 0
+        self.estimated = False
+        self.by_purpose = {}
+
+    @staticmethod
+    def _int(usage, *keys):
+        for k in keys:
+            if isinstance(usage, dict) and usage.get(k) is not None:
+                try:
+                    return max(0, int(usage.get(k) or 0))
+                except (TypeError, ValueError):
+                    return 0
+        return 0
+
+    def record(self, usage, purpose="", latency_ms=0):
+        """记录一次 LLM 调用；同时从同一预算池扣减（budget.consume 幂等于此账本）。"""
+        if not isinstance(usage, dict):
+            return
+        pt = self._int(usage, "prompt_tokens", "prompt")
+        ct = self._int(usage, "completion_tokens", "completion")
+        rt = self._int(usage, "reasoning_tokens", "reasoning")
+        ca = self._int(usage, "cached_tokens", "cached")
+        est = bool(usage.get("estimated"))
+        p = str(purpose or "unknown")
+        with self._lock:
+            self.prompt += pt
+            self.completion += ct
+            self.reasoning += rt
+            self.cached += ca
+            self.calls += 1
+            self.estimated = self.estimated or est
+            agg = self.by_purpose.setdefault(p, {
+                "calls": 0, "prompt": 0, "completion": 0,
+                "reasoning": 0, "cached": 0, "latency_ms": 0,
+            })
+            agg["calls"] += 1
+            agg["prompt"] += pt
+            agg["completion"] += ct
+            agg["reasoning"] += rt
+            agg["cached"] += ca
+            try:
+                agg["latency_ms"] += max(0, int(latency_ms or 0))
+            except (TypeError, ValueError):
+                pass
+            budget = self.budget
+        if budget is not None and (pt or ct):
+            budget.consume({"prompt_tokens": pt, "completion_tokens": ct})
+
+    def snapshot(self):
+        with self._lock:
+            return {
+                "prompt": self.prompt,
+                "completion": self.completion,
+                "reasoning": self.reasoning,
+                "reasoning_tokens": self.reasoning,
+                "cached": self.cached,
+                "cached_tokens": self.cached,
+                "estimated": bool(self.estimated),
+                "calls": self.calls,
+                "total": self.prompt + self.completion,
+            }
+
+    def total_tokens(self):
+        with self._lock:
+            return self.prompt + self.completion
+
+
+class CancelToken(object):
+    """轻量取消令牌：可跨线程共享。"""
+
+    def __init__(self):
+        self._event = threading.Event()
+
+    def cancel(self, reason=""):
+        self.reason = str(reason or "")
+        self._event.set()
+
+    def is_set(self):
+        return self._event.is_set()
+
+    def wait(self, timeout=None):
+        return self._event.wait(timeout)
+
+
+_CURRENT_LEDGER = contextvars.ContextVar("t2s_usage_ledger", default=None)
+_CURRENT_CANCEL = contextvars.ContextVar("t2s_cancel_token", default=None)
+
+
+def current_usage_ledger():
+    return _CURRENT_LEDGER.get()
+
+
+def set_usage_ledger(ledger):
+    return _CURRENT_LEDGER.set(ledger)
+
+
+def reset_usage_ledger(token):
+    try:
+        _CURRENT_LEDGER.reset(token)
+    except Exception:
+        _CURRENT_LEDGER.set(None)
+
+
+def current_cancel_token():
+    return _CURRENT_CANCEL.get()
+
+
+def set_cancel_token(tok):
+    return _CURRENT_CANCEL.set(tok)
+
+
+def reset_cancel_token(token):
+    try:
+        _CURRENT_CANCEL.reset(token)
+    except Exception:
+        _CURRENT_CANCEL.set(None)
+
+
+def is_cancelled():
+    tok = _CURRENT_CANCEL.get()
+    return bool(tok is not None and tok.is_set())
+
+
+def cancel_current(reason=""):
+    """标记当前请求已取消（供事件/SSE 写失败时调用）。"""
+    tok = _CURRENT_CANCEL.get()
+    if tok is not None:
+        tok.cancel(reason)
+    return bool(tok is not None)
 
 
 class ExecutionBudget(object):
@@ -17,6 +165,10 @@ class ExecutionBudget(object):
         self.wall_timeout_s = max(0.05, float(wall_timeout_s or 60.0))
         self.started_at = time.monotonic()
         self.deadline_at = self.started_at + self.wall_timeout_s
+        self.ledger = UsageLedger(self)
+
+    def get_ledger(self):
+        return self.ledger
 
     def consume(self, usage):
         if not isinstance(usage, dict):
@@ -42,6 +194,10 @@ class ExecutionBudget(object):
     def remaining_steps(self):
         with self._lock:
             return max(0, self.max_steps - self.steps_used)
+
+    def deadline_monotonic(self):
+        with self._lock:
+            return self.deadline_at
 
     def remaining_wall_s(self):
         with self._lock:

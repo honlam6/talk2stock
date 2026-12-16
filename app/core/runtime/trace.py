@@ -88,6 +88,7 @@ class RunTrace(object):
                             "prompt": int(tokens.get("prompt") or 0),
                             "completion": int(tokens.get("completion") or 0),
                             "reasoning": int(tokens.get("reasoning") or 0),
+                            "cached": int(tokens.get("cached_tokens") or tokens.get("cached") or 0),
                         }
                     sp["error_code"] = str(error_code or "")
                     sp["upstream_blocked"] = bool(upstream_blocked)

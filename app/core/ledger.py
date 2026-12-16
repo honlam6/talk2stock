@@ -21,7 +21,6 @@
 import calendar
 import contextlib
 import contextvars
-import json
 import time
 
 from . import config as cfgmod

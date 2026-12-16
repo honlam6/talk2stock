@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>演示舞台 · Talk2Stock</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/demo.css">
+</head>
+<body>
+  <!-- 双层画布：底层星盘（罗盘环 / 经线 / 金尘），顶层取证光束与粒子。只动 transform/opacity/filter 的 DOM 动画全部走 V8Motion -->
+  <div id="demoMain" class="demo-main">
+    <canvas id="demoBgCanvas" class="demo-cv demo-cv-bg" aria-hidden="true"></canvas>
+    <canvas id="demoFxCanvas" class="demo-cv demo-cv-fx" aria-hidden="true"></canvas>
+
+    <header class="demo-topbar">
+      <div class="demo-brand">
+        <a class="demo-back" href="/ask" title="返回助手">←</a>
+        <span class="demo-brand-name">Talk2Stock · 演示舞台</span>
+        <span class="demo-brand-sub">输入 → 取证 → 结论，全程可视</span>
+      </div>
+      <div class="demo-top-right">
+        <ol id="actRail" class="act-rail" aria-label="五幕进度">
+          <li class="act-item" data-act="1"><i class="act-dot"></i><span class="act-name">提问</span></li>
+          <li class="act-item" data-act="2"><i class="act-dot"></i><span class="act-name">理解</span></li>
+          <li class="act-item" data-act="3"><i class="act-dot"></i><span class="act-name">取证</span></li>
+          <li class="act-item" data-act="4"><i class="act-dot"></i><span class="act-name">汇总</span></li>
+          <li class="act-item" data-act="5"><i class="act-dot"></i><span class="act-name">收尾</span></li>
+        </ol>
+        <span id="modeBadge" class="mode-badge is-connecting" title="正在连接 ERP 实时引擎">连接中…</span>
+        <button id="btnSpeed" type="button" class="demo-ghost-btn" title="切换演示节奏">速度 ×1</button>
+      </div>
+    </header>
+
+    <div class="demo-columns">
+      <!-- 左：提问 + 星盘 -->
+      <section class="stage-pane" aria-label="问题与意图星盘">
+        <div id="questionRibbon" class="question-ribbon">
+          <span class="q-source" id="qSource">观众输入</span>
+          <div class="q-text-wrap"><span id="qText" class="q-text"></span><span id="qCursor" class="type-cursor" aria-hidden="true"></span></div>
+        </div>
+
+        <div id="astroArea" class="astro-area">
+          <div id="hubNode" class="hub-node">
+            <span class="hub-seal" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none">
+                <circle cx="24" cy="24" r="21" fill="#f8f0dc" stroke="#c49b3b" stroke-width="1.5"/>
+                <circle cx="24" cy="24" r="15.5" stroke="#132c22" stroke-width="1" stroke-dasharray="2.5 2.5" opacity="0.55"/>
+                <path d="M24 8.5L28.4 19.6L39.5 24L28.4 28.4L24 39.5L19.6 28.4L8.5 24L19.6 19.6L24 8.5Z" fill="#132c22" fill-opacity="0.1" stroke="#132c22" stroke-width="1.5" stroke-linejoin="round"/>
+                <circle cx="24" cy="24" r="4" fill="#c49b3b" stroke="#0c1d17" stroke-width="1.2"/>
+              </svg>
+            </span>
+            <span class="hub-label">调查中枢</span>
+            <span id="hubStatus" class="hub-status">待命</span>
+          </div>
+          <!-- 意图方向节点由 demo.js 动态放置 -->
+          <div id="actCaption" class="act-caption">
+            <b id="actTitle">五幕演示</b>
+            <span id="actSub">输入一句人话，看它如何被拆解、取证、盖章</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右：证据链 + 结论 -->
+      <aside class="evidence-pane" aria-label="证据链与结论">
+        <div class="evidence-head">
+          <span class="evidence-title">证据链</span>
+          <span id="evCount" class="evidence-count">0 条取证</span>
+          <span id="verifyPill" class="verify-pill" hidden>✓ 数字接地核验通过</span>
+        </div>
+        <div id="evidenceScroll" class="evidence-scroll">
+          <div id="evidenceList" class="evidence-list"></div>
+          <div id="verdictCard" class="verdict-card" hidden>
+            <div class="verdict-head"><span class="verdict-title">结论</span></div>
+            <div id="verdictFigs" class="verdict-figs"></div>
+            <div id="verdictBody" class="verdict-body"></div>
+            <div id="draftChip" class="draft-chip" hidden>销售草稿已生成 · <b>待人工确认</b>（演示不会写入任何数据）</div>
+            <div class="verdict-foot">
+              <span id="provenance" class="provenance"></span>
+              <div id="seal" class="seal" hidden><span class="seal-inner">已接地<br>数字均来自取证</span></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="demo-dock">
+      <div id="codaBar" class="coda-bar" hidden>
+        <span class="coda-tag">一句话</span>
+        <span id="codaText" class="coda-text"></span>
+        <div id="suggestChips" class="suggest-chips"></div>
+      </div>
+      <div class="dock-row">
+        <div id="scriptChips" class="script-chips" aria-label="脚本问题（点击演示）"></div>
+        <form id="quickAskForm" class="open-ask" autocomplete="off">
+          <input id="quickInput" type="text" placeholder="或随便问一句…（回车开始演示）" aria-label="自由输入问题">
+          <button type="submit" class="demo-primary-btn">开始</button>
+        </form>
+        <button id="btnAutoPlay" type="button" class="demo-ghost-btn demo-autoplay" title="按顺序演示全部脚本问题">▶ 连播</button>
+      </div>
+    </footer>
+
+    <div id="toastHost" class="toast-host" aria-live="polite"></div>
+    <div id="debugBox" class="debug-box" hidden></div>
+  </div>
+
+  <script src="/motion.js"></script>
+  <script src="/demo-replay.js"></script>
+  <script src="/demo.js"></script>
+</body>
+</html>

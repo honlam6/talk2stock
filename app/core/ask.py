@@ -30,8 +30,11 @@ def _compound_hints(text):
         return ""
     parts = re.split(r"另外|以及|顺便|然后|同时|还有(?!(?:多少|几|吗|没有|剩))", raw)
     parts = [p.strip(" ？?，。,") for p in parts if p.strip(" ？?，。,")]
+    # 非 ERP 子问题（天气/闲聊/写诗）不进清单：v8 规则是「半句话带过，立即执行 ERP 部分」
+    non_erp = re.compile(r"天气|下雨|温度|笑话|诗|唱歌|星座|算命|你好|你是谁|在吗|谢谢")
+    parts = [p for p in parts if not non_erp.search(p)]
     if len(parts) > 1:
-        return ("\n\n# 该问题包含 %d 个子问题，每个都必须先用工具取证、全部查完才能作答：\n"
+        return ("\n\n# 该问题包含 %d 个 ERP 子问题，每个都必须先用工具取证、全部查完才能作答：\n"
                 % len(parts)) + "\n".join("- %s" % p for p in parts)
     return ""
 
@@ -849,7 +852,10 @@ def _consolidate_drafts(draft_events):
 # 入口：统一业务 Agent 循环
 # --------------------------------------------------------------------------
 def _conversation_context(history):
-    """有界会话记忆：保留意图与草稿状态，不回放确认令牌或大载荷。"""
+    """有界会话记忆：保留意图与草稿状态，不回放确认令牌或大载荷。
+
+    仅用于 legacy（非 omni）路径；omni 路径的会话历史由 run_agent 以真实多轮消息传给模型。
+    """
     rows = []
     for m in (history or [])[-10:]:
         if not isinstance(m, dict):
@@ -859,6 +865,37 @@ def _conversation_context(history):
         if content:
             rows.append("%s：%s" % (role, content))
     return "# 当前会话（供代词、追问和草稿修正使用）\n" + "\n".join(rows) if rows else ""
+
+
+
+#: 纯问候（不含任何业务意图）走确定性快路径：不进 LLM、不调工具。
+#: 只匹配「整句就是问候」——任何带业务内容的话都不会命中，不会误伤。
+_GREETING_RE = re.compile(
+    r"^(你好|您好|嗨|哈喽|hi|hello|hey|在吗|在不在|有人吗|早上好|下午好|晚上好|早)"
+    r"[！!。.~～、，,呀啊呢吧嘛]*$", re.I)
+
+_GREETING_ANSWER = (
+    "你好，我是 Talk2Stock 的 ERP 业务助手。可以直接问我库存、销量、毛利、往来欠款，"
+    "也可以说一句话让我起草采购、销售、收付款等单据——草稿要你确认后才会写入。"
+)
+
+
+def _greeting_reply(text):
+    """纯问候直接回固定问候语（省掉整轮 LLM 与工具调用）。"""
+    if not _GREETING_RE.match(str(text or "").strip()):
+        return None
+    return {
+        "ok": True,
+        "answer": _GREETING_ANSWER,
+        "steps": [],
+        "drafts": [],
+        "actions": [],
+        "clarifications": [],
+        "grounded": True,
+        "route": "greeting",
+        "tokens": {"prompt": 0, "completion": 0, "estimated": False},
+        "meta": {"mode": "greeting", "omni": True},
+    }
 
 
 def ask(text, erp=None, on_event=None, history=None, images=None, previous_draft=None,

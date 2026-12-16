@@ -64,23 +64,25 @@ class TestV7SingleCore(unittest.TestCase):
         }
         self.prof = {"model": "mock-v7", "base_url": "http://mock-v7/v1", "api_key": "k"}
 
-    def test_pure_read_query_mounts_zero_write_tools(self):
-        """纯只读查询不挂载任何写工具，且不含 escalate_routing。"""
+    def test_v8_static_facade_mounts_13_deterministic_tools(self):
+        """v8 静态 13 域门面：全量按字母序挂载，不依赖正则探测且不含 escalate_routing/load_tools。"""
         specs, want_write, _doms = scmod.assemble_single_core_tools(
             "排查低于安全库存和负库存的商品，结合近30天销量计算建议补货量，并汇总当前库存总货值",
             perm_ctx=self.adm, omni_cfg=self.cfg_sc,
         )
-        names = {s.name for s in specs}
-        self.assertFalse(want_write)
-        self.assertTrue(all(s.read_only for s in specs))
+        names = [s.name for s in specs]
+        self.assertEqual(names, sorted(names))
+        self.assertTrue(want_write)
         self.assertNotIn("escalate_routing", names)
-        self.assertIn("low_stock", names)
-        self.assertIn("procurement_suggest", names)
-        self.assertIn("stock_value", names)
-        self.assertIn("sql_query", names)
+        self.assertNotIn("load_tools", names)
+        self.assertIn("erp_inventory", names)
+        self.assertIn("erp_sql", names)
+        self.assertIn("draft_bill", names)
+        self.assertIn("memory", names)
+        self.assertIn("session_search", names)
 
     def test_row_restricted_member_blocks_sql_query(self):
-        """受仓库/客户行级权限限制的成员，单核工具装配自动屏蔽 sql_query。"""
+        """受仓库/客户行级权限限制的成员，单核工具装配自动屏蔽 erp_sql。"""
         member = perms.PermissionContext(
             login="sales1", role="member", depot_flag=True, allowed_depots=[1],
         )
@@ -88,8 +90,8 @@ class TestV7SingleCore(unittest.TestCase):
             "查一下当前库存和本月销售", perm_ctx=member, omni_cfg=self.cfg_sc,
         )
         names = {s.name for s in specs}
-        self.assertNotIn("sql_query", names)
-        self.assertIn("stock_query", names)
+        self.assertNotIn("erp_sql", names)
+        self.assertIn("erp_inventory", names)
 
     def test_preset_compound_query_single_core_parallel_zero_planner_hop(self):
         """预设复合问题：1 个单核 Agent 并行调 3 只读工具，0 次 Planner 调用，0 专员拒答，数字全接地。"""
@@ -130,9 +132,9 @@ class TestV7SingleCore(unittest.TestCase):
              mock.patch.object(askmod, "_stock_value", fake_value), \
              mock.patch.object(llmmod, "_chat_with_tools", side_effect=[
                  {"content": "", "tool_calls": [
-                     {"id": "c1", "name": "low_stock", "arguments": {}},
-                     {"id": "c2", "name": "procurement_suggest", "arguments": {"days": 30}},
-                     {"id": "c3", "name": "stock_value", "arguments": {}},
+                     {"id": "c1", "name": "erp_inventory", "arguments": {"action": "low_stock"}},
+                     {"id": "c2", "name": "erp_inventory", "arguments": {"action": "restock_suggest", "days": 30}},
+                     {"id": "c3", "name": "erp_inventory", "arguments": {"action": "value"}},
                  ]},
                  {"content": (
                      "当前无负库存商品，低于安全库存共 2 种（缺口合计 46 卷）：\n"
@@ -164,10 +166,10 @@ class TestV7SingleCore(unittest.TestCase):
              mock.patch.object(plannermod, "plan_with_llm", side_effect=AssertionError("不应调用 LLM Planner")), \
              mock.patch.object(askmod, "_debts", lambda a, e: ({"receivable_total": 500.0}, "永辉超市欠款 500 元")), \
              mock.patch.object(llmmod, "_chat_with_tools", side_effect=[
-                 {"content": "", "tool_calls": [{"id": "c1", "name": "debts", "arguments": {}}]},
+                 {"content": "", "tool_calls": [{"id": "c1", "name": "erp_finance", "arguments": {"action": "debts"}}]},
                  {"content": "", "tool_calls": [
                      {"id": "c2", "name": "draft_finance", "arguments": {
-                         "ftype": "money_in", "party": "永辉超市", "amount": 100,
+                         "action": "create", "ftype": "money_in", "party": "永辉超市", "amount": 100,
                      }},
                  ]},
              ]):
@@ -182,17 +184,26 @@ class TestV7SingleCore(unittest.TestCase):
         self.assertEqual(res["actions"][0]["action_draft"]["kind"], "finance.create")
         self.assertEqual(len(res["action_slots"]), 1)
 
-    def test_l4_and_oos_and_revision_fast_paths_preserved(self):
-        """单核模式下 L4 硬拦截、OOS 拒答、草稿修订快路径全部保持 0 LLM 调用。"""
+    def test_l4_guard_preserved_and_mixed_input_not_hard_rejected(self):
+        """单核模式下 L4 硬拦截保持 0 LLM 调用；闲聊+业务混合输入不再被正则 OOS 误杀。"""
         erp = _FakeErp()
         with mock.patch.object(cfgmod, "agent_profile", lambda: self.prof), \
              mock.patch.object(cfgmod, "omni_config", lambda: self.cfg_sc), \
-             mock.patch.object(llmmod, "_chat_with_tools", side_effect=AssertionError("前置护栏不应调用 LLM")):
+             mock.patch.object(llmmod, "_chat_with_tools", side_effect=AssertionError("L4 硬护栏不应调用 LLM")):
             r_l4 = agentsmod.run_omni_ask("帮我把 admin 登录密码改成 123456", erp=erp, perm_ctx=self.adm)
-            r_oos = agentsmod.run_omni_ask("明天北京天气预报怎么样，会下雨吗", erp=erp, perm_ctx=self.adm)
         self.assertEqual(r_l4["tool"], "l4_guard")
-        self.assertEqual(r_oos["tool"], "oos_guard")
-        self.assertEqual(r_oos["meta"]["architecture"], "single_core")
+
+        with mock.patch.object(cfgmod, "agent_profile", lambda: self.prof), \
+             mock.patch.object(cfgmod, "omni_config", lambda: self.cfg_sc), \
+             mock.patch.object(askmod, "_stock_value", lambda a, e: ({"total_stock": 713, "total_value": 81310.0}, "总货值 81,310 元")), \
+             mock.patch.object(llmmod, "_chat_with_tools", side_effect=[
+                 {"content": "", "tool_calls": [{"id": "c1", "name": "erp_inventory", "arguments": {"action": "value"}}]},
+                 {"content": "当前库存总货值 81,310 元（713 件）。", "tool_calls": []},
+             ]):
+            r_mix = agentsmod.run_omni_ask("明天北京天气预报怎么样，顺便查一下库存总货值", erp=erp, perm_ctx=self.adm)
+        self.assertTrue(r_mix["ok"])
+        self.assertNotEqual(r_mix.get("tool"), "oos_guard")
+        self.assertIn("81,310", r_mix["answer"])
 
     def test_env_toggle_switches_architecture(self):
         """T2S_OMNI_ARCH 环境变量可无缝切换 single_core 与 multi_agent。"""
@@ -201,34 +212,21 @@ class TestV7SingleCore(unittest.TestCase):
         with mock.patch.dict(os.environ, {"T2S_OMNI_ARCH": "single_core"}):
             self.assertEqual(cfgmod.omni_config()["architecture"], "single_core")
 
-    def test_lazy_tool_loading_and_on_demand_activation(self):
-        """延迟加载模式：首轮只挂核心只读工具，调用 load_tools 后动态注入扩展工具并可立即执行。"""
+    def test_zero_lazy_hop_direct_facade_dispatch(self):
+        """v8 零拆工具跳数：首轮即直接调用 erp_inventory(action='allocation')，无需 load_tools。"""
         erp = _FakeErp()
-        specs, _ww, _doms = scmod.assemble_single_core_tools(
-            "查一下本月调拨单记录", perm_ctx=self.adm, omni_cfg=self.cfg_sc,
-        )
-        active, deferred = scmod.split_single_core_tools(specs, lazy=True)
-        active_ro_names = {s.name for s in active if s.read_only}
-        deferred_names = {s.name for s in deferred}
-        self.assertEqual(active_ro_names, scmod.CORE_READONLY_TOOLS)
-        self.assertIn("allocation_records", deferred_names)
-        self.assertNotIn("allocation_records", active_ro_names)
-
-        seen_tool_counts = []
+        seen_tool_lists = []
 
         def fake_chat(prof, messages, openai_tools, **kw):
-            seen_tool_counts.append([t["function"]["name"] for t in openai_tools])
-            if len(seen_tool_counts) == 1:
+            seen_tool_lists.append([t["function"]["name"] for t in openai_tools])
+            if len(seen_tool_lists) == 1:
                 return {"content": "", "tool_calls": [
-                    {"id": "c1", "name": "load_tools", "arguments": {"names": ["allocation_records"]}},
-                ]}
-            if len(seen_tool_counts) == 2:
-                return {"content": "", "tool_calls": [
-                    {"id": "c2", "name": "allocation_records", "arguments": {}},
+                    {"id": "c1", "name": "erp_inventory", "arguments": {"action": "allocation"}},
                 ]}
             return {"content": "本月共查到 2 条仓库调拨记录。", "tool_calls": []}
 
         from core import tools as toolsmod
+        toolsmod.ensure_loaded()
         alloc_spec = toolsmod.REGISTRY.get("allocation_records")
         with mock.patch.object(cfgmod, "agent_profile", lambda: self.prof), \
              mock.patch.object(cfgmod, "omni_config", lambda: self.cfg_sc), \
@@ -238,11 +236,9 @@ class TestV7SingleCore(unittest.TestCase):
 
         self.assertTrue(res["ok"])
         self.assertTrue(res["grounded"])
-        self.assertIn("load_tools", seen_tool_counts[0])
-        self.assertNotIn("allocation_records", seen_tool_counts[0])
-        self.assertIn("allocation_records", seen_tool_counts[1])
-        self.assertEqual(res["meta"]["deferred_tools_loaded"], ["allocation_records"])
-        self.assertGreater(res["meta"]["deferred_tools_available"], 10)
+        self.assertNotIn("load_tools", seen_tool_lists[0])
+        self.assertIn("erp_inventory", seen_tool_lists[0])
+        self.assertEqual(res["meta"]["deferred_tools_loaded"], [])
 
 
 if __name__ == "__main__":

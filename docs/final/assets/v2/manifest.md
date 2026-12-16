@@ -1,6 +1,6 @@
 # UI evidence manifest (2026-11-24, deployed instance)
 
-All screenshots were taken from the deployed system at http://111.91.30.23:8090/ after logging in as `admin` (ERP account). Read-only operations only: no bill was submitted.
+All screenshots were taken from the deployed system at http://<服务器IP>:8090/ after logging in as `admin` (ERP account). Read-only operations only: no bill was submitted.
 
 | File | Page / action | Viewport | State shown |
 |---|---|---|---|

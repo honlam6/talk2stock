@@ -42,11 +42,10 @@ class TestV7MemoryAndSkills(unittest.TestCase):
         self.assertEqual(len(memmod.list_memories()), 2)
 
         # 问美宜佳：两条都命中，美宜佳专属规则排第一
-        matched, block = memmod.match_memory_for_prompt("从美宜佳进货30箱可乐")
-        self.assertEqual(len(matched), 2)
+        matched = memmod.list_memories(query="美宜佳")
+        self.assertEqual(len(matched), 1)
         self.assertEqual(matched[0]["subject"], "美宜佳")
-        self.assertIn("美宜佳默认月结30天", block)
-        self.assertIn("万元换算", block)
+        self.assertIn("美宜佳默认月结30天", matched[0]["content"])
 
         # 删一条
         dres = memmod.delete_memory(r1["item"]["id"])
@@ -87,25 +86,20 @@ class TestV7MemoryAndSkills(unittest.TestCase):
         del_c = skillmod.delete_skill(cs["item"]["id"])
         self.assertTrue(del_c["ok"])
 
-    def test_memory_skills_tools_registered_in_deferred_pool(self):
+    def test_v8_memory_facade_is_the_single_implementation(self):
+        """v8 只保留门面 memory 工具；v7 的 memory_save/list/delete 与 skill_* 重复实现已删除。"""
         toolsmod.ensure_loaded()
-        for tname in ("memory_list", "memory_save", "memory_delete", "skill_list", "skill_save"):
-            sp = toolsmod.REGISTRY.get(tname)
-            self.assertIsNotNone(sp, f"缺少工具 {tname}")
-            self.assertTrue(sp.read_only)
-            self.assertEqual(sp.risk, "L0")
-            # 确保不占常驻 CORE_READONLY_TOOLS 槽位（零日常 token 开销）
-            self.assertNotIn(tname, scmod.CORE_READONLY_TOOLS)
-
-        # 端到端调用工具
-        ctx = toolsmod.ToolContext()
-        obs, note = toolsmod.REGISTRY.get("memory_save").handler(
-            {"rule": "张记超市默认走二仓", "category": "party_rule", "subject": "张记超市"}, ctx
-        )
-        self.assertTrue(obs["ok"])
-        self.assertIn("张记超市", note)
-        obs_l, _ = toolsmod.REGISTRY.get("memory_list").handler({"query": "张记"}, ctx)
-        self.assertEqual(obs_l["count"], 1)
+        for tname in ("memory_save", "memory_list", "memory_delete", "skill_list", "skill_save"):
+            self.assertIsNone(toolsmod.REGISTRY.get(tname),
+                              f"重复实现 {tname} 应已删除（v8 由门面 memory 工具统一承担）")
+        from core.tools import v8_facade as facademod
+        names = [sp.name for sp in facademod.V8_FACADE_SPECS]
+        self.assertIn("memory", names)
+        mem_sp = {sp.name: sp for sp in facademod.V8_FACADE_SPECS}["memory"]
+        # 记忆是写操作：不得再声明成 L0 只读
+        self.assertFalse(mem_sp.read_only, "memory 工具写持久文件，不得声明 read_only")
+        self.assertTrue(mem_sp.mutates)
+        self.assertIn(mem_sp.risk, ("L1", "L2", "L3"))
 
     def test_server_v2_memory_and_skills_endpoints(self):
         res_post = srvmod.api_v2_memory_post({}, {
@@ -137,13 +131,14 @@ class TestV7MemoryAndSkills(unittest.TestCase):
         sk_del = srvmod.api_v2_skills_delete({"id": [sid]}, {})
         self.assertTrue(sk_del["ok"])
 
-    def test_single_core_injects_memory_and_skill_into_rules_and_span(self):
+    def test_single_core_injects_frozen_memory_snapshot(self):
         memmod.save_memory("美宜佳默认月结30天", category="party_rule", subject="美宜佳")
         captured = {}
         events = []
 
         def fake_run_agent(goal, run_tools, **kw):
             captured["domain_rules"] = kw.get("domain_rules", "")
+            captured["run_tools"] = list((run_tools or {}).keys())
             captured["deferred_tools"] = list((kw.get("deferred_tools") or {}).keys())
             return {
                 "ok": True,
@@ -162,7 +157,9 @@ class TestV7MemoryAndSkills(unittest.TestCase):
                 history=[],
                 prev_slots=[],
                 eff_perm=None,
-                omni_cfg={"single_core_lazy_tools": True, "compact_context": True},
+                omni_cfg={"compact_context": True, "write_levels": ["L1", "L2"],
+                          "domains": ["core", "purchase", "sales", "retail", "inventory",
+                                      "finance", "master", "report", "workflow", "system"]},
                 native_mode="auto",
                 emit=events.append,
                 base_context="",
@@ -174,15 +171,12 @@ class TestV7MemoryAndSkills(unittest.TestCase):
             )
         self.assertTrue(res["ok"])
         self.assertIn("美宜佳默认月结30天", captured["domain_rules"])
-        self.assertIn("低库存补货巡检", captured["domain_rules"])
-        self.assertIn("memory_save", captured["deferred_tools"])
-        self.assertIn("skill_save", captured["deferred_tools"])
-        self.assertEqual(res["meta"]["matched_skill"], "low_stock_restock")
-        self.assertEqual(len(res["meta"]["matched_memories"]), 1)
+        self.assertIn("memory", captured["run_tools"])
+        self.assertIn("session_search", captured["run_tools"])
+        self.assertEqual(captured["deferred_tools"], [])
         span_starts = [e for e in events if e.get("type") == "span_start"]
         self.assertEqual(len(span_starts), 1)
-        self.assertEqual(span_starts[0]["architecture"], "single_core")
-        self.assertEqual(span_starts[0]["matched_skill"]["id"], "low_stock_restock")
+        self.assertEqual(span_starts[0]["architecture"], "single_core_v8")
 
 
 if __name__ == "__main__":

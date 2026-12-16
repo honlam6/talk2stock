@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -35,6 +36,66 @@ from . import llm as llmmod
 TOKEN_TTL = 1800  # 确认令牌有效期（秒）
 
 _lock = threading.Lock()   # 审计日志写入锁（_append 用）
+
+#: 审计/日志脱敏：字段名命中即整值替换，字符串命中常见密钥/令牌形态也替换。
+_SENSITIVE_KEY_NORM = {
+    "confirmtoken", "token", "accesstoken", "refreshtoken", "idtoken",
+    "apikey", "password", "passwd", "pwd", "pass", "authorization",
+    "cookie", "setcookie", "secret", "clientsecret", "xt2spass", "t2spass",
+    "xaccesstoken", "privatekey",
+}
+_SECRET_RE_LIST = (
+    re.compile(r"\b[A-Za-z0-9_\-]{20,}\.[0-9a-f]{32}\b"),            # 会话/确认 HMAC 令牌
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}\b"),                       # OpenAI 风格 Key
+    re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]+"),
+    re.compile(r"(?i)\b(password|passwd|pwd|api[_-]?key|confirm[_-]?token|"
+               r"access[_-]?token|refresh[_-]?token|token|authorization|secret)"
+               r"\b(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}&]+)"),
+)
+
+
+def _is_sensitive_key(key):
+    n = re.sub(r"[^a-z0-9]", "", str(key or "").lower())
+    if not n:
+        return False
+    return (n in _SENSITIVE_KEY_NORM or n.endswith("apikey")
+            or n.endswith("password") or n.endswith("passwd")
+            or n.endswith("secret") or n.endswith("confirmtoken")
+            or n.endswith("authorization"))
+
+
+def _scrub_str(s):
+    out = str(s)
+    out = _SECRET_RE_LIST[0].sub("***", out)
+    out = _SECRET_RE_LIST[1].sub("sk-***", out)
+    out = _SECRET_RE_LIST[2].sub(lambda m: m.group(1) + "***", out)
+    out = _SECRET_RE_LIST[3].sub(lambda m: m.group(1) + m.group(2) + "***", out)
+    return out
+
+
+def scrub_sensitive(obj):
+    """递归脱敏：不落 confirm_token / api_key / password / Authorization 等密钥令牌。"""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if _is_sensitive_key(k):
+                out[k] = "***" if v not in (None, "") else ""
+            else:
+                out[k] = scrub_sensitive(v)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [scrub_sensitive(v) for v in obj]
+    if isinstance(obj, str):
+        return _scrub_str(obj)
+    return obj
+
+
+def _private_chmod(path):
+    try:
+        if os.path.isfile(path) and not os.path.islink(path):
+            os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def _canon(v):
@@ -62,6 +123,59 @@ def digest_of(draft):
     """草稿的规范哈希（键排序、紧凑分隔符），用于把令牌绑定到具体内容。"""
     canon = json.dumps(_canon(draft), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+class GateDuplicateError(ValueError):
+    """同一份草稿内容已经提交过：拒绝重复签发确认令牌（防重复写入）。"""
+
+
+def _committed_path():
+    from . import config as cfgmod
+    return os.path.join(cfgmod.data_dir(), "committed_digests.jsonl")
+
+
+def is_committed(draft):
+    """该草稿内容是否已经成功写入过（按内容哈希，跨会话/刷新/重开预览都拦得住）。"""
+    try:
+        d = digest_of(draft)
+    except Exception:  # noqa: BLE001
+        return False
+    path = _committed_path()
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for ln in f:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    if json.loads(ln).get("digest") == d:
+                        return True
+                except Exception:  # noqa: BLE001
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+def mark_committed(draft, number="", operator=""):
+    """成功写入后登记内容哈希。"""
+    try:
+        d = digest_of(draft)
+    except Exception:  # noqa: BLE001
+        return False
+    path = _committed_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "digest": d,
+                                "number": str(number or ""), "operator": str(operator or "")},
+                               ensure_ascii=False) + "\n")
+        _private_chmod(path)
+        return True
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------
@@ -139,17 +253,12 @@ def _used_path():
     return os.path.join(cfgmod.data_dir(), "used_tokens.jsonl")
 
 
-def _mark_used(nonce, exp):
-    """nonce 进黑名单（持久化），顺带清理已过期行，文件不无限增长。"""
-    with _USED_LOCK, _process_lock():
-        _mark_used_locked(nonce, exp)
-
-
 def _mark_used_locked(nonce, exp):
     try:
         os.makedirs(cfgmod.data_dir(), exist_ok=True)
         with open(_used_path(), "a", encoding="utf-8") as f:
             f.write("%s %d\n" % (nonce, exp))
+        _private_chmod(_used_path())
         _sweep_used()
     except OSError:
         pass
@@ -173,6 +282,7 @@ def _sweep_used():
         if len(keep) != len(lines):
             with open(_used_path(), "w", encoding="utf-8") as f:
                 f.writelines(keep)
+            _private_chmod(_used_path())
     except OSError:
         pass
 
@@ -189,11 +299,6 @@ def _is_used_locked(nonce):
     return False
 
 
-def _is_used(nonce):
-    with _USED_LOCK, _process_lock():
-        return _is_used_locked(nonce)
-
-
 def _consume_nonce(nonce, exp):
     """原子检查并消费 nonce（防跨线程/跨进程并发重放竞态 TOCTOU）。返回 True 表示首次消费成功。"""
     with _USED_LOCK, _process_lock():
@@ -204,7 +309,13 @@ def _consume_nonce(nonce, exp):
 
 
 def issue(draft, meta=None):
-    """签发一次性确认令牌。meta 存签发上下文（原话、模型等），随令牌自描述。"""
+    """签发一次性确认令牌。meta 存签发上下文（原话、模型等），随令牌自描述。
+
+    已提交过的草稿内容拒绝签发（前端刷新/重开预览会重新 resolve 换令牌，
+    单靠一次性 nonce 拦不住重复写入）。
+    """
+    if is_committed(draft):
+        raise GateDuplicateError("该草稿内容已成功写入过，不能重复提交（如需再录一张请修改备注或数量）")
     payload = {"d": digest_of(draft), "e": int(time.time()) + TOKEN_TTL,
                "n": secrets.token_hex(8)}
     if meta:
@@ -277,10 +388,12 @@ def _append(path, record):
     try:
         d = cfgmod.data_dir()
         full = os.path.join(d, path)
+        safe_record = scrub_sensitive(record)
         with _lock:
             _rotate_if_needed(full)
             with open(full, "a", encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+                f.write(json.dumps(safe_record, ensure_ascii=False, default=str) + "\n")
+            _private_chmod(full)
     except Exception as e:
         # 审计失败不阻断业务，但必须留痕到 stderr——静默丢失等于证据链断裂
         try:
@@ -334,6 +447,10 @@ def log_write(meta, draft, result, diff=None, source="", raw_text="", operator="
         "draft": draft,
     }
     _append("audit.jsonl", rec)
+    try:
+        mark_committed(draft, number=(result or {}).get("number"), operator=rec.get("operator"))
+    except Exception:  # noqa: BLE001
+        pass
     # 用户改过字段 + 有原话 → 沉淀成回归用例
     if diff and rec["raw_text"]:
         _append("regression.jsonl", {
@@ -371,6 +488,8 @@ def issue_v2(action_draft, meta=None, risk="L1", before_hash="", required_role="
         raise ValueError(f"Gate v2 拒绝签发非法或 L4 风险令牌：{r}")
     if r in ("L2", "L3") and not str(before_hash or "").strip():
         raise ValueError("L2/L3 必须携带 before 快照")
+    if is_committed(action_draft):
+        raise GateDuplicateError("该草稿内容已成功写入过，不能重复提交（如需再录一张请修改备注或数量）")
     payload = {
         "v": 2,
         "d": digest_of(action_draft),

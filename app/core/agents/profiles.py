@@ -100,7 +100,7 @@ DOMAIN_PROFILES = {
         "title": "报表分析 Agent",
         "domains": ["report"],
         "max_steps": 8,
-        "write_tools": set(),
+        "write_tools": {"export_report"},
         "escape_tool": "escalate_routing",
         "rules": [
             "仅执行只读经营分析、官方报表查询与 CSV/XLSX 导出，禁止起草任何写单据操作。",

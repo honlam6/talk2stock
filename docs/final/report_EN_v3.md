@@ -8,7 +8,7 @@
 | Project title | Talk2Stock — Conversational Business Agent on a Real ERP |
 | Sponsor / user | Credible proxy users (two teammates with no ERP experience) and external issue feedback (GitHub #1, #2) |
 | Development platform & frameworks | AI coding: ZCode, Codex, Claude Code; runtime: Python 3.12+ standard library (zero third-party runtime dependencies); native HTML/CSS/JS; jshERP (open-source ERP); OpenAI-compatible model APIs |
-| Deployed system | http://111.91.30.23:8090/ (`/` → 302 → `/ask`) |
+| Deployed system | http://<服务器IP>:8090/ (`/` → 302 → `/ask`) |
 | Submission date | 2026-12-20 |
 
 **Contents**
@@ -381,7 +381,7 @@ Pure code with AI-assisted coding. Tools used: ZCode, Codex and Claude Code for 
 
 ### 6.3 Access and reproduction
 
-- URL: http://111.91.30.23:8090/ (opens outside the group; `/` redirects to `/ask`).
+- URL: http://<服务器IP>:8090/ (opens outside the group; `/` redirects to `/ask`).
 - Login: an ERP account (demo account assigned by administrator; admin account for diagnosis and configuration).
 - Local reproduction from the repository root:
 
@@ -405,7 +405,7 @@ cd app && python3 ../eval/run.py --full-chain --tag <tag> # full-chain bill corp
 
 ![Figure A2 · Conversation history sidebar persisted per logged-in user](assets/v2/04-sidebar.png){width=76%}
 
-- Access: http://111.91.30.23:8090/ (ERP login required; demo credentials distributed separately by the team).
+- Access: http://<服务器IP>:8090/ (ERP login required; demo credentials distributed separately by the team).
 - Architecture diagram: `docs/final/assets/architecture.png`.
 - Agent loop: `docs/final/assets/agent-loop.png`.
 - UI evidence: `docs/final/assets/v2/` with a manifest listing page, viewport and time for each screenshot.

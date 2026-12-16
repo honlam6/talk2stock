@@ -20,63 +20,63 @@
     <div class="hint" style="margin:-6px 0 14px">本系统只连你自己部署的 jshERP；密码只存在本机服务端，不会外发。</div>
     <div class="grid" style="grid-template-columns:1fr">
       <div class="field">
-        <label>ERP 地址</label>
+        <label for="e_base">ERP 地址</label>
         <input id="e_base" type="text" placeholder="http://localhost:9999/jshERP-boot">
       </div>
     </div>
     <div class="grid">
       <div class="field">
-        <label>用户名</label>
+        <label for="e_user">用户名</label>
         <input id="e_user" type="text" placeholder="jsh">
       </div>
       <div class="field">
-        <label>密码</label>
+        <label for="e_pass">密码</label>
         <input id="e_pass" type="password" placeholder="留空表示不修改">
       </div>
     </div>
     <div class="row-btns">
       <button class="btn btn-primary" id="erpSave">保存并测试连接</button>
-      <a class="btn btn-ghost" id="erpLink" href="http://localhost:8080" target="_blank" rel="noopener">打开原版 ERP ↗</a>
+      <a class="btn btn-ghost" id="erpLink" data-erp-link href="#" target="_blank" rel="noopener">打开原版 ERP ↗</a>
       <span class="hint flex-1" id="erpMsg"></span>
     </div>
     <div id="masterStat" class="hint" style="margin-top:10px"></div>
   </div>
 
-  <!-- v7 单核 能力开关（仅管理员） -->
+  <!-- v8 领域智能 能力开关（仅管理员） -->
   <div class="card" id="omniCard">
-    <h2><span class="bar"></span>全能 ERP Agent (v6) 开关
+    <h2><span class="bar"></span>全能 ERP Agent (v8) 开关
       <span class="flex-1"></span>
       <span id="omniBadge"></span>
     </h2>
-    <div class="hint" style="margin:-6px 0 14px">开启后主助手将切换至 54 工具注册表 + 确定性 FSM / DAG 编排 + 分级闸门（L4 永久禁止）。</div>
+    <div class="hint" style="margin:-6px 0 14px">开启后主助手使用 v8 领域智能（16 个领域工具），写操作须人工确认，高危操作永久禁止。</div>
     <div class="field" style="margin-bottom:10px">
-      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+      <label for="o_enabled" style="display:flex;align-items:center;gap:8px;cursor:pointer">
         <input id="o_enabled" type="checkbox" style="width:18px;height:18px">
-        启用 Omni ERP Agent v6（关闭时 100% 沿用 v4 经典循环）
+        启用 Omni ERP Agent v8（关闭时使用基础对话模式）
       </label>
     </div>
     <div class="grid">
-      <div class="field"><label>允许写入等级</label>
+      <div class="field"><span class="ae-field-name" id="o_level_lbl">允许写入范围</span>
         <div style="display:flex;flex-direction:column;gap:8px;padding:6px 0">
-          <label><input id="o_l1" type="checkbox" checked> L1 新建单据/档案</label>
-          <label><input id="o_l2" type="checkbox"> L2 审核/修改（乐观锁）<span class="hint" style="margin-left:6px">允许 Agent 起草审核、改单、改主数据，执行仍需人工确认</span></label>
-          <label><input id="o_l3" type="checkbox"> L3 管理员作废<span class="hint" style="margin-left:6px">允许管理员通过二次确认作废单据</span></label>
+          <label for="o_l1"><input id="o_l1" type="checkbox" checked> 新建单据 / 档案</label>
+          <label for="o_l2"><input id="o_l2" type="checkbox"> 审核 / 修改（乐观锁）<span class="hint" style="margin-left:6px">允许 Agent 起草审核、改单、改主数据，执行仍需人工确认</span></label>
+          <label for="o_l3"><input id="o_l3" type="checkbox"> 管理员作废<span class="hint" style="margin-left:6px">允许管理员通过二次确认作废单据</span></label>
         </div>
       </div>
-      <div class="field"><label>工具调用协议</label>
+      <div class="field"><label for="o_native">工具调用方式</label>
         <select id="o_native">
-          <option value="auto">auto（原生 tools 优先，失败自动回落）</option>
-          <option value="on">on（强制原生 tools）</option>
-          <option value="off">off（手写 JSON 循环）</option>
+          <option value="auto">自动（优先结构化调用，失败自动回落）</option>
+          <option value="on">强制结构化调用</option>
+          <option value="off">兼容文本模式</option>
         </select>
       </div>
     </div>
     <div class="grid">
-      <div class="field"><label>单轮注入工具上限（8–32）</label>
+      <div class="field"><label for="o_max_tools">单轮可选工具上限（8–32）</label>
         <input id="o_max_tools" type="number" min="8" max="32" value="12">
       </div>
-      <div class="field"><label>主动巡检调度器</label>
-        <label style="display:flex;align-items:center;gap:8px;padding-top:8px;cursor:pointer">
+      <div class="field"><span class="ae-field-name">主动巡检调度</span>
+        <label for="o_sched" style="display:flex;align-items:center;gap:8px;padding-top:8px;cursor:pointer">
           <input id="o_sched" type="checkbox" style="width:18px;height:18px">
           后台定时生成补货/预警任务（仅入待确认队列）
         </label>
@@ -84,7 +84,7 @@
     </div>
     <div class="row-btns">
       <button class="btn btn-primary" id="omniSave">保存 Omni 配置</button>
-      <a class="btn btn-ghost" href="/tasks">前往任务中心 →</a>
+      <a class="btn btn-ghost" href="/tasks" target="_top">前往任务中心 →</a>
       <span class="hint flex-1" id="omniMsg"></span>
     </div>
   </div>
@@ -109,18 +109,18 @@
         <summary>＋ 添加 / 编辑模型</summary>
         <div class="fold-body">
           <div class="grid">
-            <div class="field"><label>显示名</label><input id="p_name" placeholder="例如 DeepSeek"></div>
-            <div class="field"><label>模型名</label><input id="p_model" placeholder="deepseek-chat"></div>
+            <div class="field"><label for="p_name">显示名</label><input id="p_name" placeholder="例如 DeepSeek"></div>
+            <div class="field"><label for="p_model">模型名</label><input id="p_model" placeholder="deepseek-chat"></div>
           </div>
           <div class="grid" style="grid-template-columns:1fr">
-            <div class="field"><label>Base URL</label><input id="p_base" placeholder="https://api.deepseek.com/v1"></div>
+            <div class="field"><label for="p_base">Base URL</label><input id="p_base" placeholder="https://api.deepseek.com/v1"></div>
           </div>
           <div class="grid">
-            <div class="field"><label>API Key</label><input id="p_key" type="password" placeholder="sk-…（编辑时留空表示不修改）"></div>
-            <div class="field"><label>temperature</label><input id="p_temp" type="number" step="0.1" value="0"></div>
+            <div class="field"><label for="p_key">API Key</label><input id="p_key" type="password" placeholder="sk-…（编辑时留空表示不修改）"></div>
+            <div class="field"><label for="p_temp">temperature</label><input id="p_temp" type="number" step="0.1" value="0"></div>
           </div>
           <div class="grid">
-            <div class="field"><label>推理强度</label>
+            <div class="field"><label for="p_effort">推理强度</label>
               <select id="p_effort">
                 <option value="">默认（跟随模型）</option>
                 <option value="minimal">minimal</option>
@@ -128,10 +128,10 @@
                 <option value="medium">medium</option>
                 <option value="high">high</option>
               </select></div>
-            <div class="field"><label>高级参数 JSON（可选）</label><input id="p_xbody" placeholder='{"enable_thinking": false}'></div>
+            <div class="field"><label for="p_xbody">高级参数 JSON（可选）</label><input id="p_xbody" placeholder='{"enable_thinking": false}'></div>
           </div>
           <div class="field" style="margin-top:10px">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <label for="p_vision" style="display:flex;align-items:center;gap:8px;cursor:pointer">
               <input id="p_vision" type="checkbox" style="width:18px;height:18px">
               支持图片识别（视觉模型）——录单页的拍照/截图录入会路由到勾选了这个的档案
             </label>
@@ -160,18 +160,18 @@
       <summary>＋ 添加 / 编辑我的模型</summary>
       <div class="fold-body">
         <div class="grid">
-          <div class="field"><label>显示名</label><input id="m_name" placeholder="例如 我的DeepSeek"></div>
-          <div class="field"><label>模型名</label><input id="m_model" placeholder="deepseek-chat"></div>
+          <div class="field"><label for="m_name">显示名</label><input id="m_name" placeholder="例如 我的DeepSeek"></div>
+          <div class="field"><label for="m_model">模型名</label><input id="m_model" placeholder="deepseek-chat"></div>
         </div>
         <div class="grid" style="grid-template-columns:1fr">
-          <div class="field"><label>Base URL</label><input id="m_base" placeholder="https://api.deepseek.com/v1"></div>
+          <div class="field"><label for="m_base">Base URL</label><input id="m_base" placeholder="https://api.deepseek.com/v1"></div>
         </div>
         <div class="grid">
-          <div class="field"><label>API Key</label><input id="m_key" type="password" placeholder="sk-…（编辑时留空表示不修改）"></div>
-          <div class="field"><label>temperature</label><input id="m_temp" type="number" step="0.1" value="0"></div>
+          <div class="field"><label for="m_key">API Key</label><input id="m_key" type="password" placeholder="sk-…（编辑时留空表示不修改）"></div>
+          <div class="field"><label for="m_temp">temperature</label><input id="m_temp" type="number" step="0.1" value="0"></div>
         </div>
         <div class="grid">
-          <div class="field"><label>推理强度</label>
+          <div class="field"><label for="m_effort">推理强度</label>
             <select id="m_effort">
               <option value="">默认（跟随模型）</option>
               <option value="minimal">minimal</option>
@@ -179,10 +179,10 @@
               <option value="medium">medium</option>
               <option value="high">high</option>
             </select></div>
-          <div class="field"><label>高级参数 JSON（可选）</label><input id="m_xbody" placeholder='{"enable_thinking": false}'></div>
+          <div class="field"><label for="m_xbody">高级参数 JSON（可选）</label><input id="m_xbody" placeholder='{"enable_thinking": false}'></div>
         </div>
         <div class="field" style="margin-top:10px">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <label for="m_vision" style="display:flex;align-items:center;gap:8px;cursor:pointer">
             <input id="m_vision" type="checkbox" style="width:18px;height:18px">
             支持图片识别（视觉模型）——录单页的拍照/截图录入会优先用你的视觉档案
           </label>
@@ -201,9 +201,22 @@
 </div>
 
 <script src="/common.js"></script>
+<script src="/motion.js" defer></script>
 <script>
-shell('/settings');
-$('#ph').innerHTML = pageHead('SETTINGS', '设置', 'ERP 连接 · 共享模型 · 我的模型');
+// 设置页双形态：整页（/settings 深链，带 shell 导航）与抽屉内嵌态（/settings?embed=1，无导航）。
+// 助手/看板导航里的「设置」就地打开抽屉；深链旧链接仍然直达整页。
+const SETTINGS_EMBED = new URLSearchParams(location.search).get('embed') === '1';
+if (SETTINGS_EMBED) {
+  document.body.classList.add('settings-embed');
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      try { window.parent.postMessage({ type: 't2s:close-settings' }, '*'); } catch (_) {}
+    }
+  });
+} else {
+  shell('/settings');
+  $('#ph').innerHTML = pageHead('SETTINGS', '设置', 'ERP 连接 · 共享模型 · 我的模型');
+}
 
 let CFG = null, ME = null, editKey = null, myEditKey = null;
 
@@ -226,6 +239,7 @@ async function loadCfg() {
   const r = await api('/api/config');
   CFG = r.config || r;
   const erp = CFG.erp || {};
+  if (erp.base) { if (typeof setErpBase === 'function') setErpBase(erp.base); else if (typeof ERP_URL !== 'undefined') { /* shared global */ } }
   $('#e_base').value = erp.base || '';
   $('#e_user').value = erp.user || '';
   $('#e_pass').value = '';
@@ -250,8 +264,8 @@ async function renderOmni() {
     const st = await api('/api/v2/omni/status');
     const on = !!(st && st.omni && st.omni.enabled);
     $('#omniBadge').innerHTML = on
-      ? `<span class="tag tag-ok">已启用 · ${st.tool_count || 0} 工具</span>`
-      : `<span class="tag">经典模式 · ${st.tool_count || 0} 工具就绪</span>`;
+      ? `<span class="tag tag-ok">已启用 · 16 领域工具</span>`
+      : `<span class="tag">基础模式 · 16 领域工具就绪</span>`;
   } catch (_) {}
 }
 
@@ -574,8 +588,6 @@ $('#m_save').onclick = async () => {
     }
     await loadMy();
   } catch (e) { toast(e.message, 'bad'); }
-  const erpLink = document.getElementById('erpLink');
-  if (erpLink) erpLink.href = location.protocol + '//' + location.hostname + ':8080';
 })();
 </script>
 </body>

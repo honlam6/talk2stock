@@ -21,7 +21,13 @@ import time
 
 from . import config as cfgmod
 
-CONV_DIR = os.path.join(cfgmod.DATA_DIR, "conversations")
+#: 显式覆盖（测试用）；为 None 时动态跟随 cfgmod.data_dir()。
+#: 不能写死成模块常量——否则测试隔离（patch cfgmod.data_dir）时会话仍会写进真实数据目录。
+CONV_DIR = None
+
+
+def _conv_dir():
+    return CONV_DIR or os.path.join(cfgmod.data_dir(), "conversations")
 
 MAX_ITEMS = 60       # 每用户保留的会话数（超出淘汰最久未更新的）
 MAX_TURNS = 200      # 单会话保留的消息条数（超出保留最近）
@@ -39,7 +45,7 @@ def _user_key(login):
 
 
 def _path(login):
-    return os.path.join(CONV_DIR, _user_key(login) + ".json")
+    return os.path.join(_conv_dir(), _user_key(login) + ".json")
 
 
 def _new_id():
@@ -251,7 +257,7 @@ def load(login):
 
 
 def _save(login, doc):
-    os.makedirs(CONV_DIR, exist_ok=True)
+    os.makedirs(_conv_dir(), exist_ok=True)
     doc = _strip_tokens(doc)          # R14：写盘前强制剥离一切 confirm_token
     tmp = _path(login) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -314,11 +320,20 @@ def upsert(login, cid, title, turns, activate=True):
         item["updated"] = now
         if activate:
             doc["active"] = item["id"]
-        # 淘汰最久未更新的会话
+        # 淘汰最久未更新的会话（被淘汰的会话必须同时从检索索引里删掉，否则旧内容仍可被搜到）
+        evicted = []
         if len(doc["items"]) > MAX_ITEMS:
             doc["items"].sort(key=lambda x: x.get("updated", 0), reverse=True)
+            evicted = [i.get("id") for i in doc["items"][MAX_ITEMS:] if i.get("id")]
             doc["items"] = doc["items"][:MAX_ITEMS]
         _save(login, doc)
+        try:
+            from . import session_search as ssmod
+            ssmod.index_conversation(login, item["id"], item["title"], item["turns"], item["updated"])
+            for eid in evicted:
+                ssmod.delete_conversation(login, eid)
+        except Exception:
+            pass
         return _summary(item)
 
 
@@ -333,6 +348,11 @@ def delete(login, cid):
             doc["active"] = remaining[0]["id"] if remaining else ""
         if removed:
             _save(login, doc)
+            try:
+                from . import session_search as ssmod
+                ssmod.delete_conversation(login, cid)
+            except Exception:
+                pass
         return removed
 
 
@@ -344,5 +364,11 @@ def rename(login, cid, title):
                 it["title"] = _clip(title, MAX_TITLE).strip() or it.get("title") or "未命名对话"
                 it["updated"] = int(time.time() * 1000)
                 _save(login, doc)
+                try:   # 改名必须同步检索索引，否则搜新标题查不到、搜旧标题还在
+                    from . import session_search as ssmod
+                    ssmod.index_conversation(login, cid, it["title"], it.get("turns") or [],
+                                             it["updated"])
+                except Exception:
+                    pass
                 return _summary(it)
     return None

@@ -23,7 +23,6 @@ DEFAULT_HISTORY_TURNS = 6
 DEFAULT_HISTORY_CHARS = 240
 
 # 令牌类字段一律不得进上下文（R14：令牌永不进模型历史/落盘）
-_TOKEN_KEY_RE = re.compile(r"token", re.I)
 _TOKEN_VALUE_RE = re.compile(r'"[a-z_]*token[a-z_]*"\s*:\s*"[^"]*"', re.I)
 
 
@@ -78,15 +77,96 @@ def _party_names(rows):
     return [x for x in out if x]
 
 
-def _master_pool(erp):
-    """读取主数据候选池（只读、防御式；任何一路失败都不影响其它）。"""
+def _perm_row_filter(rows, perm_ctx, kind):
+    """行级权限过滤（不依赖 core.perms，保持本模块零 core 依赖）。
+
+    kind="depot" 按 allowed_depots 过滤仓库行；kind="customer" 按 allowed_customers 过滤客户行。
+    受限账号缺 id 或不在白名单内的行一律 fail-closed 丢弃。
+    """
+    if perm_ctx is None or not rows:
+        return list(rows or [])
+    try:
+        is_admin = bool(getattr(perm_ctx, "is_admin", False)) or \
+            str(getattr(perm_ctx, "role", "") or "") == "admin"
+    except Exception:
+        is_admin = True
+    if is_admin:
+        return list(rows)
+    if kind == "depot":
+        flag = bool(getattr(perm_ctx, "depot_flag", False))
+        allowed = getattr(perm_ctx, "allowed_depots", None)
+        id_keys = ("id", "depotId", "depot_id")
+    elif kind == "customer":
+        flag = bool(getattr(perm_ctx, "customer_flag", False))
+        allowed = getattr(perm_ctx, "allowed_customers", None)
+        id_keys = ("id", "organId", "organ_id", "supplierId", "customerId")
+    else:
+        return list(rows)
+    if not flag or allowed is None:
+        return list(rows)
+    try:
+        allowed_set = {int(x) for x in allowed}
+    except Exception:
+        allowed_set = set()
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        rid = None
+        for k in id_keys:
+            if r.get(k) not in (None, ""):
+                rid = r.get(k)
+                break
+        try:
+            rid = int(rid)
+        except (TypeError, ValueError):
+            continue  # 受限账号无法证明归属 → fail-closed 不注入
+        if rid in allowed_set:
+            out.append(r)
+    return out
+
+
+def _depot_name_allowed(depot_rows, name, perm_ctx=None):
+    """默认仓名称是否在受限账号白名单内（非受限/无匹配返回语义见下）。"""
+    if perm_ctx is None:
+        return True
+    try:
+        is_admin = bool(getattr(perm_ctx, "is_admin", False)) or \
+            str(getattr(perm_ctx, "role", "") or "") == "admin"
+    except Exception:
+        is_admin = True
+    if is_admin:
+        return True
+    if not bool(getattr(perm_ctx, "depot_flag", False)):
+        return True
+    allowed = getattr(perm_ctx, "allowed_depots", None)
+    if allowed is None:
+        return True
+    try:
+        allowed_set = {int(x) for x in allowed}
+    except Exception:
+        allowed_set = set()
+    for r in depot_rows or []:
+        if isinstance(r, dict) and str(r.get("name") or "") == str(name or ""):
+            try:
+                return int(r.get("id")) in allowed_set
+            except (TypeError, ValueError):
+                return False
+    return False
+
+
+def _master_pool(erp, perm_ctx=None):
+    """读取主数据候选池（只读、防御式；任何一路失败都不影响其它，按行级权限过滤）。"""
     pool = {"商品": [], "供应商": [], "客户": [], "仓库": [], "结算账户": []}
     if erp is None:
         return pool
     pool["商品"] = [_mat_label(m) for m in (_safe_call(erp.materials, []) or [])]
-    pool["供应商"] = _party_names(_safe_call(lambda: erp.suppliers("供应商"), []))
-    pool["客户"] = _party_names(_safe_call(lambda: erp.suppliers("客户"), []))
-    pool["仓库"] = _party_names(_safe_call(erp.depots, []))
+    pool["供应商"] = _party_names(_perm_row_filter(
+        _safe_call(lambda: erp.suppliers("供应商"), []), perm_ctx, "supplier"))
+    pool["客户"] = _party_names(_perm_row_filter(
+        _safe_call(lambda: erp.suppliers("客户"), []), perm_ctx, "customer"))
+    pool["仓库"] = _party_names(_perm_row_filter(
+        _safe_call(erp.depots, []), perm_ctx, "depot"))
     pool["结算账户"] = _party_names(_safe_call(erp.accounts, []))
     return {k: [x for x in v if x] for k, v in pool.items()}
 
@@ -100,7 +180,7 @@ def _master_section(query, pool, top_k=DEFAULT_TOP_K, max_chars=DEFAULT_MAX_MAST
             lines.append("%s：%s" % (label, "、".join(hits)))
     if not lines:
         return ("# 相关主数据参考\n"
-                "（本问句未命中任何主数据；需要档案时请调用 master_search / stock_query 等工具查询）")
+                "（本问句未命中任何主数据；需要档案时请调用 erp_master / erp_inventory 等工具查询）")
     out = "# 相关主数据参考（名称请直接用这里的写法，商品带型号的整串照抄）\n" + "\n".join(lines)
     if len(out) > max_chars:
         out = out[:max_chars].rstrip("、，,；; ") + "…"
@@ -177,7 +257,7 @@ def history_from_legacy_context(context_block):
 
 def build_compact_context(erp, query, history=None, active_actions=None,
                           top_k=DEFAULT_TOP_K, max_master_chars=DEFAULT_MAX_MASTER_CHARS,
-                          history_turns=DEFAULT_HISTORY_TURNS, now=None):
+                          history_turns=DEFAULT_HISTORY_TURNS, now=None, perm_ctx=None):
     """构建 messages[1]（user）用的精简动态上下文。
 
     硬约束：
@@ -195,10 +275,17 @@ def build_compact_context(erp, query, history=None, active_actions=None,
     if erp is not None:
         dep_in = _safe_call(lambda: erp.default_depot_name("in"), "")
         dep_out = _safe_call(lambda: erp.default_depot_name("out"), "")
+        # 受限账号不得在上下文里看到未授权仓库名（fail-closed）
+        dep_rows = _safe_call(erp.depots, []) or []
+        if dep_in and not _depot_name_allowed(dep_rows, dep_in, perm_ctx):
+            dep_in = ""
+        if dep_out and not _depot_name_allowed(dep_rows, dep_out, perm_ctx):
+            dep_out = ""
         if dep_in or dep_out:
             parts[0] += "\n默认入库仓：%s；默认出库仓：%s" % (dep_in or "（未配置）", dep_out or "（未配置）")
 
-    parts.append(_master_section(q, _master_pool(erp), top_k=top_k, max_chars=max_master_chars))
+    parts.append(_master_section(q, _master_pool(erp, perm_ctx=perm_ctx),
+                                 top_k=top_k, max_chars=max_master_chars))
 
     conv = _history_rows(history, turns=history_turns)
     slots = summarize_active_actions(active_actions)

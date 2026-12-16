@@ -39,13 +39,10 @@ from ..runtime import (
 )
 from . import planner as plannermod
 from . import single_core as singlecoremod
-from .blackboard import RunBlackboard
 from .profiles import DOMAIN_PROFILES
 
 from . import router as routermode
 from .router import (
-    DOMAIN_KEYWORDS,
-    FALLBACK_DOMAIN_ORDER,
     L4_DENY_RE,
     detect_domains,
     plan_task,
@@ -1632,6 +1629,10 @@ def _parse_revision_edits(text, slot):
     swap = r"(?:改成|改为|换成|换为|设为|修改为|修改成)"
 
     m = re.search(r"(?:金额|实收|实付|amount)\s*" + verb + r"\s*(\d+(?:\.\d+)?)", t, re.I)
+    if not m and kind == "finance.create":
+        m = re.search(r"(?:不是|不对|并非)\s*\d+(?:\.\d+)?\s*[，,、\s]*(?:而是|是|应为|应该是|改为|改成)\s*(\d+(?:\.\d+)?)", t)
+        if not m:
+            m = re.search(verb + r"\s*(\d+(?:\.\d+)?)\s*(?:元|块)?(?:$|[，。；,;\s])", t)
     if m:
         val = _parse_num(m.group(1))
         if kind == "finance.create" and payload.get("rows"):
@@ -1916,11 +1917,28 @@ def _run_revision(decision, text, slots, erp, prof, eff_perm, omni_cfg, tool_ctx
     )
 
 
-def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
-                 previous_draft=None, attachments=None, perm_ctx=None,
-                 plan_override=None, previous_actions=None, previous_action=None):
-    """Omni ERP Agent 统一入口（确定性 FSM + 三维预算 + 波次 DAG + 多槽位 ActionSlot）。"""
-    from .blackboard import RunBlackboard
+def run_omni_ask(*args, **kwargs):
+    """Omni ERP Agent 统一入口：绑定请求级取消令牌后进入编排实现。
+
+    客户端断开（SSE 写失败）会经同一个令牌让 agent 与工具执行器立即停手，
+    不再为一个已经没人看的回答继续烧 token。
+    """
+    from ..runtime.budget import CancelToken, set_cancel_token, reset_cancel_token
+    tok = set_cancel_token(CancelToken())
+    try:
+        return _run_omni_ask_impl(*args, **kwargs)
+    finally:
+        reset_cancel_token(tok)
+
+
+def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
+                       previous_draft=None, attachments=None, perm_ctx=None,
+                       plan_override=None, previous_actions=None, previous_action=None):
+    """Omni ERP Agent 编排实现（确定性 FSM + 三维预算 + 波次 DAG + 多槽位 ActionSlot）。"""
+    # 纯问候走确定性快路径：不进 LLM、不调工具（演示现场最常见的开场白，省整轮 token）
+    greet = askmod._greeting_reply(text)
+    if greet is not None:
+        return greet
     erp = erp or get_client()
     prev_slots = _normalize_previous_slots(previous_actions, previous_action, previous_draft)
     omni_cfg = cfgmod.omni_config()
@@ -1960,8 +1978,15 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
         if on_event:
             try:
                 on_event(evt)
-            except Exception:
-                pass
+            except AssertionError:
+                pass          # 旧契约哨兵：测试用 AssertionError 表示「事件未被消费」
+            except Exception as e:
+                # 事件写不出去 = 客户端已断开 → 整个请求作废，别再烧 token
+                try:
+                    from ..runtime.budget import cancel_current
+                    cancel_current("event_sink_failed:%s" % type(e).__name__)
+                except Exception:
+                    pass
 
     def _finish(res):
         return _attach_trace(res, fsm, trace, budget, timeline=timeline)
@@ -2051,7 +2076,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                         router_ms=0, meta_extra={"model": prof.get("model", "")},
                     ))
                 fsm.transition(FSMState.EXECUTING, "revision_fast_path")
-                base_context = askmod._conversation_context(history) if history else ""
+                base_context = ""  # 会话历史由 run_agent 以真实多轮消息传给模型，不再压成文字块
                 tool_ctx_rev = toolsmod.ToolContext(
                     erp=erp, on_event=_emit, images=images,
                     previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
@@ -2064,32 +2089,15 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                 fsm.transition(FSMState.COMPLETED if rev_res.get("ok") else FSMState.FAILED, "revision_done")
                 return _finish(rev_res)
 
-        if routermode.is_out_of_scope(text):
-            fsm.transition(FSMState.REJECTED, "out_of_scope")
-            ans = "我只负责本系统 ERP 进销存业务（采购、销售、库存、财务对账、主数据与报表等），无法处理该超出范围的请求。"
-            trace.record_route({"mode": "out_of_scope", "source": "oos_guard", "reject_code": "OUT_OF_SCOPE"})
-            _emit({
-                "type": "guard_reject", "code": "OUT_OF_SCOPE",
-                "source": "oos_guard", "reason": ans, "latency_ms": 0,
-            })
-            return _finish({
-                "ok": True, "tool": "oos_guard", "answer": ans,
-                "data": {"refused": "OUT_OF_SCOPE"}, "route": "omni", "grounded": True,
-                "steps": [], "tokens": {"prompt": 0, "completion": 0, "estimated": False,
-                                        "prompt_static_est": 0, "prompt_dynamic_est": 0},
-                "meta": {"model": prof.get("model", ""), "omni": True,
-                         "architecture": "single_core", "mode": "out_of_scope", "router_ms": 0},
-                "drafts": [], "actions": [], "action_slots": copy.deepcopy(prev_slots),
-                "clarifications": [], "partial_failures": [], "plan": None,
-            })
-
+        # v8：废除单核入口正则 is_out_of_scope 硬拦截，避免「今天天气怎么样，顺便查一下可乐库存」
+        # 这类混合输入被误杀；由单核模型统一礼貌忽略无关闲聊并直接执行 ERP 业务。
         trace.record_route({"mode": "single_core", "domain": "single_core", "domains": ["single_core"], "source": "single_core"})
         _emit({
             "type": "route_decision", "mode": "single_core", "domain": "single_core",
             "domains": ["single_core"], "source": "single_core", "router_ms": 0, "plan_steps": 0,
         })
         fsm.transition(FSMState.EXECUTING, "single_core")
-        base_context = askmod._conversation_context(history) if history else ""
+        base_context = ""  # 会话历史由 run_agent 以真实多轮消息传给模型，不再压成文字块
         raw_login = str(getattr(eff_perm, "login", None) or "").strip()
         req_login = getattr(erp, "user", None) if raw_login.lower() in ("", "__noauth__", "anonymous", "none") else raw_login
         req_tid = getattr(eff_perm, "tenant_id", None)
@@ -2275,7 +2283,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
                 router_ms=planner_ms, meta_extra={"model": prof.get("model", "")},
             ))
         fsm.transition(FSMState.EXECUTING, "revision_fast_path")
-        base_context = askmod._conversation_context(history) if history else ""
+        base_context = ""  # 会话历史由 run_agent 以真实多轮消息传给模型，不再压成文字块
         tool_ctx_rev = toolsmod.ToolContext(
             erp=erp, on_event=_emit, images=images,
             previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
@@ -2321,7 +2329,7 @@ def run_omni_ask(text, erp=None, on_event=None, history=None, images=None,
     else:
         fsm.transition(FSMState.EXECUTING, f"single:{getattr(route_decision, 'domain', '') or 'core'}")
 
-    base_context = askmod._conversation_context(history) if history else ""
+    base_context = ""  # 会话历史由 run_agent 以真实多轮消息传给模型，不再压成文字块
     raw_login = str(getattr(eff_perm, "login", None) or "").strip()
     req_login = getattr(erp, "user", None) if raw_login.lower() in ("", "__noauth__", "anonymous", "none") else raw_login
     req_tid = getattr(eff_perm, "tenant_id", None)

@@ -18,11 +18,6 @@
     <button class="btn btn-sm" id="refresh">↻ 刷新</button>
   </div>
 
-  <!-- 月度数据跑马灯（与首页同一组件，滚动本月经营要点） -->
-  <div class="marquee mb-4" id="marquee" hidden>
-    <div class="marquee-track" id="marqueeTrack"></div>
-  </div>
-
   <div class="kpi-grid" id="kpiRow"></div>
 
   <!-- AI 经营洞察：规则事实 + LLM 组织语言，数字全部接地可追溯；日报/深度诊断在其下展开 -->
@@ -120,8 +115,15 @@
 </div>
 
 <script src="/common.js"></script>
+<script src="/motion.js" defer></script>
 <script>
 shell('/dashboard');
+
+// 首屏 KPI 错峰入场：走共享动效层 V8Motion（GPU transform/opacity，≤400ms，reduced-motion 自动跳过）
+function v8RevealKPI() {
+  if (!window.V8Motion || V8Motion.reduced) return;
+  V8Motion.stagger($('#kpiRow'), { step: 50, y: 10, duration: 280, blur: false });
+}
 
 let D = null;          // 最新一次 /api/dashboard 数据
 let trendMode = 'month';
@@ -307,28 +309,7 @@ function renderKPI() {
   if (((D.stock || {}).negative || 0) > 0)
     sub(cards[3], `${cards[3].querySelector('.sub').textContent} · <span style="color:#b5532f;font-weight:600">负库存 ${D.stock.negative} 种</span>`);
 
-  renderMarquee(m, sm, t);
-}
-
-/* ---------- 月度跑马灯（复用首页 .marquee 组件） ---------- */
-function renderMarquee(m, sm, t) {
-  const O = D.official || {};
-  const recv = +(D.debt_recv_total || 0), pay = +(D.debt_pay_total || 0);
-  const items = [
-    ['', `本月采购 <b>￥${money(m.buy)}</b>`],
-    ['', `本月销售 <b>￥${money(m.sell)}</b>`],
-    [(m.profit || 0) >= 0 ? 'up' : 'down', `本月毛利 <b>￥${money(m.profit)}</b>`],
-    ['', `今日采购 <b>￥${money(t.buy)}</b> · 销售 <b>￥${money(t.sell)}</b>`],
-    ['', `库存货值 <b>￥${money(sm.total_value)}</b>`],
-    [recv > 0 ? 'down' : 'up', `应收 <b>￥${money(recv)}</b>`],
-    [pay > 0 ? 'down' : 'up', `应付 <b>￥${money(pay)}</b>`],
-    [((D.stock || {}).negative || 0) > 0 ? 'down' : 'up', `库存预警 <b>${((D.stock || {}).negative || 0) + ((D.stock || {}).low || 0)}</b> 种`],
-    ['', `待审核 <b>${O.wait_bills != null ? O.wait_bills : 0}</b> 张`],
-    ['up', '本页只读 · 数字实时取自 ERP 官方统计接口'],
-  ];
-  const one = items.map(([c, x]) => `<span class="marquee-item ${c}"><span class="dot"></span>${x}</span>`).join('');
-  $('#marqueeTrack').innerHTML = one + one;   // 两份拼接实现无缝滚动
-  $('#marquee').hidden = false;
+  v8RevealKPI();
 }
 
 function kpi(cls, label, val, subTxt) {
@@ -341,7 +322,6 @@ function kpi(cls, label, val, subTxt) {
 
 /* ---------- 加载骨架屏（首次进入/刷新时先铺占位） ---------- */
 function renderSkeletons() {
-  $('#marquee').hidden = true;
   $('#kpiRow').innerHTML = ['b', 'g', 'b', 'o'].map(c => `
     <div class="kpi skeleton-card ${c}">
       <div class="lbl skel" style="width:52%;height:11px"></div>
@@ -798,13 +778,20 @@ async function load() {
   if (!D) renderSkeletons();     // 首次进入铺骨架；刷新时保留旧数据（避免闪空）
   try {
     const d = await api('/api/dashboard');
-    if (!d.ok) { toast(d.message || '加载失败', 'bad'); return; }
+    if (!d.ok) { throw new Error(d.message || '加载失败'); }
     D = d;
     $('#updAt').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
     renderAll();
   } catch (e) {
     toast(e.message, 'bad');
-    if (!D) $('#trendBox').innerHTML = `<div class="empty"><div class="e-ico">📡</div><div class="e-t">看板没连上</div><div class="e-d">${esc(e.message)}</div><div class="e-act"><button class="btn btn-primary" onclick="load()">重试</button></div></div>`;
+    if (!D) {
+      // 首次加载失败：清掉所有骨架屏，给统一的错误卡 + 重试（原来只填 trendBox，其余骨架永远挂着）
+      document.querySelectorAll('.skel, .skel-line, [class*="skel"]').forEach(el => { el.outerHTML = ''; });
+      const card = `<div class="empty"><div class="e-ico">📡</div><div class="e-t">看板没连上</div><div class="e-d">${esc(e.message)}</div><div class="e-act"><button class="btn btn-primary" onclick="load()">重试</button></div></div>`;
+      ['#kpi', '#fund', '#goods', '#stock', '#party', '#trendBox'].forEach(sel => {
+        const el = $(sel); if (el) el.innerHTML = card;
+      });
+    }
   } finally {
     btn.disabled = false; btn.textContent = '↻ 刷新';
   }
@@ -1069,6 +1056,7 @@ $('#procDraftBtn').onclick = async () => {
       toast('有 ' + r.skipped.length + ' 种商品缺供应商记录，未进草稿：' + r.skipped.map(x => x.name).join('、'), 'warn');
     }
     await loadMaster();
+    if (window.ensurePreview) await window.ensurePreview();
     showMultiPreview(r.bills, {
       source: 'procurement', rawText: 'AI 采购建议（确定性算法）',
       onClose: updated => {

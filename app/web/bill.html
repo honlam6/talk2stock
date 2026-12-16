@@ -30,7 +30,7 @@
           </div>
 
           <div class="say-row">
-            <textarea id="text" rows="4"
+            <textarea id="text" aria-label="业务描述" rows="4"
               placeholder="例如：向佛山广塑原膜材料有限公司采购 BOPP 透明印刷膜 25μm 10卷 单价320元；卖给顺德美的配套包装厂 PE 机用拉伸缠绕膜 20μm 2托 单价1760元&#10;多笔业务用「；」分隔，一次出多张单（⌘/Ctrl+Enter 快速解析）"></textarea>
             <button class="mic-btn" id="micBtn" title="语音输入（再点一次结束）" style="display:none">🎤</button>
             <button class="cam-btn" id="camBtn" title="拍照 / 截图识别单据（可配一句补充说明）">📷</button>
@@ -73,7 +73,7 @@
           <h2><span class="bar"></span>单据明细</h2>
 
           <div class="field">
-            <label id="partyLabel">供应商</label>
+            <label id="partyLabel" for="party">供应商</label>
             <div class="ac-wrap">
               <input id="party" type="text" placeholder="输入名称，没有的会自动新建" autocomplete="off">
             </div>
@@ -112,11 +112,11 @@
             <summary>更多选项（仓库 / 日期 / 账户 / 备注 / 实付）</summary>
             <div class="fold-body">
               <div class="grid">
-                <div class="field"><label>仓库</label><select id="depot"></select></div>
-                <div class="field"><label>单据日期</label><input id="operDate" type="date"></div>
-                <div class="field"><label>结算账户</label><select id="account"></select></div>
+                <div class="field"><label for="depot">仓库</label><select id="depot"></select></div>
+                <div class="field"><label for="operDate">单据日期</label><input id="operDate" type="date"></div>
+                <div class="field"><label for="account">结算账户</label><select id="account"></select></div>
                 <div class="field">
-                  <label id="payLabel">付款方式</label>
+                  <label id="payLabel" for="payType">付款方式</label>
                   <select id="payType">
                     <option value="现付">现付</option>
                     <option value="预付款">预付款</option>
@@ -124,11 +124,11 @@
                   </select>
                 </div>
                 <div class="field">
-                  <label>本次实付金额</label>
+                  <label for="payAmount">本次实付金额</label>
                   <input id="payAmount" type="number" step="0.01" placeholder="留空 = 全款结清">
                   <div class="hint">填了且小于合计，差额自动记为欠款</div>
                 </div>
-                <div class="field"><label>备注</label><input id="remark" type="text" placeholder="选填"></div>
+                <div class="field"><label for="remark">备注</label><input id="remark" type="text" placeholder="选填"></div>
               </div>
             </div>
           </details>
@@ -205,6 +205,8 @@
 </div>
 
 <script src="/common.js"></script>
+<script src="/motion.js" defer></script>
+<script src="/preview.js"></script>
 <script>
 shell('/new');
 
@@ -791,13 +793,12 @@ async function doParse() {
 
 // ---------- 最近录单 ----------
 function fieldZh(f) {
-  return String(f || '')
-    .replace(/^items\[(\d+)\]\.name$/, (m, i) => `第${+i + 1}行商品名`)
-    .replace(/^items\[(\d+)\]\.qty$/, (m, i) => `第${+i + 1}行数量`)
-    .replace(/^items\[(\d+)\]\.unit$/, (m, i) => `第${+i + 1}行单位`)
-    .replace(/^items\[(\d+)\]\.price$/, (m, i) => `第${+i + 1}行单价`)
-    .replace(/^pay_amount$/, '实付金额')
-    .replace(/^items\.length$/, '明细行数');
+  const raw = String(f || '');
+  const map = { biz: '业务类型', party: '往来单位', depot: '仓库', oper_time: '日期', remark: '备注', pay_amount: '实付金额', 'items.length': '明细行数' };
+  if (map[raw]) return map[raw];
+  const mi = raw.match(/^items\[(\d+)\]\.(name|qty|unit|price)$/);
+  if (mi) return `第${+mi[1] + 1}行` + ({ name: '商品名', qty: '数量', unit: '单位', price: '单价' }[mi[2]]);
+  return raw ? '其他字段（' + raw.slice(0, 24) + '）' : '其他字段';
 }
 
 async function loadHistory() {
@@ -814,7 +815,7 @@ async function loadHistory() {
         </div>
         <div class="hist-sub" ${h.raw_text ? `title="原话：${esc(h.raw_text)}"` : ''}>
           ${h.raw_text ? `「${esc(h.raw_text)}」 · ` : ''}${esc(h.ts || '')}${(h.changed && h.changed.length)
-            ? ` · 确认时改过：${h.changed.map(fieldZh).join('、')}` : ''}
+            ? ` · 确认时改过：${esc(h.changed.map(fieldZh).join('、'))}` : ''}
         </div>
       </div>`).join('') : '<div class="empty"><div class="e-ico">🧾</div><div class="e-t">还没有录过单</div><div class="e-d">说一句话，或切到表单逐字段录入。</div></div>';
     $('#recentCard').style.display = '';
@@ -911,11 +912,11 @@ function checkParty() {
 // ---------- 明细表 ----------
 function rowHTML() {
   return `<tr>
-    <td><div class="ac-wrap"><input class="c-name" type="text" placeholder="商品名称" autocomplete="off"></div></td>
-    <td><input class="c-qty num" type="number" step="any" placeholder="0"></td>
-    <td><input class="c-unit" type="text" placeholder="个"></td>
-    <td><input class="c-price num" type="number" step="any" placeholder="0.00"></td>
-    <td><input class="c-amt num" readonly tabindex="-1"></td>
+    <td><div class="ac-wrap"><input class="c-name" type="text" placeholder="商品名称" aria-label="商品名称" autocomplete="off"></div></td>
+    <td><input class="c-qty num" type="number" step="any" placeholder="0" aria-label="数量"></td>
+    <td><input class="c-unit" type="text" placeholder="个" aria-label="单位"></td>
+    <td><input class="c-price num" type="number" step="any" placeholder="0.00" aria-label="单价"></td>
+    <td><input class="c-amt num" readonly tabindex="-1" aria-label="金额"></td>
     <td><button class="xdel" title="删除该行">×</button></td>
   </tr>`;
 }
@@ -1310,7 +1311,7 @@ function renderRows(result) {
       : r.preview && (r.preview.warnings || []).length ? `<span class="row-warn">注意</span>`
       : '<span class="row-ok">就绪</span>';
     return `<tr>
-      <td><input type="checkbox" class="imp-chk" data-row="${r.row_no}" ${(!r.problems.length && r.state !== 'committed') ? 'checked' : ''} ${(!r.token && !r.problems.length) ? '' : (r.problems.length ? 'disabled' : (r.state === 'committed' ? 'disabled' : ''))}></td>
+      <td><input type="checkbox" class="imp-chk" aria-label="选择第 ${r.row_no} 行" data-row="${r.row_no}" ${(!r.problems.length && r.state !== 'committed') ? 'checked' : ''} ${(!r.token && !r.problems.length) ? '' : (r.problems.length ? 'disabled' : (r.state === 'committed' ? 'disabled' : ''))}></td>
       <td>${r.row_no}</td><td>${stat}</td>
       <td>${esc((BIZ[d.biz] || {}).label || d.biz || '—')}</td>
       <td>${esc(d.party || '—')}</td>

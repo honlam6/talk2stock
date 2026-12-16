@@ -16,7 +16,6 @@ import math
 import os
 import re
 import threading
-import time
 
 from . import config as cfgmod
 

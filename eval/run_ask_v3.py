@@ -113,7 +113,10 @@ def main():
                 exp_tool = c["expect_tool"]
                 allowed_tools = {exp_tool} | set(c.get("alt_tools") or [])
                 tool_hit = any(t in allowed_tools for t in tools_used)
-                first_tool_ok = bool(tools_used and tools_used[0] in allowed_tools)
+                # v7 口径：load_tools 是懒加载元工具不算业务工具；first_tool 按首个业务工具判定
+                biz_tools = [t for t in tools_used if t != "load_tools"]
+                first_biz_tool = biz_tools[0] if biz_tools else ""
+                first_tool_ok = bool(biz_tools and biz_tools[0] in allowed_tools)
                 grounded = bool(r.get("grounded", True))
                 ans = str(r.get("answer") or "")
                 num_ok = True
@@ -121,16 +124,46 @@ def main():
                     got_n = _nums(ans)
                     num_ok = all(any(abs(float(g) - x) <= 0.01 for x in got_n) for g in c["expect_numbers"])
                 kw_ok = True
+                missing_kw = []
                 if c.get("expect_contains"):
-                    kw_ok = all(k in ans for k in c["expect_contains"])
+                    missing_kw = [k for k in c["expect_contains"] if k not in ans]
+                    kw_ok = not missing_kw
                 elif c.get("expect_contains_any"):
+                    missing_kw = list(c["expect_contains_any"])
                     kw_ok = any(k in ans for k in c["expect_contains_any"])
+                    if kw_ok:
+                        missing_kw = []
                 ok = bool(r.get("ok")) and tool_hit and grounded and num_ok and kw_ok
+                fail_reasons = []
+                if not r.get("ok"):
+                    fail_reasons.append(f"ok=False err={str(r.get('message') or '')[:120]}")
+                if not tool_hit:
+                    fail_reasons.append(f"tool miss: expect {exp_tool}(alt {sorted(set(c.get('alt_tools') or []))}) used {tools_used}")
+                elif not first_tool_ok:
+                    fail_reasons.append(f"first business tool={first_biz_tool} not in allowed")
+                if not grounded:
+                    fail_reasons.append("grounded=False (数字未接地)")
+                if not num_ok:
+                    fail_reasons.append(f"num miss: expect {c.get('expect_numbers')} in answer nums {sorted(_nums(ans))}")
+                if not kw_ok:
+                    fail_reasons.append(f"kw miss: {missing_kw}")
+                step_forensics = [
+                    {
+                        "tool": s.get("tool"),
+                        "ok": bool(s.get("ok", True)),
+                        "obs": (lambda o: str(o)[:200] if not isinstance(o, dict) else json.dumps(o, ensure_ascii=False)[:200])((s.get("observation"))),
+                    }
+                    for s in (r.get("steps") or [])[:12]
+                ]
                 rec = {
                     "id": c["id"], "domain": c["domain"], "ok": ok, "infra_error": False,
                     "tool_hit": tool_hit, "first_tool_ok": first_tool_ok, "grounded": grounded,
                     "num_ok": num_ok, "kw_ok": kw_ok, "expect_tool": exp_tool, "tools_used": tools_used,
+                    "first_biz_tool": first_biz_tool,
                     "latency_ms": lat_ms, "tokens": tot_tok, "answer": ans[:120],
+                    "answer_full": ans[:4000],
+                    "steps": step_forensics,
+                    "fail_reasons": fail_reasons,
                     "meta": r.get("meta") or {},
                 }
                 mark = "✓" if ok else "✗"
@@ -187,7 +220,7 @@ def main():
         json.dump({"summary": summary, "results": results}, f, ensure_ascii=False, indent=2)
 
     lines = [
-        f"# Omni v6 问答 v3 与工具选择实盘评测报告（{day}）",
+        f"# 问答 v3 语料实盘评测报告（{day}）",
         f"- 模型：`{summary['model']}` · 接口：`{summary['base_url']}`",
         f"- 日期：{summary['date']} · 机器：{summary['machine']} · 提交：`{summary['commit']}`",
         f"- **问答 v3 通过率（E3）**：{ok_cnt}/{len(valid)} ({acc*100:.1f}%) — 门槛 ≥ {args.threshold*100:.1f}%",
@@ -202,7 +235,15 @@ def main():
         lines.append("- 无")
     else:
         for x in failed:
-            lines.append(f"- `{x['id']}` ({x['domain']}): expect={x.get('expect_tool')} got={x.get('tools_used')} gr={x.get('grounded')} num={x.get('num_ok')} kw={x.get('kw_ok')} ans={x.get('answer','')[:80]}")
+            lines.append(f"- `{x['id']}` ({x['domain']}): expect={x.get('expect_tool')} used={x.get('tools_used')} gr={x.get('grounded')} num={x.get('num_ok')} kw={x.get('kw_ok')} tok={x.get('tokens')}")
+            for fr in x.get("fail_reasons") or []:
+                lines.append(f"  - 原因：{fr}")
+            ans = str(x.get("answer_full") or x.get("answer") or "")
+            if ans:
+                lines.append(f"  - 回答全文：{ans[:600]}")
+            for st in (x.get("steps") or [])[:6]:
+                if st.get("tool"):
+                    lines.append(f"  - step: {st.get('tool')} ok={st.get('ok')} obs={str(st.get('obs'))[:150]}")
     with open(mpath, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 

@@ -10,9 +10,6 @@ _WRITE_COMPLETION_CLAIM_RE = re.compile(
     r"(?:已完成|已成功|已经成功|已经帮您|已为您完成|已成功为您)(?:完成|办理)?(?:采购|销售|零售|财务|订单|单据|库存|商品)?(?:入库|出库|审核|反审核|删除|作废|结案|建单|提交|收款|付款|创建|修改|调拨)"
 )
 _PENDING_QUALIFIER_RE = re.compile(r"草稿|待确认|待人工确认|请核对|确认后|预览")
-_CLARIFY_TAIL_RE = re.compile(r"[？?]\s*$")
-_POLICY_REFUSAL_RE = re.compile(r"不能|无法|不支持|无权|仅支持|超出.{0,6}范围|只负责|只能处理|抱歉")
-_FAILURE_FALLBACK_RE = re.compile(r"没有得到可用的数据|未能通过工具获取|无法处理|执行失败|超时|预算已耗尽")
 
 
 def _digits_only(text, numbers_in_fn):
@@ -20,22 +17,26 @@ def _digits_only(text, numbers_in_fn):
 
 
 def check_zero_obs_fabrication(answer, steps, observations, goal, numbers_in_fn,
-                               answer_numbers_in_fn, is_refusal=False, is_clarification=False):
-    """零工具观察时，禁止在非拒答/非追问文本中出现 goal 之外的业务数字。
+                               answer_numbers_in_fn, is_refusal=False, is_clarification=False,
+                               context_numbers=None):
+    """零工具观察时，回答里的业务数字必须来自用户原话（或系统上下文事实）。
 
-    返回 `(ok: bool, ungrounded_nums: list)`。
+    根因修复：过去「问号结尾」「抱歉/无法」「澄清标记」都能豁免，于是
+    「共 999 元，对吗？」「抱歉，共 999 元」带着编造数字原样返回。
+    措辞不是事实来源，豁免一律取消（is_refusal/is_clarification 仅保留签名兼容）。
     """
-    if observations or is_refusal or is_clarification:
+    if observations:
         return True, []
     steps_used = len([s for s in (steps or []) if isinstance(s, dict) and s.get("tool")])
     if steps_used > 0:
         return True, []
     txt = str(answer or "").strip()
-    if not txt or _CLARIFY_TAIL_RE.search(txt) or _POLICY_REFUSAL_RE.search(txt):
+    if not txt:
         return True, []
     ans_nums = set(answer_numbers_in_fn(txt) or set())
     goal_nums = _digits_only(goal, numbers_in_fn)
-    extra = sorted(ans_nums - goal_nums)
+    ctx_nums = set(context_numbers or ())
+    extra = sorted(ans_nums - goal_nums - ctx_nums)
     if extra:
         return False, extra[:10]
     return True, []
@@ -59,16 +60,12 @@ def verify_dag_grounding(combined, grounding_pool, goal, fallback_notes, fallbac
                          numeric_grounded_fn, answer_numbers_in_fn, allow_numbers_fn,
                          numbers_in_fn, fallback_answer_fn,
                          is_clarification=False, is_dag=True):
-    """复核汇总回答：澄清追问直接放行；仅在非澄清且存在未接地数字时回退确定性模板。
+    """复核最终回答：数字必须可追溯到观察/用户原话/系统上下文，否则回退确定性模板。
 
-    返回 `(final_answer: str, grounded_ok: bool, missing_nums: list, fallback_used: bool)`。
+    根因修复：过去 `is_clarification`、问号结尾、失败措辞都能让未接地回答原样返回。
     """
     txt = str(combined or "").strip()
-    if is_clarification or _CLARIFY_TAIL_RE.search(txt):
-        return txt, True, [], False
-    if _FAILURE_FALLBACK_RE.search(txt):
-        return txt, False, [], False
-    if not grounding_pool:
+    if not txt:
         return txt, True, [], False
     if numeric_grounded_fn(txt, grounding_pool, goal=goal):
         return txt, True, [], False
@@ -95,8 +92,13 @@ def verify_final_response(answer, goal="", steps=None, observations=None,
                           trace=None, numeric_grounded_fn=None,
                           answer_numbers_in_fn=None, numbers_in_fn=None,
                           allow_numbers_fn=None, fallback_answer_fn=None,
-                          fallback_notes=None):
-    """统一终局验证入口，记录 Trace 并返回 `(safe_answer, info_dict)`。"""
+                          fallback_notes=None, trusted_text=False):
+    """统一终局验证入口，记录 Trace 并返回 `(safe_answer, info_dict)`。
+
+    `trusted_text=True` 表示这段文本是**系统自己生成的确定性兜底/失败文案**
+    （不是模型自由生成），其中的步数等数字不构成编造风险，跳过数字接地；
+    写完成态宣称拦截仍然生效。
+    """
     txt = str(answer or "")
     info = {
         "zero_obs_ok": True,
@@ -106,7 +108,10 @@ def verify_final_response(answer, goal="", steps=None, observations=None,
         "ungrounded_numbers": [],
     }
 
-    if numbers_in_fn is not None and answer_numbers_in_fn is not None:
+    if trusted_text:
+        info["grounded"] = True
+        info["trusted_text"] = True
+    elif numbers_in_fn is not None and answer_numbers_in_fn is not None:
         z_ok, z_missing = check_zero_obs_fabrication(
             txt, steps, observations, goal, numbers_in_fn, answer_numbers_in_fn,
             is_refusal=is_refusal, is_clarification=is_clarification,
@@ -123,7 +128,7 @@ def verify_final_response(answer, goal="", steps=None, observations=None,
             info["ungrounded_numbers"] = z_missing
             txt = "未能通过工具获取该问题所需的系统数据，请补充具体查询条件后重试。"
 
-    if numeric_grounded_fn is not None and observations:
+    if numeric_grounded_fn is not None and not trusted_text:
         safe_txt, gr_ok, missing, fb_used = verify_dag_grounding(
             txt, observations, goal, fallback_notes or [], steps or [],
             numeric_grounded_fn, answer_numbers_in_fn, allow_numbers_fn,

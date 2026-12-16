@@ -18,6 +18,7 @@ from .. import config as cfgmod
 from .. import contracts as contractsmod
 from .. import perms as permsmod
 from .. import retrieve as rmod
+from ..toolresult import enveloped, is_error_payload, to_envelope, error_envelope  # noqa: F401
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,48}$")
 _VALID_RISKS = ("L0", "L1", "L2", "L3")
@@ -30,7 +31,7 @@ class ToolContext(object):
     """一次 Agent 调用传给工具处理器的运行上下文。"""
 
     def __init__(self, erp=None, on_event=None, images=None, previous_draft=None,
-                 attachments=None, perm_ctx=None, operator=""):
+                 attachments=None, perm_ctx=None, operator="", omni_cfg=None):
         self.erp = erp
         self.on_event = on_event
         self.images = images or []
@@ -38,6 +39,8 @@ class ToolContext(object):
         self.attachments = attachments or []
         self.perm_ctx = perm_ctx
         self.operator = operator or cfgmod.current_username() or ""
+        # 挂载期与派发期必须读同一份 omni 配置（否则 write_levels 等配置门会被绕过）
+        self.omni_cfg = dict(omni_cfg) if isinstance(omni_cfg, dict) else None
 
 
 def _schema_to_hint(schema):
@@ -70,7 +73,12 @@ class ToolSpec(object):
         self.domain = str(domain)
         self.desc = str(desc)
         self.args_schema = args_schema or {"type": "object", "properties": {}}
-        self.handler = handler
+        # 单一结果信封：无论 handler 返回什么形状，都规范化成 (data, note, extra)。
+        # 根因修复：历史上 handler 有 tuple / {"error":...} / {"ok":False,...} 三种约定，
+        # 执行器只认 tuple，导致 memory/session_search 永远 DIRTY_DATA_ERROR、
+        # 权限拒绝被误报成脏数据、{"ok":False} 元组又被当成成功。
+        self.raw_handler = handler
+        self.handler = enveloped(handler)
         self.risk = str(risk).upper()
         self.permission = str(permission or "")
         self.read_only = bool(read_only)
@@ -534,7 +542,6 @@ def ensure_loaded():
         from . import report    # noqa: F401
         from . import workflow  # noqa: F401
         from . import system    # noqa: F401
-        from . import memory_skills  # noqa: F401
         _LOADED = True
     return REGISTRY
 

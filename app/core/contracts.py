@@ -17,8 +17,6 @@
 import inspect
 from dataclasses import dataclass, field, fields as _dc_fields
 
-CONTRACT_VERSION = "omni-v6.0"
-
 # --------------------------------------------------------------------------
 # 常量（与 spec/tool-and-action-contract.md §2、§7 对齐）
 # --------------------------------------------------------------------------
@@ -58,34 +56,10 @@ MERGE_STATUS_CLEAN = "no_concurrent_change"
 MERGE_STATUS_AUTO = "auto_merged_disjoint"
 MERGE_STATUS_CONFLICT = "conflict_requires_choice"
 MERGE_STATUS_OBSOLETE = "obsolete"
-MERGE_STATUSES = (
-    MERGE_STATUS_CLEAN, MERGE_STATUS_AUTO, MERGE_STATUS_CONFLICT, MERGE_STATUS_OBSOLETE,
-)
-
-# 字段来源（ADR-20 field_provenance）
-FIELD_PROVENANCE = (
-    "user_explicit",       # 用户显式给出
-    "system_default",      # 系统安全默认（SOFT_DEFAULT）
-    "resolved_master",     # 主数据解析绑定
-    "computed",            # 确定性重算
-    "history_suggestion",  # 历史参考建议（只进 suggestions，不静默写回）
-    "patched",             # 零信任补丁写入
-)
 
 # 零信任补丁必须丢弃的客户端字段（ADR-27 / R16）
 ZERO_TRUST_DROPPED_KEYS = (
     "before", "before_hash", "risk", "confirm_code", "diff", "errors", "warnings",
-)
-
-# 行级操作（K4）
-ITEM_OP_KINDS = ("add", "update", "delete")
-HEADER_OP_FIELDS_BILL = (
-    "remark", "oper_time", "pay_type", "pay_amount", "deposit", "account_id",
-    "organ_id", "depot_id", "link_number", "link_apply", "discount_money",
-)
-HEADER_OP_FIELDS_FINANCE = (
-    "remark", "bill_time", "account_id", "organ_id", "hands_person_id",
-    "discount_money", "total_price", "change_amount",
 )
 
 

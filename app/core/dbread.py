@@ -397,9 +397,9 @@ CORE_SQL_CHEATSHEET = (
     "- jsh_material(id, name, model, unit, unit_id, delete_flag)：无 ratio 列（多单位换算在 jsh_unit.ratio）\n"
     "- jsh_material_current_stock(material_id, depot_id, current_number, delete_flag)\n"
     "# 黄金 SQL 蓝本（直接套用口径，防漏 delete_flag / oper_time / 退货负向）：\n"
-    "- 期间净销售额：SELECT ROUND(SUM(CASE WHEN sub_type IN ('销售','零售') THEN ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) WHEN sub_type IN ('销售退货','零售退货') THEN -ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) ELSE 0 END),2) AS net_sell FROM jsh_depot_head WHERE delete_flag='0' AND status IN ('1','2','3') AND oper_time>='2026-11-01' AND oper_time<'2026-12-01'\n"
+    "- 期间净销售额：SELECT ROUND(SUM(CASE WHEN sub_type IN ('销售','零售') THEN ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) WHEN sub_type IN ('销售退货','零售退货') THEN -ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) ELSE 0 END),2) AS net_sell FROM jsh_depot_head WHERE delete_flag='0' AND status IN ('1','2','3') AND oper_time>=DATE_FORMAT(CURDATE(),'%Y-%m-01') AND oper_time<DATE_ADD(DATE_FORMAT(CURDATE(),'%Y-%m-01'), INTERVAL 1 MONTH)\n"
     "- 客户消费排行：SELECT s.supplier AS party, COUNT(h.id) AS cnt, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN ABS(CASE WHEN h.discount_last_money!=0 THEN h.discount_last_money ELSE h.total_price END) ELSE -ABS(CASE WHEN h.discount_last_money!=0 THEN h.discount_last_money ELSE h.total_price END) END),2) AS net_amt FROM jsh_depot_head h JOIN jsh_supplier s ON s.id=h.organ_id WHERE h.delete_flag='0' AND s.delete_flag='0' AND h.status IN ('1','2','3') AND h.sub_type IN ('销售','零售','销售退货','零售退货') GROUP BY s.id, s.supplier ORDER BY net_amt DESC LIMIT 10\n"
-    "- 商品期间销量：SELECT m.name, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN IFNULL(i.basic_number,i.oper_number) ELSE -IFNULL(i.basic_number,i.oper_number) END),2) AS net_qty FROM jsh_depot_item i JOIN jsh_depot_head h ON h.id=i.header_id JOIN jsh_material m ON m.id=i.material_id WHERE h.delete_flag='0' AND i.delete_flag='0' AND m.delete_flag='0' AND h.status IN ('1','2','3') AND h.sub_type IN ('销售','零售','销售退货','零售退货') AND h.oper_time>='2026-11-01' GROUP BY m.id, m.name ORDER BY net_qty DESC LIMIT 20"
+    "- 商品期间销量：SELECT m.name, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN IFNULL(i.basic_number,i.oper_number) ELSE -IFNULL(i.basic_number,i.oper_number) END),2) AS net_qty FROM jsh_depot_item i JOIN jsh_depot_head h ON h.id=i.header_id JOIN jsh_material m ON m.id=i.material_id WHERE h.delete_flag='0' AND i.delete_flag='0' AND m.delete_flag='0' AND h.status IN ('1','2','3') AND h.sub_type IN ('销售','零售','销售退货','零售退货') AND h.oper_time>=DATE_FORMAT(CURDATE(),'%Y-%m-01') GROUP BY m.id, m.name ORDER BY net_qty DESC LIMIT 20"
 )
 
 
@@ -476,8 +476,17 @@ def schema_brief(max_cols=18):
 
 
 def db_schema(args):
-    """agent 工具：看某张表的完整字段 + 低基数字段真实取值采样。"""
+    """agent 工具：看某张表的完整字段 + 低基数字段真实取值采样。
+
+    不传 table 时返回「SQL 速查 + 全部业务表清单」——把参考材料改成按需获取，
+    不再每轮无条件注入（省 ~740 tok/次）。
+    """
     table = str(args.get("table") or "").strip()
+    if not table:
+        return ({"cheatsheet": CORE_SQL_CHEATSHEET,
+                 "tables": table_names()[:60],
+                 "hint": "先看 cheatsheet 的口径与表名，再写单条 SELECT；需要某表字段时再带 table 参数"},
+                "已返回 SQL 速查与业务表清单。")
     if not re.fullmatch(r"[A-Za-z0-9_]+", table):
         return {"error": "表名非法（只允许字母数字下划线）"}, None
     try:

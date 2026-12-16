@@ -3,7 +3,7 @@
 from .. import ask as askmod
 from .. import dbread as dbmod
 from .. import retrieve as rmod
-from . import aggregate_denied, clamp_rest_args, register_tool, scoped
+from . import aggregate_denied, clamp_rest_args, register_tool
 
 
 def _obj_schema(props=None, required=None):

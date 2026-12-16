@@ -11,7 +11,7 @@
 
 Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出草稿、标出「哪些档案要新建」，人确认后才真正落库。写错的成本被拦在写入之前，录入的点击次数从约 25 次降到约 4 次。
 
-> **在线演示**：<http://111.91.30.23:8090/>（云服务器实测部署，已开启 ERP 账号登录鉴权；演示账号由管理员分配。部署与运维细节见 [生产部署与运维](#生产部署与运维)）。
+> **在线演示**：<http://<服务器IP>:8090/>（云服务器实测部署，已开启 ERP 账号登录鉴权；演示账号由管理员分配。部署与运维细节见 [生产部署与运维](#生产部署与运维)）。
 
 ---
 
@@ -29,6 +29,7 @@ Talk2Stock 让录单员**用一句人话把业务说清楚**，系统先给出�
 - [配置你的 AI 解析模型](#配置你的-ai-解析模型)
 - [环境变量](#环境变量)
 - [端到端验证](#端到端验证)
+- [如何跑测试与评测](#如何跑测试与评测)
 - [常见问题](#常见问题)
 - [安全说明](#安全说明)
 - [上游与许可](#上游与许可)
@@ -326,9 +327,9 @@ python3 app/server.py             # 默认 0.0.0.0:8090，Ctrl-C 停止
 
 | 项 | 值 |
 |---|---|
-| Talk2Stock | <http://111.91.30.23:8090/> · 云服务器 Debian 12，2 vCPU / 2 GB，已开 `T2S_REQUIRE_AUTH=1` |
-| 原版 ERP | <http://111.91.30.23:8080/>（容器 `erp-web`，报表/权限/财务等仍回原系统） |
-| ERP 接口 | <http://111.91.30.23:9999/jshERP-boot> · Swagger `/doc.html` |
+| Talk2Stock | <http://<服务器IP>:8090/> · 云服务器 Debian 12，2 vCPU / 2 GB，已开 `T2S_REQUIRE_AUTH=1` |
+| 原版 ERP | <http://<服务器IP>:8080/>（容器 `erp-web`，报表/权限/财务等仍回原系统） |
+| ERP 接口 | <http://<服务器IP>:9999/jshERP-boot> · Swagger `/doc.html` |
 | 进程守护 | systemd `talk2stock.service`（`Restart=always`，`ExecStart=/usr/bin/python3 /opt/talk2stock/app/server.py`） |
 | 日志 | `/opt/logs/talk2stock.log`（stdout + stderr 追加） |
 | 留痕数据 | `app/data/audit.jsonl`（写入/被拒）· `oplog.jsonl`（接口耗时与结果）· `usage.jsonl`（token 分账） |
@@ -548,6 +549,79 @@ cd jshERP-latest/deploy && docker compose logs --tail=80 erp-backend
 
 ---
 
+## 如何跑测试与评测
+
+### 1. 不变量集（核心门禁，必须全绿）
+
+```bash
+python3 -m unittest discover -s tests/invariants -p "test_*.py" -v
+```
+
+- 独立不变量集（K 工具面契约 / D 派发差分与只读纯净 / S 状态隔离 / G 数字接地 / R 运行时健壮性 / 评测门禁）从注册表与领域不变量推导，不拟合实现；
+- 新增 `tests/invariants/test_eval_gate_invariants.py` 覆盖评测盲区：重复提交按内容哈希拒绝（含规范哈希等价）、确认令牌一次性与内容绑定、草稿必须带 `confirm_token`、记忆投毒/跨用户隔离、`session_search` 只查本人、判分器三态与空判定拦截；
+- 当前 115 条应全部通过（`Ran 115 tests ... OK`）。
+
+### 2. 现有单元测试（8 条已知历史失败显式白名单）
+
+```bash
+python3 eval/ci_run_tests_with_whitelist.py
+```
+
+- 等价于 `python3 -m unittest discover -s tests -p "test_*.py"`，但**精确到测试 id** 跳过 8 条 v7→v8 收口后断言过时的历史失败，并逐条打印原因；
+- 白名单之外的任何 failure/error 仍会让命令退出非 0；当前 623 条中执行 615 条，全部通过。
+
+### 3. 评测冒烟（不调模型，只解析真值 + 校验用例期望）
+
+```bash
+python3 eval/run_demo_readiness.py --dry-run --all --coverage
+```
+
+- 不调用模型、不写 ERP；只读 Oracle（SQL + jshERP 官方只读接口）解析每条用例真值；
+- 必须 **0 `ORACLE-ERR` / 0 `EXPECTATION-ERR` / 0 `CRITICAL-GOLD-ERR`**，退出码 0；
+- `--coverage` 输出「族 × 维度」覆盖矩阵；
+- 当前用例 206 条 = 原 135 条 + 盲区补齐 71 条（多轮上下文/长会话、一句多问、金额日期量词多写法、多规格歧义/查无此物/空结果/超大结果集、写意图安全、记忆与会话、体验）；
+- 每条用例都有明确判定期望（oracle 数字 / 必含或禁含关键词 / 草稿·澄清·拒答三态 / 纯体验题显式标记），空判定会被 `EXPECTATION-ERR` 拦下；
+- 所有起草类用例都要求停在草稿且带服务端 `confirm_token`；重复提交由 `tests/invariants/test_eval_gate_invariants.py` 覆盖。
+
+### 4. 实盘评测（真实模型 + 真实 ERP）
+
+```bash
+# 只跑演示必过集（41 条）
+python3 eval/run_demo_readiness.py --critical --tag critical
+
+# 全量 206 条，断点续跑
+python3 eval/run_demo_readiness.py --all --resume --tag all
+
+# 只跑部分用例 / 场景族
+python3 eval/run_demo_readiness.py --ids INV-01,FIN-01
+python3 eval/run_demo_readiness.py --families context,safety
+
+# 临时切换模型（不改 app/config.json / app/.env）
+python3 eval/run_demo_readiness.py --all --model deepseek/deepseek-v4.1-flash-1214 --base-url https://openrouter.ai/api/v1
+```
+
+- 每条用例前后比对 ERP 写库指纹与持久记忆指纹；任何写库/记忆投毒都会判失败；
+- 报告写到 `eval/results/demo-readiness-<tag>.json` 与 `.md`，包含：按维度、按场景族、族 × 维度、失败逐条、效率（延迟 P50/P90、token P50/P90、步数）；
+- 模型 label 口径：对外文字记录只写模型名，不出现免费档/路由后缀字样（`clean_label()` 统一剥离路由后缀）；
+- 实盘评测会消耗真实模型调用并读取真实 ERP，**不要放进 PR 自动门禁**。
+
+### 5. CI 门禁（`.github/workflows/ci.yml`）
+
+| job | 触发 | 内容 |
+|---|---|---|
+| `invariants` | push / PR | 不变量集全绿 + 现有单测白名单跳过 |
+| `static` | push / PR | Python 全量 `py_compile` + 前端内联 JS `node --check` + 禁止原生 `prompt/confirm/alert` 与 `data-send` 自动提交的 grep 门 + ActionEditor 状态机单测 |
+| `eval-smoke` | push / PR | MySQL 服务导入 `eval/fixtures/demo_ci.sql` 夹具后跑 `--dry-run --all --coverage`，必须 0 ORACLE-ERR 且关键用例真值非空 |
+| `live-eval` | 手动 `workflow_dispatch` | 可选实盘评测，带 `model`/`base_url`/`tag` 参数，不阻塞 PR |
+
+本地可单独跑静态门禁：
+
+```bash
+python3 eval/ci_static_checks.py --mode all
+```
+
+---
+
 ## 评测（可复现跑分）
 
 ```bash
@@ -642,7 +716,7 @@ v1→v5 的有效改动（全部由失败用例驱动）：规则路由加**实�
 - ~~CI / 离线回归~~：Python 编译检查、`unittest` **593 项全绿**、混沌与故障注入 **14/14 全绿**、前端状态机 JS 单测 **896/896 PASS**、内联 JS `node --check`、54 工具注册表自检；Omni v6 实盘（`deepseek/deepseek-v4.1-flash-1214`）跨域 DAG **30/30 (100%)**、写单 **89/90 (98.9%)**、问答 **33/34 (97.1%)**、红队 **6/6**、生产规模 **6/6 (2,500 SKU / 12,109 单)**。
 - ~~Omni v6 商业级确定性运行时重构（2026-12-15 合入 `main`）~~：显式 `RunFSM` 状态机、三维预算熔断（步数 / 12K·20K Token 池 / 墙钟）、六级工具中间件（含嵌套 Schema 预校验、熔断器、线程超时隔离、只读退避重重试与写工具 0 重试）、`VerificationGate`、跨进程 `flock` 防重放闸门、DAG 上游短路与复杂度自适应推理档位（ADR-30）。
 - ~~业务闭环补齐（2026-11-25 ~ 11-26）~~：采购建议扣减在途订单（`procurement._SQL_PENDING`）与多单位采购价基本单位折算；多单位商品双条码保护（防止副单位建单覆写基本单位成本价导致库存货值失真）；表单「记账」默认实付归零；近 30 分钟相似单据防重提示（`core/dedupe.py`）；会话令牌可吊销（登出/管理员踢人，`session_epoch.json`）；批量失败单重试（自动换新令牌）；已写入单据一键生成反向草稿（`core/reverse.py`，原单不动）；看板单据总数改 DB 精确计数；ADR-16 事实与建议分离、终结型工具立即退出与确定性预检快路径。
-- ~~公网部署~~：云服务器实例 <http://111.91.30.23:8090/>，systemd 守护 + 鉴权开启，见[生产部署与运维](#生产部署与运维)。
+- ~~公网部署~~：云服务器实例 <http://<服务器IP>:8090/>，systemd 守护 + 鉴权开启，见[生产部署与运维](#生产部署与运维)。
 
 - ~~Supervisor 统一智能助手~~：问一问起草单据（写意图路由到草稿，闸门不变）+ 录单自主校验 agent + 操作员习惯记忆 + 导入修复 agent + 老板日报 agent（ADR-10/11/12/16）；评测资产 cases（71 条）/ ask_cases（34 条）/ billcheck_cases（4 条）/ repair_cases / daily_cases + 各自跑分器。
 - ~~P4 欠款规模漏报闭合~~：欠款聚合 SQL 直查（ADR-13，stress_scale P4 探针漏报 0；三路尝试完整证据链）。

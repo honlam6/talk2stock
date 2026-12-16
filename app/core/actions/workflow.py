@@ -17,11 +17,6 @@ def _fetch_target(target_type, number, erp):
     return res.get("head") if res.get("status") == "ok" else None
 
 
-def _not_found_msg(target_type, number, erp):
-    res = resolve_bill_target(target_type, number, erp=erp)
-    return res.get("message") or f"未找到单据 {number}"
-
-
 def _before_snapshot(head):
     return bill_before_snapshot(head)
 
@@ -32,13 +27,18 @@ def resolve_audit_action(payload, erp=None):
     target_type = "financial" if str(p.get("target_type") or "bill") == "financial" else "bill"
     numbers = normalize_id_list(p.get("numbers") if p.get("numbers") is not None else p.get("number"))
     raw_ids = normalize_id_list(p.get("ids") if p.get("ids") is not None else p.get("id"))
-    to_status = str(p.get("to_status") or "1").strip()
-    reason = str(p.get("reason") or ("审核单据" if to_status == "1" else "反审核单据")).strip()
+    raw_status = p.get("to_status")
+    # 根因修复：过去 `str(p.get("to_status") or "1")` 会把整数 0（反审核）当成缺失，
+    # 静默变成 "1"（审核）——写语义反转。缺失/非法一律 fail-closed。
+    to_status = "" if raw_status is None or isinstance(raw_status, bool) else str(raw_status).strip()
+    reason = str(p.get("reason") or "").strip()
     kind_prefix = "finance" if target_type == "financial" else "bill"
     kind = f"{kind_prefix}.audit" if to_status == "1" else f"{kind_prefix}.unaudit"
     if to_status not in ("0", "1"):
-        return make_action_draft(kind, "workflow", "L2", "单据审核状态流转", p, reason=reason,
-                                 errors=[f"非法目标状态 {to_status}，仅支持 '1'（审核）或 '0'（反审核）"])
+        return make_action_draft(
+            "bill.audit", "workflow", "L2", "单据审核状态流转", p, reason=reason,
+            errors=["请指定 to_status：'1'=审核，'0'=反审核（当前：%r）" % (raw_status,)])
+    reason = reason or ("审核单据" if to_status == "1" else "反审核单据")
     act_label = "审核" if to_status == "1" else "反审核"
     if len(numbers) > 1:
         snaps, ids, errors = [], [], []

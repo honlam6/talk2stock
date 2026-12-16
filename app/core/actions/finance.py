@@ -15,6 +15,31 @@ FIN_LABEL = {
     "advance_in": "收预付款",
 }
 
+#: 单一事实来源：模型/用户可用的中文说法 → 底层类型码（schema 枚举也由此派生）
+FTYPE_ALIASES = {
+    "收款": "money_in", "收款单": "money_in", "收钱": "money_in",
+    "付款": "money_out", "付款单": "money_out", "付钱": "money_out",
+    "收入": "item_in", "收入单": "item_in",
+    "支出": "item_out", "支出单": "item_out", "费用": "item_out",
+    "转账": "giro", "转账单": "giro", "划转": "giro",
+    "预付": "advance_in", "收预付款": "advance_in", "预收款": "advance_in",
+}
+
+#: 暴露给模型的枚举（码 + 中文说法），schema 与校验共用
+FTYPE_ENUM = list(FIN_LABEL.keys()) + list(FTYPE_ALIASES.keys())
+
+
+def normalize_ftype(raw):
+    """归一化财务单类型；无法识别返回 None（调用方必须 fail-closed，不得默认成收款）。"""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s in FIN_LABEL:
+        return s
+    return FTYPE_ALIASES.get(s)
+
 
 def _num(v, default=0.0):
     try:
@@ -26,10 +51,14 @@ def _num(v, default=0.0):
 def resolve_finance_create(payload, erp=None):
     erp = erp or get_client()
     p = dict(payload or {})
-    ftype = str(p.get("ftype") or "money_in").strip()
-    if ftype not in FINANCIAL_TYPES:
-        return make_action_draft("finance.create", "finance", "L1", "未知财务单类型", p,
-                                 errors=[f"不支持的财务单类型：{ftype}"])
+    raw_ftype = p.get("ftype")
+    ftype = normalize_ftype(raw_ftype)
+    if ftype is None:
+        # 根因修复：过去 `or "money_in"` 会把缺失/非法类型静默变成「收款单」（写语义 fail-open）
+        return make_action_draft(
+            "finance.create", "finance", "L1", "财务单类型缺失或无法识别", p,
+            errors=["请指定财务单类型 ftype（%s）" % " / ".join(FIN_LABEL.keys())])
+    p["ftype"] = ftype
     ptype, _, party_type, _ = FINANCIAL_TYPES[ftype]
     errors, warnings = [], []
     party_name = str(p.get("party") or "").strip()
@@ -65,12 +94,33 @@ def resolve_finance_create(payload, erp=None):
     if not acc_id and ftype != "advance_in":
         acc_id = erp.default_account_id()
 
+    # 收支项目：支持按名称解析（模型/用户只会说「水电费」，不会知道 ID）
+    in_out_item_id = p.get("in_out_item_id")
+    item_name = str(p.get("in_out_item") or "").strip()
+    if not in_out_item_id and item_name:
+        try:
+            items = erp.in_out_items() or []
+        except Exception:  # noqa: BLE001
+            items = []
+        exact = [i for i in items if str(i.get("name") or "").strip() == item_name]
+        fuzzy = [i for i in items if item_name in str(i.get("name") or "")]
+        hits = exact or fuzzy
+        if len(hits) == 1:
+            in_out_item_id = hits[0].get("id")
+        elif len(hits) > 1:
+            errors.append("收支项目「%s」有多个匹配：%s，请说得更具体"
+                          % (item_name, "、".join(str(i.get("name")) for i in hits[:5])))
+        else:
+            avail = "、".join(str(i.get("name")) for i in items[:8]) or "（系统里还没有收支项目）"
+            errors.append("没有收支项目「%s」；现有：%s。可改用现有项目，或先在 ERP 里新建"
+                          % (item_name, avail))
+
     raw_rows = list(p.get("rows") or [])
     if not raw_rows and _num(p.get("amount")) > 0:
         raw_rows = [{
             "eachAmount": _num(p.get("amount")),
             "billNumber": str(p.get("source_number") or p.get("target_bill_no") or ""),
-            "inOutItemId": p.get("in_out_item_id"),
+            "inOutItemId": in_out_item_id,
             "accountId": p.get("to_account_id"),
             "remark": str(p.get("remark") or ""),
         }]

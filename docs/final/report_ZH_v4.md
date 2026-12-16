@@ -8,7 +8,7 @@
 | 项目标题 | Talk2Stock — Conversational Business Agent on a Real ERP |
 | 项目对接用户 / 赞助方 | 可信代理用户（2 名无 ERP 经验组员）＋ 公开仓库外部反馈（https://github.com/honlam6/talk2stock；GitHub issue #1、#2） |
 | 开发平台与主要框架 | AI coding：ZCode / Codex / Claude Code；运行栈：Python 3.12+ 标准库（零第三方依赖）；原生 HTML/CSS/JS；jshERP（开源 ERP）；OpenAI-compatible 模型接口 |
-| 已发布系统 | http://111.91.30.23:8090/（`/` → 302 → `/ask`；演示账号：`test3` / `cuhksz`） |
+| 已发布系统 | http://<服务器IP>:8090/（`/` → 302 → `/ask`；演示账号：`test3` / `cuhksz`） |
 | 提交日期 | 2026-12-20 |
 
 **目录**
@@ -383,7 +383,7 @@ ERP 是一台“表单机器”。它默认操作者受过训练、供应商与�
 
 ### 6.3 访问与复现
 
-- 访问地址：http://111.91.30.23:8090/ （组外可直接打开；`/` 302 到 `/ask`）。
+- 访问地址：http://<服务器IP>:8090/ （组外可直接打开；`/` 302 到 `/ask`）。
 - 登录：使用 ERP 账号（演示测试账号：`test3`，密码 `cuhksz`；管理员账号用于老板日报与配置）。
 - 本地复现：仓库根目录执行
 
@@ -408,7 +408,7 @@ cd app && python3 ../eval/defense_redteam.py              # 答辩对抗测试�
 
 ![图 A2 · 按登录用户持久化的会话历史侧栏与恢复的接地问答](assets/v3/04-sidebar.png){width=76%}
 
-- 访问：http://111.91.30.23:8090/ （需 ERP 账号登录；演示测试账号：`test3`，密码 `cuhksz`）。
+- 访问：http://<服务器IP>:8090/ （需 ERP 账号登录；演示测试账号：`test3`，密码 `cuhksz`）。
 - 架构图：`docs/final/assets/architecture.png`。
 - Agent 循环图：`docs/final/assets/agent-loop.png`。
 - UI 证据：`docs/final/assets/v3/`（`manifest.md` 记录页面、视口与截图上下文；`docs/final/assets/v2/` 保留为 2026-11-24 基线归档）。
@@ -663,4 +663,4 @@ cd app && python3 ../eval/defense_redteam.py              # 答辩对抗测试�
   - 统一 Agent 冒烟：`eval/results/unified_agent_smoke_20261125-142617.json` —— **5/5**（起草 10.24s，澄清 11.81s，全接地）。
   - 真实链路端到端验证（2026-11-25）：老板日报（7 步、5 结论、21.9s）、深度诊断（8 步、2 问题、28.8s）、表格 inspect/map/repair、多附件 `/api/ask/files`（2 张独立草稿）、写入闸门篡改拦截、真实写入 `00000000806`、nonce 重放拦截、30 分钟防重命中、反向单起草及受控 seed 回滚。
 - **发布版本双端最终验收（2026-11-26，`HEAD` `8a9f527`，`docs/本地部署验证报告.md`）**：
-  - 本地 Mac 与云服务器（`111.91.30.23:8090`）：**265/265** 单元测试（26 个模块）、**9/9** `app/selfcheck.py`、**12/12** `verify-local.sh`、**20/20** `eval/defense_redteam.py`、演示数据对账（76 单 + 4 收付款：库存货值 `20,130.80`、资金 `88,180.60`、0 负库存）、多单位条码/折算价修复，以及实机只读经营诊断截图（7 步、7 工具、34.3s，`2026-12-01`）。
+  - 本地 Mac 与云服务器（`<服务器IP>:8090`）：**265/265** 单元测试（26 个模块）、**9/9** `app/selfcheck.py`、**12/12** `verify-local.sh`、**20/20** `eval/defense_redteam.py`、演示数据对账（76 单 + 4 收付款：库存货值 `20,130.80`、资金 `88,180.60`、0 负库存）、多单位条码/折算价修复，以及实机只读经营诊断截图（7 步、7 工具、34.3s，`2026-12-01`）。

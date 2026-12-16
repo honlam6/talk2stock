@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """财务域只读工具（财务单查询、客户/供应商对账单、待核销欠款单）。"""
+from ..actions.finance import FTYPE_ENUM as _FTYPE_ENUM  # 单一事实来源
 from .. import dbread as dbmod
 from .. import ledger as ledgermod
 from .. import perms as permsmod
@@ -191,14 +192,16 @@ def _unpaid_bills(args, ctx):
     args_schema={
         "type": "object",
         "properties": {
-            "ftype": {"type": "string", "description": "money_in|money_out|item_in|item_out|giro|advance_in"},
+            "ftype": {"type": "string", "enum": _FTYPE_ENUM,
+                      "description": "收款=money_in 付款=money_out 收入=item_in 支出=item_out 转账=giro 预付=advance_in"},
             "party": {"type": "string", "description": "客户/供应商/会员名称（转账可空）"},
             "account": {"type": "string", "description": "主结算账户名称"},
             "amount": {"type": "number", "description": "金额（正数）"},
             "target_bill_no": {"type": "string", "description": "核销关联的出入库单号，可空"},
             "source_number": {"type": "string", "description": "核销源单号（与 target_bill_no 等价），校验不超过未结金额"},
             "to_account_id": {"type": "integer", "description": "转账/收预付款的转入账户ID"},
-            "in_out_item_id": {"type": "integer", "description": "收支项目ID"},
+            "in_out_item_id": {"type": "integer", "description": "收支项目ID（与 in_out_item 二选一）"},
+            "in_out_item": {"type": "string", "description": "收支项目名称，如 水电费/快递费/房租收入"},
             "discount_money": {"type": "number", "description": "优惠金额，可空"},
             "remark": {"type": "string"},
             "rows": {"type": "array", "description": "多行财务明细，可选"},

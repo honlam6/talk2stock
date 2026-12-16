@@ -36,18 +36,23 @@
     <div id="eventList" class="hint">加载中…</div>
   </div>
 
-  <div class="foot-note">Talk2Stock v7 单核 ERP Agent ｜ 巡检任务绝不自动落库，全部写入须人工确认</div>
+  <div class="foot-note">Talk2Stock v8 领域智能 ERP Agent ｜ 巡检任务绝不自动落库，全部写入须人工确认</div>
 </div>
 
 <script src="/common.js"></script>
+<script src="/motion.js" defer></script>
 <script src="/action_editor_core.js"></script>
-<script src="/action_editor.js"></script>
 <script>
 shell('/tasks');
 $('#ph').innerHTML = pageHead('TASKS', '任务中心', '主动巡检队列 · 待确认操作 · 事件与通知');
 
 let curStatus = 'pending';
 let isAdmin = false;
+let curJobs = [];
+const STATUS_ZH = { pending: '待确认', committed: '已执行', dismissed: '已驳回', expired: '已过期', all: '全部' };
+const RISK_ZH = { L1: '新增写入', L2: '变更确认', L3: '高危作废' };
+const STATUS_ORDER = ['pending', 'committed', 'dismissed', 'expired', 'all'];
+const riskZh = r => RISK_ZH[String(r || '').toUpperCase()] || '受控操作';
 
 const JOB_LABELS = {
   low_stock_restock: '安全库存补货巡检',
@@ -64,10 +69,24 @@ function renderDiff(diffs) {
   return `<table class="tbl" style="margin:8px 0;font-size:12px"><thead><tr><th>字段</th><th>变更前</th><th>变更后</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+function taskEmptyCopy() {
+  const label = STATUS_ZH[curStatus] || '当前';
+  if (curStatus === 'pending') {
+    if (isAdmin && curJobs.length) {
+      const job = JOB_LABELS[curJobs[0]] || '巡检任务';
+      return { title: `当前「${label}」状态没有任务`, desc: `管理员可点击右上角「${job}」等巡检按钮生成待确认任务。` };
+    }
+    if (isAdmin) return { title: `当前「${label}」状态没有任务`, desc: '暂无可运行的巡检任务；新的待确认操作会出现在这里。' };
+    return { title: `当前「${label}」状态没有任务`, desc: '管理员运行巡检任务后，待确认任务会出现在这里；你仍可查看其他状态的任务。' };
+  }
+  if (curStatus === 'all') return { title: '目前还没有任务记录', desc: '巡检任务与待确认操作产生后会汇总到这里。' };
+  return { title: `当前「${label}」状态没有任务`, desc: '可以切换到「待确认」查看待处理任务，或点击右上角刷新。' };
+}
 function renderTasks(tasks) {
   const box = $('#taskList');
   if (!tasks || !tasks.length) {
-    box.innerHTML = `<div class="empty"><div class="e-t">当前「${esc(curStatus)}」状态没有任务</div><div class="e-d">管理员可点击右上「手动巡检」生成补货或预警任务。</div></div>`;
+    const c = taskEmptyCopy();
+    box.innerHTML = `<div class="empty"><div class="e-t">${esc(c.title)}</div><div class="e-d">${esc(c.desc)}</div></div>`;
     return;
   }
   box.innerHTML = '';
@@ -84,8 +103,10 @@ function renderTasks(tasks) {
     head.style.display = 'flex';
     head.style.alignItems = 'center';
     head.style.gap = '8px';
-    head.innerHTML = `<span class="tag">${esc(risk)}</span><strong>${esc(t.title || a.title || a.kind || '任务')}</strong>`
-      + `<span class="hint" style="margin-left:auto">${esc(t.source || '')} · ${esc(t.ts || '')} · 状态: ${esc(t.status || '')}</span>`;
+    const sourceZh = JOB_LABELS[t.source] || (t.source === 'scheduler' ? '定时巡检' : (t.source === 'manual' ? '手动巡检' : '业务操作'));
+    const statusZh = STATUS_ZH[t.status] || '未知状态';
+    head.innerHTML = `<span class="tag">${esc(riskZh(risk))}</span><strong>${esc(t.title || a.title || a.kind || '任务')}</strong>`
+      + `<span class="hint" style="margin-left:auto">${esc(sourceZh)} · ${esc(t.ts || '')} · 状态：${esc(statusZh)}</span>`;
     card.appendChild(head);
 
     if (a.summary) {
@@ -122,7 +143,7 @@ function renderTasks(tasks) {
       diffBox.style.display = 'none';
       const okBtn = document.createElement('button');
       okBtn.className = 'btn btn-sm btn-primary';
-      okBtn.textContent = '确认执行 (' + risk + ')';
+      okBtn.textContent = '确认执行（' + riskZh(risk) + '）';
       let refreshedState = null;
       okBtn.onclick = async () => {
         okBtn.disabled = true;
@@ -146,7 +167,7 @@ function renderTasks(tasks) {
             if (rf.changed && rf.changed.length) {
               diffBox.style.display = 'block';
               diffBox.innerHTML = '<div class="hint" style="color:#b45309;margin:6px 0 4px">⚠ 刷新后发现以下字段已变化，请核对后再次点击确认：</div>' + renderDiff(rf.changed);
-              okBtn.textContent = '确认变更并执行 (' + newRisk + ')';
+              okBtn.textContent = '确认变更并执行（' + riskZh(newRisk) + '）';
               okBtn.disabled = false;
               return;
             }
@@ -190,7 +211,7 @@ function renderTasks(tasks) {
       host.className = 'ae-host';
       host.hidden = true;
       let ed = null;
-      editBtn.onclick = () => {
+      editBtn.onclick = async () => {
         if (ed) {
           host.hidden = !host.hidden;
           editBtn.textContent = host.hidden ? '编辑草稿' : '收起编辑';
@@ -199,6 +220,19 @@ function renderTasks(tasks) {
         if (!(a.kind && window.ActionEditorCore && ActionEditorCore.ACTION_KINDS.indexOf(a.kind) >= 0)) {
           toast('该任务草稿类型暂不支持可视化编辑', 'warn');
           return;
+        }
+        if (!window.ActionEditor) {
+          editBtn.disabled = true;
+          try {
+            if (!window.ensureActionEditor) throw new Error('编辑器模块不可用');
+            await window.ensureActionEditor();
+            if (!window.ActionEditor) throw new Error('编辑器加载失败');
+          } catch (e) {
+            toast(e.message || '编辑器加载失败', 'bad');
+            editBtn.disabled = false;
+            return;
+          }
+          editBtn.disabled = false;
         }
         host.hidden = false;
         editBtn.textContent = '收起编辑';
@@ -259,15 +293,59 @@ function renderJobs(jobs) {
   });
 }
 
+function describeEvent(e) {
+  const p = (e && e.payload) || {};
+  if (e.type === 'bill.committed') {
+    const biz = (BIZ[p.biz] && BIZ[p.biz].label) || '业务单据';
+    const bits = [`${biz}${p.number ? ' ' + p.number : ''} 已写入 ERP`];
+    if (p.operator) bits.push('操作人：' + p.operator);
+    return { label: '单据入账', text: bits.join(' · ') };
+  }
+  if (e.type === 'action.committed') {
+    const kindMap = { 'bill.create': '新建单据', 'bill.update': '修改单据', 'bill.audit': '审核单据', 'bill.unaudit': '反审核单据', 'bill.void': '作废单据', 'order.close': '订单结案', 'finance.create': '新建财务单', 'finance.update': '修改财务单', 'finance.audit': '审核财务单', 'finance.unaudit': '反审核财务单', 'finance.void': '作废财务单', 'master.create': '新建档案', 'master.update': '修改档案', 'master.toggle': '启停用档案' };
+    const res = p.result || {};
+    const bits = [kindMap[p.kind] || '业务操作', '已执行'];
+    if (res.number) bits.push('单号 ' + res.number);
+    if (res.amount != null) bits.push('金额 ￥' + res.amount);
+    if (p.operator) bits.push('操作人：' + p.operator);
+    return { label: '操作执行', text: bits.join(' · ') };
+  }
+  if (e.type === 'job_run') {
+    const job = JOB_LABELS[p.job] || '巡检任务';
+    const res = p.result || {};
+    let tail = res.message || '已完成';
+    if (res.queued != null) tail = '生成 ' + res.queued + ' 条待确认任务';
+    else if (res.urgent != null) tail = '发现 ' + res.urgent + ' 项需补货';
+    else if (res.overdue != null) tail = '发现 ' + res.overdue + ' 笔逾期账款';
+    return { label: '巡检运行', text: job + ' · ' + tail };
+  }
+  return { label: '系统活动', text: '记录了一条业务系统活动' };
+}
 function renderEvents(data) {
   const evs = (data && data.events) || [];
   const notifs = (data && data.notifications) || [];
   const rows = [];
-  notifs.slice(0, 10).forEach(n => rows.push(`[通知 ${n.ts || ''}] ${n.title || ''}：${n.content || ''}`));
-  evs.slice(0, 15).forEach(e => rows.push(`[事件 ${e.ts || ''}] ${e.type || ''} ${JSON.stringify(e.payload || {})}`));
-  $('#eventList').innerHTML = rows.length
-    ? rows.map(r => `<div style="padding:4px 0;border-bottom:1px solid var(--line,#eee)">${esc(r)}</div>`).join('')
-    : '暂无事件或通知记录。';
+  notifs.slice(0, 10).forEach(n => {
+    rows.push(`<div class="ev-row" style="padding:7px 0;border-bottom:1px solid var(--line-soft)">
+      <span class="tag tag-ok">通知</span>
+      <span class="hint">${esc(n.ts || '')}</span>
+      <b>${esc(n.title || '系统通知')}</b>
+      <div style="margin-top:3px;font-size:13px">${esc(n.content || '')}</div>
+    </div>`);
+  });
+  evs.slice(0, 15).forEach(e => {
+    const h = describeEvent(e);
+    const raw = JSON.stringify(e.payload || {}, null, 2);
+    rows.push(`<div class="ev-row" style="padding:7px 0;border-bottom:1px solid var(--line-soft)">
+      <span class="tag">${esc(h.label)}</span>
+      <span class="hint">${esc(e.ts || '')}</span>
+      <span>${esc(h.text)}</span>
+      <details style="margin-top:4px"><summary class="hint" style="cursor:pointer">查看原始事件数据</summary>
+        <pre style="white-space:pre-wrap;word-break:break-word;font-size:11.5px;margin:6px 0 0;padding:8px;border-radius:8px;background:var(--paper-2)">${esc(raw)}</pre>
+      </details>
+    </div>`);
+  });
+  $('#eventList').innerHTML = rows.length ? rows.join('') : '暂无事件或通知记录。';
 }
 
 async function loadAll() {
@@ -279,9 +357,13 @@ async function loadAll() {
   ]);
   isAdmin = me && me.role === 'admin';
   const enabled = !!(st && st.omni && st.omni.enabled);
-  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'} · 注册工具 ${(st && st.tool_count) || 0} 个`;
-  renderJobs((tk && tk.jobs) || []);
+  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'} · 16 领域工具`;
+  curJobs = (tk && tk.jobs) || [];
+  renderJobs(curJobs);
   renderTasks((tk && tk.tasks) || []);
+  if (window.V8Motion && !V8Motion.reduced && ((tk && tk.tasks) || []).length) {
+    V8Motion.stagger($('#taskList'), { step: 40, y: 8, duration: 240, blur: false });
+  }
   renderEvents(ev);
 }
 

@@ -73,17 +73,6 @@ def _ops_sql():
         return None
 
 
-def day_stats(erp=None):
-    """今日/本月/本年经营额与笔数（DB 带符号口径）。"""
-    today = time.strftime("%Y-%m-%d")
-    month = time.strftime("%Y-%m")
-    st = _stat_sql(today, month, time.strftime("%Y"))
-    if not st:
-        return None
-    st["month"] = st.pop("month_stat")
-    return st
-
-
 def material_flow(material_id, depot_id=None):
     """某商品的期初 / 累计入库 / 累计出库 / 现库存（委托 ledger.material_flow）。"""
     try:

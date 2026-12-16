@@ -56,25 +56,41 @@ def classify_tool_error(exc=None, data=None):
 
 
 class ToolCircuitBreaker(object):
-    """线程安全的逐工具滑动熔断器（仅瞬态故障计数，业务报错绝不触发熔断）。"""
+    """线程安全的逐工具滑动熔断器（仅瞬态故障计数，业务报错绝不触发熔断）。
+
+    隔离维度：`scope`（档案/租户/登录者），与外层工具名共同构成状态键；
+    一个租户/档案的瞬态故障只熔断自己的工具状态，不会波及其他人。
+    """
 
     def __init__(self, failure_threshold=3, reset_timeout_s=30.0):
         self._lock = threading.RLock()
         self.failure_threshold = max(1, int(failure_threshold or 3))
         self.reset_timeout_s = max(0.1, float(reset_timeout_s or 30.0))
-        self._states = {}  # name -> {"failures": int, "state": "CLOSED"|"OPEN"|"HALF_OPEN", "opened_at": float}
+        self._states = {}  # key -> {"failures": int, "state": "CLOSED"|"OPEN"|"HALF_OPEN", "opened_at": float}
+
+    @staticmethod
+    def _key(tool_name, scope=""):
+        name = str(tool_name or "")
+        sc = str(scope or "").strip()
+        return sc + "::" + name if sc else name
 
     def configure(self, failure_threshold=None, reset_timeout_s=None):
         with self._lock:
             if failure_threshold is not None:
-                self.failure_threshold = max(1, int(failure_threshold or 3))
+                try:
+                    self.failure_threshold = max(1, int(failure_threshold or 3))
+                except (TypeError, ValueError):
+                    pass
             if reset_timeout_s is not None:
-                self.reset_timeout_s = max(0.1, float(reset_timeout_s or 30.0))
+                try:
+                    self.reset_timeout_s = max(0.1, float(reset_timeout_s or 30.0))
+                except (TypeError, ValueError):
+                    pass
 
-    def allow(self, tool_name):
-        name = str(tool_name or "")
+    def allow(self, tool_name, scope=""):
+        key = self._key(tool_name, scope)
         with self._lock:
-            st = self._states.get(name)
+            st = self._states.get(key)
             if not st or st["state"] == "CLOSED":
                 return True, "CLOSED"
             if st["state"] == "OPEN":
@@ -84,17 +100,17 @@ class ToolCircuitBreaker(object):
                 return False, "OPEN"
             return True, st["state"]
 
-    def record_success(self, tool_name):
-        name = str(tool_name or "")
+    def record_success(self, tool_name, scope=""):
+        key = self._key(tool_name, scope)
         with self._lock:
-            self._states[name] = {"failures": 0, "state": "CLOSED", "opened_at": 0.0}
+            self._states[key] = {"failures": 0, "state": "CLOSED", "opened_at": 0.0}
 
-    def record_failure(self, tool_name, is_transient=True):
+    def record_failure(self, tool_name, is_transient=True, scope=""):
         if not is_transient:
             return "CLOSED"
-        name = str(tool_name or "")
+        key = self._key(tool_name, scope)
         with self._lock:
-            st = self._states.setdefault(name, {"failures": 0, "state": "CLOSED", "opened_at": 0.0})
+            st = self._states.setdefault(key, {"failures": 0, "state": "CLOSED", "opened_at": 0.0})
             if st["state"] == "HALF_OPEN":
                 st["state"] = "OPEN"
                 st["opened_at"] = time.monotonic()
@@ -106,9 +122,10 @@ class ToolCircuitBreaker(object):
                 st["opened_at"] = time.monotonic()
             return st["state"]
 
-    def state_of(self, tool_name):
+    def state_of(self, tool_name, scope=""):
+        key = self._key(tool_name, scope)
         with self._lock:
-            st = self._states.get(str(tool_name or ""))
+            st = self._states.get(key)
             return st["state"] if st else "CLOSED"
 
     def reset(self):

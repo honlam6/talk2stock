@@ -205,7 +205,7 @@ class TestWp2ToolsIsolation(unittest.TestCase):
                 "by_depot": [{"depot": "总仓", "stock": 10}, {"depot": "门店仓", "stock": 999}],
                 "total": 1009}
         with mock.patch("core.ask._stock_query", return_value=(data, "原句")):
-            obs, note = toolsmod.REGISTRY.get("stock_query").handler({"material": "可乐"},
+            obs, note, _extra = toolsmod.REGISTRY.get("stock_query").handler({"material": "可乐"},
                                                                    self._ctx(erp, self.mem))
         self.assertEqual([r["depot"] for r in obs["by_depot"]], ["总仓"])
         self.assertEqual(obs["total"], 10)
@@ -213,7 +213,7 @@ class TestWp2ToolsIsolation(unittest.TestCase):
 
     def test_stock_query_clamps_unauthorized_depot_argument(self):
         erp = _ScopedErp()
-        obs, note = toolsmod.REGISTRY.get("stock_query").handler(
+        obs, note, _extra = toolsmod.REGISTRY.get("stock_query").handler(
             {"material": "可乐", "depot": "门店仓"}, self._ctx(erp, self.mem))
         self.assertIn("error", obs)
         self.assertIn("无权", obs["error"])
@@ -222,7 +222,7 @@ class TestWp2ToolsIsolation(unittest.TestCase):
         for name in ("low_stock", "stock_value", "debts", "query_bills", "today_stats",
                      "month_stats", "ops_summary", "recent_bills", "procurement_suggest",
                      "search_history", "sql_query", "db_schema"):
-            obs, note = toolsmod.REGISTRY.get(name).handler({}, self._ctx(perm_ctx=self.mem))
+            obs, note, _extra = toolsmod.REGISTRY.get(name).handler({}, self._ctx(perm_ctx=self.mem))
             self.assertIn("error", obs, name)
             self.assertIn("数据权限限制", obs["error"], name)
 
@@ -231,7 +231,7 @@ class TestWp2ToolsIsolation(unittest.TestCase):
             def find_party(self, name, ptype):
                 return {"id": 99, "supplier": name}, "exact"
 
-        obs, note = toolsmod.REGISTRY.get("query_bills").handler(
+        obs, note, _extra = toolsmod.REGISTRY.get("query_bills").handler(
             {"party": "永辉超市"}, self._ctx(_PartyErp(), self.mem))
         self.assertIn("error", obs)
         self.assertIn("无权", obs["error"])
@@ -241,12 +241,12 @@ class TestWp2ToolsIsolation(unittest.TestCase):
             {"depotId": 1, "organId": 20, "n": "ok"},
             {"depotId": 2, "organId": 20, "n": "无权仓"},
         ])
-        obs, note = toolsmod.REGISTRY.get("report_official").handler(
+        obs, note, _extra = toolsmod.REGISTRY.get("report_official").handler(
             {"report_key": "in_detail"}, self._ctx(erp, self.mem))
         self.assertEqual([r["n"] for r in obs["rows"]], ["ok"])
 
         erp2 = _ScopedErp(bills=[{"n": "无维度键"}])
-        obs2, _ = toolsmod.REGISTRY.get("report_official").handler(
+        obs2, _, _extra = toolsmod.REGISTRY.get("report_official").handler(
             {"report_key": "in_detail"}, self._ctx(erp2, self.mem))
         self.assertIn("error", obs2)
 
@@ -258,7 +258,7 @@ class TestWp2ToolsIsolation(unittest.TestCase):
              "organName": "越权客户", "totalPrice": 200},
         ])
         with mock.patch("core.dbread._run", side_effect=RuntimeError("mysql down")):
-            obs, note = toolsmod.REGISTRY.get("sales_orders").handler({}, self._ctx(erp, self.mem))
+            obs, note, _extra = toolsmod.REGISTRY.get("sales_orders").handler({}, self._ctx(erp, self.mem))
         self.assertEqual([r["number"] for r in obs["orders"]], ["XSDD001"])
 
     def test_master_search_filters_customers_and_depots(self):
@@ -267,10 +267,10 @@ class TestWp2ToolsIsolation(unittest.TestCase):
                 return [{"id": 20, "supplier": "永辉"}, {"id": 99, "supplier": "越权客户"}]
 
         erp = _MasterErp()
-        obs, _ = toolsmod.REGISTRY.get("master_search").handler(
+        obs, _, _extra = toolsmod.REGISTRY.get("master_search").handler(
             {"entity": "customer"}, self._ctx(erp, self.mem))
         self.assertEqual([r["supplier"] for r in obs["items"]], ["永辉"])
-        obs2, _ = toolsmod.REGISTRY.get("master_search").handler(
+        obs2, _, _extra = toolsmod.REGISTRY.get("master_search").handler(
             {"entity": "depot"}, self._ctx(erp, self.mem))
         self.assertEqual([r["name"] for r in obs2["items"]], ["总仓"])
 

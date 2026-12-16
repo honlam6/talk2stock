@@ -52,3 +52,10 @@ backups/
 
 # Agent 安全回收站（AGENTS.md 规定：禁止 rm，统一 mv 到此处）
 .agent_trash/
+
+# ---- 评测过程记录（跑分产物不进公开仓库；评测脚本/夹具/用例保留）----
+eval/results/
+eval/v7_*.json
+
+# ---- 根目录宣传视频（本地资料，不入仓库）----
+/*.mp4

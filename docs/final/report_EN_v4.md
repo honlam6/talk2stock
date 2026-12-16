@@ -8,7 +8,7 @@
 | Project title | Talk2Stock — Conversational Business Agent on a Real ERP |
 | Sponsor / user | Credible proxy users (two teammates with no ERP experience) and external issue feedback (https://github.com/honlam6/talk2stock; GitHub #1, #2) |
 | Development platform & frameworks | AI coding: ZCode, Codex, Claude Code; runtime: Python 3.12+ standard library (zero third-party runtime dependencies); native HTML/CSS/JS; jshERP (open-source ERP); OpenAI-compatible model APIs |
-| Deployed system | http://111.91.30.23:8090/ (`/` → 302 → `/ask`; demo login: `test3` / `cuhksz`) |
+| Deployed system | http://<服务器IP>:8090/ (`/` → 302 → `/ask`; demo login: `test3` / `cuhksz`) |
 | Submission date | 2026-12-20 |
 
 **Contents**
@@ -383,7 +383,7 @@ Pure code with AI-assisted coding. Tools used: ZCode, Codex and Claude Code for 
 
 ### 6.3 Access and reproduction
 
-- URL: http://111.91.30.23:8090/ (opens outside the group; `/` redirects to `/ask`).
+- URL: http://<服务器IP>:8090/ (opens outside the group; `/` redirects to `/ask`).
 - Login: an ERP account (demo account: `test3` / password `cuhksz`; admin account for daily brief and configuration).
 - Local reproduction from the repository root:
 
@@ -408,7 +408,7 @@ cd app && python3 ../eval/defense_redteam.py              # defense red-team sui
 
 ![Figure A2 · Conversation history sidebar persisted per logged-in user with restored grounded Q&A](assets/v3/04-sidebar.png){width=76%}
 
-- Access: http://111.91.30.23:8090/ (ERP login required; demo account: `test3` / password `cuhksz`).
+- Access: http://<服务器IP>:8090/ (ERP login required; demo account: `test3` / password `cuhksz`).
 - Architecture diagram: `docs/final/assets/architecture.png`.
 - Agent loop: `docs/final/assets/agent-loop.png`.
 - UI evidence: `docs/final/assets/v3/` (`manifest.md` records page, viewport and capture context; `docs/final/assets/v2/` kept as the 2026-11-24 baseline archive).
@@ -663,4 +663,4 @@ The date block appended at runtime is `今天是 YYYY-MM-DD`. The complete text 
   - Unified smoke: `eval/results/unified_agent_smoke_20261125-142617.json` — **5/5** (`draft` 10.24 s, `clarify` 11.81 s, all grounded).
   - Live API E2E verification (2026-11-25): daily agent (7 steps, 5 points, 21.9 s), deep diagnosis (8 steps, 2 issues, 28.8 s), spreadsheet inspect/map/repair, multi-file `/api/ask/files` (2 drafts), write gate tamper block, real commit (`00000000806`), nonce replay block, duplicate detection, reverse bill draft, and clean seed restoration.
 - **Release-head dual-end audit (`2026-11-26`, `HEAD` `8a9f527`, `docs/本地部署验证报告.md`)**:
-  - Local Mac & cloud (`111.91.30.23:8090`): **265/265** unit tests (26 modules), **9/9** `app/selfcheck.py`, **12/12** `verify-local.sh`, **20/20** `eval/defense_redteam.py`, demo data reconciliation (76 bills + 4 payment vouchers: inventory value `20,130.80`, cash balance `88,180.60`, zero negative stock), multi-unit barcode/price fix, and live read-only diagnosis screenshot (7 steps, 7 tools, 34.3 s, `2026-12-01`).
+  - Local Mac & cloud (`<服务器IP>:8090`): **265/265** unit tests (26 modules), **9/9** `app/selfcheck.py`, **12/12** `verify-local.sh`, **20/20** `eval/defense_redteam.py`, demo data reconciliation (76 bills + 4 payment vouchers: inventory value `20,130.80`, cash balance `88,180.60`, zero negative stock), multi-unit barcode/price fix, and live read-only diagnosis screenshot (7 steps, 7 tools, 34.3 s, `2026-12-01`).

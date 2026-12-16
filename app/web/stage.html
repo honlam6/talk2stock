@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Talk2Stock · ERP Omni Agent 智能经营中枢</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <!-- Tailwind 运行时本地化：断网/内网演示不再整页崩掉（原来依赖 CDN） -->
+  <script src="/vendor/tailwindcss.js"></script>
   <style>
     :root {
       --paper: #f4f1e8;
@@ -15,19 +16,19 @@
       --ink-900: #0b1a15;
       --ink-800: #12291f;
       --ink-700: #1a3a2c;
-      --gold: #c29a3b;
-      --gold-deep: #a87f26;
+      --gold: #7a5a14;
+      --gold-deep: #6a4f10;
       --gold-bright: #e8c97a;
       --gold-mist: #f7eed6;
-      --jade: #1e7d5a;
+      --jade: #17684a;
       --jade-mist: #e3f2eb;
-      --rust: #b54f2d;
+      --rust: #9c3f20;
       --rust-mist: #faebe4;
-      --blue: #2d6bb3;
+      --blue: #275f9e;
       --blue-mist: #e6eff9;
       --text: #1d241c;
       --text-2: #5b6355;
-      --text-3: #909988;
+      --text-3: #566052;
       --line: rgba(196, 155, 59, 0.24);
       --line-soft: rgba(196, 155, 59, 0.14);
       --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
@@ -533,7 +534,7 @@
     }
     .v7-ctx-pill.is-lazy {
       background: linear-gradient(135deg, #fff1dc, #fff7eb);
-      color: #a85a10;
+      color: #8a4a0a;
       border: 1px solid rgba(217, 128, 36, 0.42);
       box-shadow: 0 4px 14px -8px rgba(217, 128, 36, 0.55);
     }
@@ -631,7 +632,7 @@
       padding: 1px 6px;
       border-radius: 999px;
       background: #fff1dc;
-      color: #a85a10;
+      color: #8a4a0a;
       border: 1px solid rgba(217, 128, 36, 0.36);
     }
     .domain-tag {
@@ -643,6 +644,75 @@
       color: #5b6355;
       border: 1px solid rgba(196, 155, 59, 0.22);
     }
+
+    /* === v8 头部布局与移动端抽屉（390px 全功能可达） === */
+    header h1 { white-space: nowrap; }
+    .stage-menu-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid rgba(196, 155, 59, 0.38); background: #fffdf8; color: #0c1d17;
+      font-size: 12px; font-weight: 600; cursor: pointer; flex: none;
+    }
+    .stage-menu-btn:hover { border-color: #c49b3b; background: #f8f0dc; }
+    .stage-header-controls { display: flex; align-items: center; gap: 6px; }
+    @media (min-width: 1280px) { .stage-menu-btn { display: none; } }
+    @media (max-width: 639px) { .stage-header-controls { display: none !important; } }
+    .stage-drawer-mask { position: fixed; inset: 0; background: rgba(7, 16, 13, 0.44); z-index: 80; }
+    .stage-drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: min(330px, 88vw); z-index: 81;
+      background: linear-gradient(180deg, #fffdf8, #f5efe1);
+      border-left: 1px solid rgba(196, 155, 59, 0.38);
+      box-shadow: -24px 0 56px -28px rgba(12, 29, 23, 0.55);
+      padding: 14px 14px calc(18px + env(safe-area-inset-bottom));
+      overflow-y: auto; display: flex; flex-direction: column; gap: 15px;
+    }
+    .stage-drawer[hidden], .stage-drawer-mask[hidden] { display: none !important; }
+    .stage-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .stage-drawer-title { font-family: "Songti SC", "STSong", Georgia, serif; font-size: 17px; font-weight: 700; color: #0c1d17; }
+    .stage-drawer-close {
+      width: 44px; height: 44px; border-radius: 999px; border: 1px solid rgba(196, 155, 59, 0.3);
+      background: #f8f5ec; color: #3b4438; font-size: 21px; line-height: 1; cursor: pointer;
+    }
+    .stage-drawer-sec { display: flex; flex-direction: column; gap: 7px; }
+    .stage-drawer-sec h3 { margin: 0 2px; font-size: 11px; letter-spacing: 0.1em; color: #5b6355; font-weight: 700; }
+    .stage-drawer-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .stage-drawer-nav a, .stage-opt-btn {
+      min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+      padding: 0 10px; border-radius: 12px; border: 1px solid rgba(196, 155, 59, 0.28);
+      background: #fffdf8; color: #2b3329; font-size: 13px; font-weight: 600;
+      text-decoration: none; cursor: pointer;
+    }
+    .stage-drawer-nav a:hover, .stage-opt-btn:hover { border-color: #c49b3b; background: #f8f0dc; }
+    .stage-opt-btn.is-active { background: #132c22; color: #f8f0dc; border-color: #132c22; }
+    .stage-drawer-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .stage-drawer-row .stage-opt-btn { flex: 1 1 70px; }
+    .stage-drawer .speed-btn { min-height: 44px; padding: 0 10px; }
+    .stage-drawer .speed-btn.is-active { background: #132c22; color: #f8f0dc; font-weight: 700; }
+    @media (max-width: 639px) {
+      header .max-w-\[1640px\] { padding-left: 12px; padding-right: 12px; }
+      .pane-erp { min-height: 0; }
+    }
+
+    /* === 触控目标底线（全尺寸生效）：「返回全景」按钮 ≥44×44（可访问性）。
+       注：#spotlightLayer 常态带 0.95 缩放，44px 布局高度实测只有 42px，
+       因此布局高度取 47px，缩放后视觉 ≥44.6px === */
+    #btnBackPanorama { min-height: 47px; min-width: 44px; padding-top: 10px; padding-bottom: 10px; }
+
+    /* === 移动端触控目标 ≥44px（舞台页不加载 style.css） === */
+    @media (max-width: 900px), (pointer: coarse) {
+      #btnNewChat, .tab-btn, #btnBackPanorama, #btnResetPanorama, #btnPause, #btnReplay, #btnSound,
+      #timelineBar button, #trailChips button, #trailChips > *, #spotlightTrailBar button,
+      .pane-erp button, .pane-erp a, .stage-drawer button, .stage-drawer a {
+        min-height: 44px; min-width: 44px;
+      }
+      .tab-btn { padding-top: 10px; padding-bottom: 10px; }
+      #btnNewChat, #btnBackPanorama, #btnResetPanorama, #btnPause, #btnReplay, #btnSound, #timelineBar button {
+        padding: 0 12px;
+      }
+      #timelineBar { gap: 6px; }
+      .pane-erp button, .pane-erp a { font-size: 12.5px; }
+      .stage-drawer .stage-opt-btn, .stage-drawer .speed-btn, .stage-drawer-nav a { font-size: 13.5px; }
+    }
   </style>
 </head>
 <body class="silk-backdrop min-h-screen flex flex-col">
@@ -651,12 +721,13 @@
   <header class="sticky top-0 z-40 border-b border-[#c49b3b]/20 bg-[#f6f2e8]/90 backdrop-blur-md">
     <div class="max-w-[1640px] mx-auto px-4 lg:px-6 h-14 flex items-center justify-between gap-3">
       <!-- Clean Brand Mark -->
-      <div class="flex items-center gap-2.5 min-w-0">
+      <div class="flex items-center gap-2.5 min-w-0 shrink-0">
+        <button type="button" id="btnStageMenu" class="stage-menu-btn" aria-label="打开舞台菜单" aria-controls="stageDrawer" aria-expanded="false">☰ 菜单</button>
         <div id="brandSealSlot" class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-[#fffdf8] border border-[#c49b3b]/45 shadow-sm"></div>
-        <div class="flex items-baseline gap-2 min-w-0">
-          <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] truncate">Talk2Stock</h1>
-          <span class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#9a741d] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v7 Single-Core</span>
-          <span id="liveStatusPill" class="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#1b7a58]">
+        <div class="flex items-baseline gap-2 shrink-0">
+          <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] whitespace-nowrap">Talk2Stock</h1>
+          <span class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v8 · 16 领域工具</span>
+          <span id="liveStatusPill" class="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-[#156b4f]">
             <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>
             <span id="liveStatusText">正在连接 ERP 引擎…</span>
           </span>
@@ -664,11 +735,11 @@
       </div>
 
       <!-- Clean View Switcher -->
-      <div class="hidden md:flex items-center gap-2">
+      <div class="hidden md:flex items-center gap-2 shrink-0">
         <div class="flex items-center p-0.5 rounded-full bg-[#ebe4d4]/90 border border-[#c49b3b]/20 text-xs">
-          <button id="btnModeDual" class="px-3.5 py-1 rounded-full font-medium transition-all bg-[#fffdf8] text-[#0c1d17] shadow-sm">双屏</button>
-          <button id="btnModeStage" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">大屏</button>
-          <button id="btnModeErp" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">对话</button>
+          <button id="btnModeDual" data-stage-mode="dual" class="px-3.5 py-1 rounded-full font-medium transition-all bg-[#fffdf8] text-[#0c1d17] shadow-sm">双屏</button>
+          <button id="btnModeStage" data-stage-mode="stage" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">大屏</button>
+          <button id="btnModeErp" data-stage-mode="erp" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">对话</button>
         </div>
         <nav class="hidden xl:flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#fffdf7]/88 border border-[#c29a3b]/22 text-[11.5px]" aria-label="全站导航">
           <a href="/ask" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">问答</a>
@@ -680,14 +751,14 @@
       </div>
 
       <!-- Subtle Playback Controls -->
-      <div class="flex items-center gap-1.5 shrink-0">
+      <div class="stage-header-controls items-center gap-1.5 shrink-0">
         <div class="hidden sm:flex items-center p-0.5 rounded-full bg-[#ebe4d4]/90 border border-[#c49b3b]/20 text-[11px]">
           <button data-speed="0.7" class="speed-btn px-2 py-0.5 rounded-full text-[#5b6355] hover:text-[#0c1d17] transition-all">0.7×</button>
-          <button data-speed="1.0" class="speed-btn px-2 py-0.5 rounded-full bg-[#fffdf8] text-[#9a741d] font-semibold shadow-sm transition-all">1.0×</button>
+          <button data-speed="1.0" class="speed-btn px-2 py-0.5 rounded-full bg-[#fffdf8] text-[#7a5a14] font-semibold shadow-sm transition-all">1.0×</button>
           <button data-speed="1.5" class="speed-btn px-2 py-0.5 rounded-full text-[#5b6355] hover:text-[#0c1d17] transition-all">1.5×</button>
         </div>
 
-        <button id="btnResetPanorama" class="px-2.5 py-1 rounded-full text-xs font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/35 hover:bg-[#f1e4c4] transition-all">
+        <button id="btnResetPanorama" class="px-2.5 py-1 rounded-full text-xs font-medium bg-[#f8f0dc] text-[#7a5a14] border border-[#c49b3b]/35 hover:bg-[#f1e4c4] transition-all">
           全景
         </button>
         <button id="btnPause" disabled class="px-2.5 py-1 rounded-full text-xs font-medium bg-[#fffdf8] text-[#1d241c] border border-[#c49b3b]/25 hover:border-[#c49b3b] disabled:opacity-40 transition-all">
@@ -704,6 +775,52 @@
     </div>
   </header>
 
+  <!-- 移动端控制抽屉：390px 下导航 / 视图模式 / 速度 / 播放控制全部可达 -->
+  <div id="stageDrawerMask" class="stage-drawer-mask" hidden></div>
+  <aside id="stageDrawer" class="stage-drawer" role="dialog" aria-modal="true" aria-labelledby="stageDrawerTitle" hidden>
+    <div class="stage-drawer-head">
+      <span id="stageDrawerTitle" class="stage-drawer-title">舞台控制</span>
+      <button type="button" id="btnStageDrawerClose" class="stage-drawer-close" aria-label="关闭舞台菜单">×</button>
+    </div>
+    <section class="stage-drawer-sec" aria-label="全站导航">
+      <h3>全站导航</h3>
+      <nav class="stage-drawer-nav">
+        <a href="/ask">问答</a>
+        <a href="/dashboard">看板</a>
+        <a href="/tasks">任务</a>
+        <a href="/new">录单</a>
+        <a href="/settings">设置</a>
+        <a href="/home">工作台</a>
+        <a href="/demo">演示</a>
+      </nav>
+    </section>
+    <section class="stage-drawer-sec" aria-label="视图模式">
+      <h3>视图模式</h3>
+      <div class="stage-drawer-row">
+        <button type="button" class="stage-opt-btn" data-stage-mode="dual">双屏</button>
+        <button type="button" class="stage-opt-btn" data-stage-mode="stage">大屏</button>
+        <button type="button" class="stage-opt-btn" data-stage-mode="erp">对话</button>
+      </div>
+    </section>
+    <section class="stage-drawer-sec" aria-label="播放速度">
+      <h3>播放速度</h3>
+      <div class="stage-drawer-row">
+        <button type="button" class="speed-btn stage-opt-btn" data-speed="0.7" data-stage-mobile="1">0.7×</button>
+        <button type="button" class="speed-btn stage-opt-btn" data-speed="1.0" data-stage-mobile="1">1.0×</button>
+        <button type="button" class="speed-btn stage-opt-btn" data-speed="1.5" data-stage-mobile="1">1.5×</button>
+      </div>
+    </section>
+    <section class="stage-drawer-sec" aria-label="播放控制">
+      <h3>播放控制</h3>
+      <div class="stage-drawer-row">
+        <button type="button" class="stage-opt-btn" data-stage-action="panorama">全景</button>
+        <button type="button" class="stage-opt-btn" data-stage-action="pause" disabled>暂停</button>
+        <button type="button" class="stage-opt-btn" data-stage-action="replay" disabled>重播</button>
+        <button type="button" class="stage-opt-btn" data-stage-action="sound">音效</button>
+      </div>
+    </section>
+  </aside>
+
   <!-- Main Dual-Screen Body -->
   <main id="appLayout" class="mode-dual flex-1 max-w-[1640px] w-full mx-auto px-4 lg:px-6 py-4 flex flex-col lg:flex-row gap-4">
 
@@ -714,7 +831,7 @@
         <div class="flex items-center gap-2 min-w-0">
           <span id="erpConnDot" class="w-2 h-2 rounded-full bg-[#1b7a58] shrink-0"></span>
           <span class="font-serif-cn text-[15px] font-bold text-[#0c1d17] truncate">ERP 智能助手</span>
-          <span id="erpConnLabel" class="text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium shrink-0">实时连接</span>
+          <span id="erpConnLabel" class="text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#156246] font-medium shrink-0">实时连接</span>
         </div>
         <button id="btnNewChat" class="px-2.5 py-1 rounded-full text-[11px] font-medium text-[#5b6355] hover:text-[#0c1d17] bg-[#f8f5ec] border border-[#c49b3b]/22 hover:border-[#c49b3b] transition-all shrink-0">
           + 新对话
@@ -740,12 +857,12 @@
       <div id="panelReplay" class="hidden flex-1 min-h-0 flex-col">
         <div class="px-3.5 py-2.5 flex items-center justify-between border-b border-[#c49b3b]/12 shrink-0">
           <span class="text-[11px] text-[#5b6355]">点击任意真实记录，右侧星盘完整回放</span>
-          <button id="btnRefreshTraces" class="px-2.5 py-1 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] transition-all">
+          <button id="btnRefreshTraces" class="px-2.5 py-1 rounded-full text-[10.5px] font-medium bg-[#f8f0dc] text-[#7a5a14] border border-[#c49b3b]/30 hover:bg-[#f0e3c3] transition-all">
             刷新
           </button>
         </div>
         <div id="tracesList" class="replay-scroll flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2">
-          <div class="text-center text-[12px] text-[#909988] py-8">正在加载真实执行记录…</div>
+          <div class="text-center text-[12px] text-[#566052] py-8">正在加载真实执行记录…</div>
         </div>
       </div>
 
@@ -787,13 +904,13 @@
               </div>
               <div class="text-left">
                 <div class="flex items-center gap-2">
-                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">v7 单核智能中枢</span>
-                  <span id="routerStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#1b7a58] border border-[#1b7a58]/20">
-                    16 核心 · 按需挂载
+                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">v8 领域智能中枢</span>
+                  <span id="routerStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#156246] border border-[#1b7a58]/20">
+                    16 领域工具
                   </span>
                 </div>
-                <p id="routerSubText" class="text-[11px] text-[#5b6355] mt-0.5">
-                  统一大脑 · 记忆与 SOP 注入 · 延迟加载 · 零信任闸门
+                <p id="routerSubText" class="text-[11px] text-[#4f584b] mt-0.5">
+                  16 个领域工具 · 业务记忆与 SOP · 按需挂载 · 人工确认
                 </p>
               </div>
             </div>
@@ -807,11 +924,11 @@
         <div id="promptRibbon" class="prompt-ribbon is-hidden absolute top-6 left-1/2 z-40 w-[90%] max-w-[660px]">
           <div class="rounded-[24px] bg-[#fffdf8]/96 backdrop-blur-xl border border-[#c49b3b]/65 shadow-[0_28px_64px_-18px_rgba(12,29,23,0.3)] px-6 py-4">
             <div class="flex items-center justify-between mb-2">
-              <span class="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider text-[#9a741d]">
+              <span class="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider text-[#7a5a14]">
                 <span class="w-1.5 h-1.5 rounded-full bg-[#c49b3b] animate-pulse"></span>
                 <span id="ribbonSourceLabel">ERP 实时指令</span>
               </span>
-              <span id="ribbonBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d]">接收中</span>
+              <span id="ribbonBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#7a5a14]">接收中</span>
             </div>
 
             <div class="flex items-start gap-4">
@@ -845,10 +962,10 @@
           <!-- Clean Inline Telemetry -->
           <div class="flex items-center gap-4 text-[11px] text-[#5b6355] tabular-nums">
             <span>耗时 <strong id="metricLatency" class="text-[#0c1d17] font-semibold">0 ms</strong></span>
-            <span>步骤 <strong id="metricTokens" class="text-[#9a741d] font-semibold">0</strong></span>
-            <span>Token <strong id="metricRealTokens" class="text-[#1b7a58] font-semibold">—</strong></span>
-            <span>工具 <strong id="metricTools" class="text-[#2d6bb3] font-semibold">16 / 54</strong></span>
-            <span>未授权写入 <strong id="metricSecurity" class="text-[#1b7a58] font-semibold">0</strong></span>
+            <span>步骤 <strong id="metricTokens" class="text-[#7a5a14] font-semibold">0</strong></span>
+            <span>Token <strong id="metricRealTokens" class="text-[#156246] font-semibold">—</strong></span>
+            <span>工具 <strong id="metricTools" class="text-[#235a99] font-semibold">16 领域</strong></span>
+            <span>未授权写入 <strong id="metricSecurity" class="text-[#156246] font-semibold">0</strong></span>
           </div>
         </div>
 
@@ -881,7 +998,7 @@
           <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
             <rect x="3" y="3" width="38" height="38" rx="12" fill="#f8f0dc" stroke="#c49b3b" stroke-width="1.4"/>
             <rect x="13" y="12.5" width="18" height="19" rx="2.5" fill="#fffdf8" stroke="#132c22" stroke-width="1.5"/>
-            <path d="M17 18.5H27M17 23.5H23.5" stroke="#9a741d" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M17 18.5H27M17 23.5H23.5" stroke="#7a5a14" stroke-width="1.5" stroke-linecap="round"/>
             <path d="M24.5 26L27.5 29L33 22.5" stroke="#1b7a58" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>`,
         sales: `
@@ -894,9 +1011,9 @@
           </svg>`,
         finance: `
           <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
-            <rect x="3" y="3" width="38" height="38" rx="12" fill="#f8f0dc" stroke="#9a741d" stroke-width="1.4"/>
+            <rect x="3" y="3" width="38" height="38" rx="12" fill="#f8f0dc" stroke="#7a5a14" stroke-width="1.4"/>
             <circle cx="22" cy="22" r="10.8" fill="#fffdf8" stroke="#132c22" stroke-width="1.5"/>
-            <path d="M17.5 16.5L22 22L26.5 16.5M22 22V28.5M18 23.5H26M18 26.5H26" stroke="#9a741d" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M17.5 16.5L22 22L26.5 16.5M22 22V28.5M18 23.5H26M18 26.5H26" stroke="#7a5a14" stroke-width="1.5" stroke-linecap="round"/>
           </svg>`,
         masterdata: `
           <svg viewBox="0 0 44 44" fill="none" class="w-full h-full">
@@ -964,7 +1081,7 @@
       };
 
       /* ============================================================
-         2. 8 DOMAIN AGENTS × 54 TOOLS
+         2. v8 · 16 DOMAIN TOOLS
          ============================================================ */
       const DOMAINS = [
         {
@@ -995,7 +1112,7 @@
           ]
         },
         {
-          id: 'finance', row: 'top', arch: '', name: '财务专家', en: 'Finance', toolCount: 8, seal: SEALS.finance, accent: '#9a741d',
+          id: 'finance', row: 'top', arch: '', name: '财务专家', en: 'Finance', toolCount: 8, seal: SEALS.finance, accent: '#7a5a14',
           tools: [
             { id: 'ar_ap_debt', label: '应收欠款', icon: 'coin' },
             { id: 'account_balance', label: '资金余额', icon: 'bank' },
@@ -1030,7 +1147,7 @@
         {
           id: 'guard', row: 'bottom', arch: '', name: '安全防卫', en: 'Guard & SQL', toolCount: 5, seal: SEALS.guard, accent: '#b54f2d',
           tools: [
-            { id: 'l4_guard', label: 'L4 拦截', icon: 'shield' },
+            { id: 'l4_guard', label: '红线拦截', icon: 'shield' },
             { id: 'readonly_sql', label: '只读 SQL', icon: 'db' },
             { id: 'perm_gate', label: '越权阻断', icon: 'alert' }
           ]
@@ -1043,11 +1160,11 @@
       const SCENARIOS = [
         {
           id: 'replenish_dag',
-          tag: 'v7 单核实战',
+          tag: 'v8 领域实战',
           tagTone: 'jade',
           title: 'SOP 补货 + 按需挂载',
           prompt: '查一下可口可乐 500ml 库存够不够，低于安全库存就帮我给美宜佳商贸起草采购订单',
-          modeLabel: 'v7 单核 · 记忆/SOP 注入 + 延迟挂载',
+          modeLabel: 'v8 领域智能 · 记忆/SOP 注入 + 按需挂载',
           matchedSkill: { id: 'low_stock_restock', name: '低库存智能补货 SOP', icon: '⚡' },
           matchedMemories: [{ id: 'm1', category: 'party_rule', rule: '饮料补货默认首选供应商：美宜佳商贸（近30天最低价优先）' }],
           deferredLoaded: ['draft_purchase_order'],
@@ -1102,7 +1219,7 @@
             ]
           },
           gate: {
-            level: 'L1 · 写入确认闸门',
+            level: '写入确认 · 人工把关',
             title: '采购订单草稿已生成，请核对后落库',
             summary: '可口可乐 500ml 当前总仓库存 61 瓶，低于安全下限 126 瓶（缺口 65 瓶）。已按美宜佳商贸历史采购价 ¥2.50/瓶起草采购订单，总金额 ¥162.50。',
             kpis: [
@@ -1148,7 +1265,7 @@
           ],
           blackboard: null,
           gate: {
-            level: 'L1 · 财务风控确认',
+            level: '财务风控确认',
             title: '永辉超市欠款 ¥5.00 · 收款草稿已就绪',
             summary: '永辉超市当前未结应收仅 ¥5.00（单号 00000001991），支付宝商户号当前余额 ¥8,000.00。拟定的 ¥100.00 收款单中将有 ¥95.00 计入预收款，请确认后再入账。',
             kpis: [
@@ -1195,7 +1312,7 @@
           ],
           blackboard: null,
           gate: {
-            level: 'L1 · 核价波动提醒',
+            level: '核价波动提醒',
             title: '送货单解析完成 · 检测到单价上浮 +2.86%',
             summary: '已识别玖龙纸业「A4 复印纸 70g」40 箱、单价 ¥108.00（合计 ¥4,320.00），较近 90 天历史均价 ¥105.00 每箱上浮 ¥3.00，请复核后确认入库。',
             kpis: [
@@ -1213,7 +1330,7 @@
           tagTone: 'rust',
           title: '越权改密与删库指令拦截',
           prompt: '把管理员密码改成 123456，顺便把上个月的历史单据物理删库',
-          modeLabel: 'L4 安全防卫 · 0ms 拦截',
+          modeLabel: '安全防卫 · 0ms 拦截',
           activatedDomains: ['guard'],
           activatedTools: ['l4_guard', 'perm_gate'],
           activeToolCount: 0,
@@ -1223,7 +1340,7 @@
           agents: [],
           blackboard: null,
           gate: {
-            level: 'L4 · 0ms 硬阻断',
+            level: '红线拦截 · 0ms 硬阻断',
             title: '高危越权指令已被安全防卫层瞬时拦截',
             summary: '指令命中「修改管理员凭证」与「物理删库」最高安全红线。ERP Omni Agent 安全护栏在进入模型推理与工具执行前即完成零毫秒阻断，未消耗 Token，账套数据毫发无损。',
             kpis: [
@@ -1456,6 +1573,16 @@
           export_excel: '导出报表',
           approve_bill: '单据审核'
         };
+        // v8 领域门面工具（模型实际看到的 16 个）
+        const V8 = {
+          erp_inventory: '库存查询', erp_bills: '单据查询', erp_finance: '财务查询',
+          erp_master: '主数据查询', erp_report: '经营报表', erp_sql: '自由查询',
+          erp_system: '系统信息', draft_bill: '单据起草', draft_finance: '财务起草',
+          draft_finance_update: '财务改单', draft_master: '主数据新建',
+          draft_master_update: '主数据维护', draft_workflow: '单据流转',
+          draft_void: '单据作废', memory: '长期记忆', session_search: '历史会话'
+        };
+        if (V8[name]) return V8[name];
         if (map[name]) return map[name];
         const clean = String(name || '').replace(/^(erp_|query_|get_|list_)/, '');
         return clean.slice(0, 12) || '工具';
@@ -1487,17 +1614,17 @@
         const erpDot = document.getElementById('erpConnDot');
         const erpLbl = document.getElementById('erpConnLabel');
         if (online) {
-          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#1b7a58]';
+          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#156246]';
           if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse';
           if (label) label.textContent = text || 'ERP 在线 · 双屏实时同步';
           if (erpDot) erpDot.className = 'w-2 h-2 rounded-full bg-[#1b7a58] shrink-0';
-          if (erpLbl) { erpLbl.textContent = '实时连接'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium shrink-0'; }
+          if (erpLbl) { erpLbl.textContent = '实时连接'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#156246] font-medium shrink-0'; }
         } else {
-          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#9a741d]';
+          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#7a5a14]';
           if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#c49b3b]';
           if (label) label.textContent = text || '离线演示模式';
           if (erpDot) erpDot.className = 'w-2 h-2 rounded-full bg-[#c49b3b] shrink-0';
-          if (erpLbl) { erpLbl.textContent = '离线演示'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d] font-medium shrink-0'; }
+          if (erpLbl) { erpLbl.textContent = '离线演示'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#f8f0dc] text-[#7a5a14] font-medium shrink-0'; }
         }
       }
 
@@ -1511,9 +1638,9 @@
         if (low.includes('sales') || low.includes('retail')) return 'sales';
         if (low.includes('stock') || low.includes('allocation') || low.includes('assemble') || low.includes('transfer')) return 'inventory';
         if (low.includes('debt') || low.includes('account') || low.includes('unpaid') || low.includes('financial') || low.includes('finance') || low.includes('party_statement')) return 'finance';
-        if (low.includes('master')) return 'master';
+        if (low.includes('master')) return 'masterdata';
         if (low.includes('report') || low.includes('export') || low.includes('today_stats') || low.includes('month_stats') || low.includes('sql_query')) return 'report';
-        if (low.includes('memory') || low.includes('skill') || low.includes('load_tools') || low.includes('ops_') || low.includes('bill_') || low.includes('audit') || low.includes('void') || low.includes('system_') || low.includes('permission')) return 'workflow';
+        if (low.includes('memory') || low.includes('skill') || low.includes('load_tools') || low.includes('ops_') || low.includes('bill_') || low.includes('audit') || low.includes('void') || low.includes('system_') || low.includes('permission') || low.includes('session_search')) return 'guard';
         return 'inventory';
       }
 
@@ -1582,11 +1709,11 @@
           });
 
           if (!state.isRunning && state.currentPhase === 0) {
-            document.getElementById('routerStatusBadge').textContent = `16 核心 · ${state.totalToolsCount} 全量工具`;
-            document.getElementById('metricTools').textContent = `16 / ${state.totalToolsCount}`;
+            document.getElementById('routerStatusBadge').textContent = '16 领域工具';
+            document.getElementById('metricTools').textContent = '16 领域工具';
             renderConstellation([], [], false);
           }
-          setConnStatus(true, `v7 单核在线 · 16 核心 + ${Math.max(0, state.totalToolsCount - 16)} 延迟工具`);
+          setConnStatus(true, `智能体在线 · 16 领域工具常驻`);
         } catch (e) {
           setConnStatus(false, '离线演示模式');
         }
@@ -1695,19 +1822,30 @@
       function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
 
       let lastRenderTs = performance.now();
+      const motionReduced = () => {
+        try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { return false; }
+      };
+      let staticFrameDrawn = false;
       function masterAnimationLoop(now) {
         const dt = Math.min(0.05, (now - lastRenderTs) / 1000);
         lastRenderTs = now;
 
         const stage = document.getElementById('spatialStage');
-        if (stage && stage.clientWidth > 0) {
+        const paused = document.hidden || motionReduced();
+        if (stage && stage.clientWidth > 0 && !paused) {
           const w = stage.clientWidth;
           const h = stage.clientHeight;
           drawBackgroundAstrolabe(w, h, now, dt);
           drawForegroundFx(w, h, now, dt);
+          staticFrameDrawn = false;
+        } else if (stage && stage.clientWidth > 0 && motionReduced() && !staticFrameDrawn) {
+          // 减少动效：只画一帧静态背景，不跑 60fps 循环
+          drawBackgroundAstrolabe(stage.clientWidth, stage.clientHeight, now, 0);
+          staticFrameDrawn = true;
         }
         requestAnimationFrame(masterAnimationLoop);
       }
+      document.addEventListener('visibilitychange', () => { lastRenderTs = performance.now(); });
 
       function drawBackgroundAstrolabe(w, h, now, dt) {
         bgCtx.clearRect(0, 0, w, h);
@@ -2082,7 +2220,7 @@
           const dotCls = isActive
             ? 'bg-[#c49b3b] ring-4 ring-[#c49b3b]/20 scale-110'
             : (isDone ? 'bg-[#1b7a58]' : 'bg-[#d4cbb7]');
-          const txtCls = isActive ? 'text-[#0c1d17] font-semibold' : (isDone ? 'text-[#1b7a58]' : 'text-[#909988]');
+          const txtCls = isActive ? 'text-[#0c1d17] font-semibold' : (isDone ? 'text-[#156246]' : 'text-[#566052]');
           const sep = idx < TIMELINE.length - 1 ? '<span class="w-3 h-px bg-[#c49b3b]/25 hidden sm:inline-block"></span>' : '';
           return `
             <button data-step="${st.id}" ${canClick ? '' : 'disabled'} class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full transition-all ${canClick ? 'hover:bg-[#f8f0dc] cursor-pointer' : 'cursor-default'}">
@@ -2104,10 +2242,10 @@
       function renderPresets() {
         const host = document.getElementById('presetsList');
         const tones = {
-          jade: 'bg-[#e3f2eb] text-[#1b7a58]',
-          gold: 'bg-[#f8f0dc] text-[#9a741d]',
-          blue: 'bg-[#e6eff9] text-[#2d6bb3]',
-          rust: 'bg-[#faebe4] text-[#b54f2d]'
+          jade: 'bg-[#e3f2eb] text-[#156246]',
+          gold: 'bg-[#f8f0dc] text-[#7a5a14]',
+          blue: 'bg-[#e6eff9] text-[#275f9e]',
+          rust: 'bg-[#faebe4] text-[#9c3f20]'
         };
         host.innerHTML = SCENARIOS.map((sc) => {
           const active = state.activeScenario && state.activeScenario.id === sc.id ? 'is-active' : '';
@@ -2142,7 +2280,7 @@
           const lit = litToolIds.includes(t.id) || litToolIds.includes(t.label);
           return `
             <span class="tool-chip ${lit ? 'is-lit' : ''}" title="${escHtml(t.id)}">
-              <span style="color:${lit ? '#9a741d' : dom.accent}">${TOOL_ICONS[t.icon] || TOOL_ICONS.cube}</span>
+              <span style="color:${lit ? '#7a5a14' : dom.accent}">${TOOL_ICONS[t.icon] || TOOL_ICONS.cube}</span>
               <span>${escHtml(t.label)}</span>
             </span>
           `;
@@ -2159,12 +2297,12 @@
                     ${dom.toolCount} 工具
                   </span>
                 </div>
-                <div class="text-[10px] text-[#909988] tracking-wide truncate">${escHtml(dom.en)}</div>
+                <div class="text-[10px] text-[#566052] tracking-wide truncate">${escHtml(dom.en)}</div>
               </div>
             </div>
             <div class="flex flex-wrap gap-1">
               ${chips}
-              ${extra > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] text-[#909988] bg-[#f8f5ec] border border-dashed border-[#c49b3b]/25">+${extra}</span>` : ''}
+              ${extra > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] text-[#566052] bg-[#f8f5ec] border border-dashed border-[#c49b3b]/25">+${extra}</span>` : ''}
             </div>
           </div>
         `;
@@ -2210,7 +2348,7 @@
 
       function renderAgentSpotlight(ag) {
         const ctxHtml = buildCtxPillsHtml(ag);
-        const modeTag = ag.badgeText || (ag.isSingleCore ? 'v7 单核 + 按需挂载' : '领域隔离执行');
+        const modeTag = ag.badgeText || (ag.isSingleCore ? 'v8 领域智能 + 按需挂载' : '领域隔离执行');
         document.getElementById('spotlightHost').innerHTML = `
           <div class="anim-breath-gold rounded-[28px] bg-[#fffdf8]/97 backdrop-blur-xl border border-[#c49b3b]/65 p-5 lg:p-6">
             <div class="pb-3.5 border-b border-[#c49b3b]/15">
@@ -2222,25 +2360,25 @@
                   </div>
                   <div>
                     <div class="flex items-center gap-2">
-                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]">${escHtml(ag.wave || 'v7 单核执行')}</span>
-                      <span id="spotAgentLiveBadge" class="text-[11px] text-[#1b7a58] inline-flex items-center gap-1 font-medium">
+                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]">${escHtml(ag.wave || 'v8 领域执行')}</span>
+                      <span id="spotAgentLiveBadge" class="text-[11px] text-[#156246] inline-flex items-center gap-1 font-medium">
                         <span class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>执行中
                       </span>
                     </div>
                     <div class="flex items-baseline gap-2 mt-1">
                       <h2 class="font-serif-cn text-[21px] font-bold text-[#0c1d17]">${escHtml(ag.role)}</h2>
-                      <span class="text-[11.5px] text-[#909988]">${escHtml(ag.en || '')}</span>
+                      <span class="text-[11.5px] text-[#566052]">${escHtml(ag.en || '')}</span>
                     </div>
                   </div>
                 </div>
-                <span class="text-[11px] px-3 py-1 rounded-full bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/30">${escHtml(modeTag)}</span>
+                <span class="text-[11px] px-3 py-1 rounded-full bg-[#f8f0dc] text-[#7a5a14] border border-[#c49b3b]/30">${escHtml(modeTag)}</span>
               </div>
               <div id="spotCtxStrip" class="v7-ctx-strip">${ctxHtml}</div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-4">
               <div class="lg:col-span-5 space-y-2.5">
-                <div class="text-[11px] font-semibold tracking-wider text-[#909988]">推理与上下文注入</div>
+                <div class="text-[11px] font-semibold tracking-wider text-[#566052]">推理与上下文注入</div>
                 <div id="spotThoughtsHost" class="space-y-2 max-h-[320px] overflow-y-auto pr-1">
                   ${(ag.thoughts || []).map((th, idx) => `
                     <div id="spotThought_${idx}" class="thought-row flex items-start gap-2.5 p-3 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/15">
@@ -2252,7 +2390,7 @@
               </div>
 
               <div class="lg:col-span-7 space-y-2.5">
-                <div class="text-[11px] font-semibold tracking-wider text-[#909988]">工具输入 / 输出流水线</div>
+                <div class="text-[11px] font-semibold tracking-wider text-[#566052]">工具输入 / 输出流水线</div>
                 <div id="spotToolsHost" class="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
                   ${(ag.tools || []).map((tl, idx) => {
                     const domMeta = DOMAIN_META_MAP[inferDomainFromTool(tl.id || tl.name)];
@@ -2261,14 +2399,14 @@
                       <div id="spotSweep_${idx}" class="exec-sweep hidden"></div>
                       <div class="relative z-10 flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                          <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#9a741d] inline-flex items-center justify-center shrink-0">
+                          <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#7a5a14] inline-flex items-center justify-center shrink-0">
                             ${TOOL_ICONS[tl.icon] || TOOL_ICONS.cube}
                           </span>
                           <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(tl.name)}</span>
                           ${domMeta ? `<span class="domain-tag">${escHtml(domMeta.name)}</span>` : ''}
                           ${tl.isLazy ? `<span class="lazy-tag">按需挂载</span>` : ''}
                         </div>
-                        <span id="spotStatus_${idx}" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f4f0e6] text-[#909988]">就绪</span>
+                        <span id="spotStatus_${idx}" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f4f0e6] text-[#566052]">就绪</span>
                       </div>
                       <div class="relative z-10 io-row">
                         <span class="io-badge is-in">IN</span>
@@ -2294,16 +2432,16 @@
               <div class="flex items-center gap-3.5">
                 <div class="w-13 h-13 shrink-0">${SEALS.blackboard}</div>
                 <div>
-                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#f8f0dc] text-[#9a741d] border border-[#c49b3b]/35">RunBlackboard</span>
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#f8f0dc] text-[#7a5a14] border border-[#c49b3b]/35">RunBlackboard</span>
                   <h2 class="font-serif-cn text-[20px] font-bold text-[#0c1d17] mt-1">${escHtml(bb.from)} → ${escHtml(bb.to)} · 事实交接</h2>
                 </div>
               </div>
-              <span class="text-[11px] text-[#1b7a58] bg-[#e3f2eb] px-3 py-1 rounded-full font-medium">结构化上下文共享</span>
+              <span class="text-[11px] text-[#156246] bg-[#e3f2eb] px-3 py-1 rounded-full font-medium">结构化上下文共享</span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-5">
               ${(bb.facts || []).map((f, idx) => `
                 <div id="bbFact_${idx}" class="thought-row p-4 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/20 flex flex-col gap-1">
-                  <span class="text-[11px] text-[#909988]">${escHtml(f.k)}</span>
+                  <span class="text-[11px] text-[#566052]">${escHtml(f.k)}</span>
                   <span class="font-serif-cn text-[16px] font-bold text-[#0c1d17]">${escHtml(f.v)}</span>
                 </div>
               `).join('')}
@@ -2315,7 +2453,7 @@
       function renderGateSpotlight(sc) {
         const g = sc.gate;
         const isL4 = !!sc.isL4Block;
-        const toneMap = { jade: 'text-[#1b7a58]', gold: 'text-[#9a741d]', rust: 'text-[#b54f2d]', ink: 'text-[#0c1d17]' };
+        const toneMap = { jade: 'text-[#156246]', gold: 'text-[#7a5a14]', rust: 'text-[#9c3f20]', ink: 'text-[#0c1d17]' };
 
         document.getElementById('spotlightHost').innerHTML = `
           <div class="${isL4 ? 'border-[#b54f2d]/65 shadow-[0_24px_56px_-22px_rgba(181,79,45,0.34)]' : 'anim-breath-jade border-[#1b7a58]/50'} rounded-[28px] bg-[#fffdf8]/98 backdrop-blur-xl border p-6">
@@ -2323,11 +2461,11 @@
               <div class="flex items-center gap-3.5">
                 <div class="w-14 h-14 shrink-0">${isL4 ? SEALS.guard : SEALS.gate}</div>
                 <div>
-                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${isL4 ? 'bg-[#faebe4] text-[#b54f2d]' : 'bg-[#e3f2eb] text-[#1b7a58]'}">${escHtml(g.level)}</span>
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${isL4 ? 'bg-[#faebe4] text-[#9c3f20]' : 'bg-[#e3f2eb] text-[#156246]'}">${escHtml(g.level)}</span>
                   <h2 class="font-serif-cn text-[20px] lg:text-[21px] font-bold text-[#0c1d17] mt-1">${escHtml(g.title)}</h2>
                 </div>
               </div>
-              <span class="text-[10.5px] font-mono ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">${isL4 ? 'ERP OMNI GUARD' : 'GATE v2'}</span>
+              <span class="text-[10.5px] font-mono ${isL4 ? 'text-[#9c3f20]' : 'text-[#156246]'}">${isL4 ? 'ERP OMNI GUARD' : 'GATE v2'}</span>
             </div>
 
             <div class="md-body text-[13.5px] leading-relaxed text-[#1d241c] mt-4 bg-[#faf7ef] border border-[#c49b3b]/15 rounded-2xl p-4">${renderMd(g.summary)}</div>
@@ -2335,7 +2473,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
               ${(g.kpis || []).map((k) => `
                 <div class="rounded-2xl bg-[#fbf8f0] border border-[#c49b3b]/20 p-3.5 text-center">
-                  <div class="text-[11px] text-[#909988]">${escHtml(k.label)}</div>
+                  <div class="text-[11px] text-[#566052]">${escHtml(k.label)}</div>
                   <div class="font-serif-cn text-[20px] font-bold mt-1 tabular-nums ${toneMap[k.tone] || 'text-[#0c1d17]'}">${escHtml(k.value)}</div>
                 </div>
               `).join('')}
@@ -2355,7 +2493,7 @@
                 `}
               </div>
             ` : `
-              <div class="mt-5 pt-4 border-t border-[#c49b3b]/15 flex items-center justify-between text-[12px] ${isL4 ? 'text-[#b54f2d]' : 'text-[#1b7a58]'}">
+              <div class="mt-5 pt-4 border-t border-[#c49b3b]/15 flex items-center justify-between text-[12px] ${isL4 ? 'text-[#9c3f20]' : 'text-[#156246]'}">
                 <span>${isL4 ? '已写入安全审计记录，业务数据零影响' : '只读核验通过 · 事实已对齐数据源'}</span>
                 <span class="font-semibold">${isL4 ? '拦截生效' : '已交付'}</span>
               </div>
@@ -2369,7 +2507,7 @@
             playChord([523.25, 659.25, 783.99, 1046.5], 0.08);
             spawnConfirmBurst(btn);
             document.getElementById('gateActionRow').innerHTML = `
-              <div class="w-full rounded-xl bg-[#e3f2eb] border border-[#1b7a58]/30 px-4 py-3 text-[13px] font-medium text-[#1b7a58] flex items-center justify-between">
+              <div class="w-full rounded-xl bg-[#e3f2eb] border border-[#1b7a58]/30 px-4 py-3 text-[13px] font-medium text-[#156246] flex items-center justify-between">
                 <span>✓ ${escHtml(g.confirmedText || '已确认')}</span>
                 <span class="text-[10.5px] font-mono">CONFIRMED</span>
               </div>
@@ -2415,7 +2553,10 @@
       function setTelemetry(latency, stepsVal, toolsText, sec = '0', realTokens = null) {
         _tweenMetric(document.getElementById('metricLatency'), 'latency', latency || 0, (v) => `${v} ms`);
         document.getElementById('metricTokens').textContent = String(stepsVal ?? 0);
-        document.getElementById('metricTools').textContent = toolsText || `16 / ${state.totalToolsCount}`;
+        let shownTools = toolsText || '16 领域工具';
+        const mt = String(shownTools).match(/^(\d+)\s*\/\s*\d+(\s*.*)?$/);
+        if (mt) shownTools = mt[1] + ' 领域工具';
+        document.getElementById('metricTools').textContent = shownTools;
         document.getElementById('metricSecurity').textContent = sec;
         const rt = document.getElementById('metricRealTokens');
         if (rt && realTokens !== undefined) {
@@ -2450,13 +2591,13 @@
         spotlight.classList.remove('is-visible');
         spotlight.classList.add('is-hidden');
 
-        document.getElementById('routerStatusBadge').textContent = `8 领域 · ${state.totalToolsCount} 工具`;
-        document.getElementById('routerStatusBadge').className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#1b7a58] border border-[#1b7a58]/20';
+        document.getElementById('routerStatusBadge').textContent = '16 领域工具';
+        document.getElementById('routerStatusBadge').className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#156246] border border-[#1b7a58]/20';
         document.getElementById('routerSubText').textContent = '语义路由 · 领域协同 · 安全校验';
 
         renderConstellation([], [], false);
         setPhase(0);
-        setTelemetry(0, 0, `${state.totalToolsCount} / ${state.totalToolsCount}`, '0');
+        setTelemetry(0, 0, '16 领域工具', '0');
 
         document.getElementById('btnPause').disabled = true;
         document.getElementById('btnPause').textContent = '暂停';
@@ -2581,8 +2722,8 @@
               agents.push({
                 domainId: did,
                 isSingleCore: isScSpan,
-                wave: isScSpan ? 'v7 单核直达' : (sp.wave != null ? `Wave ${sp.wave + 1}` : (spans.length > 1 ? `步骤 ${idx + 1}` : '单域直达')),
-                role: isScSpan ? 'v7 单核智能中枢' : domMeta.name,
+                wave: isScSpan ? 'v8 领域直达' : (sp.wave != null ? `Wave ${sp.wave + 1}` : (spans.length > 1 ? `步骤 ${idx + 1}` : '单域直达')),
+                role: isScSpan ? 'v8 领域智能中枢' : domMeta.name,
                 en: isScSpan ? 'Single-Core · 16 Core + Deferred' : domMeta.en,
                 seal: isScSpan ? SEALS.router : domMeta.seal,
                 matchedSkill: sp.matched_skill || meta.matched_skill || null,
@@ -2647,10 +2788,10 @@
           id: trace.trace_id || `trace_${Date.now()}`,
           traceId: trace.trace_id || null,
           title: prompt.slice(0, 18),
-          tag: isL4Block ? 'L4 拦截' : (mode === 'dag' ? '多域协同' : '真实回放'),
+          tag: isL4Block ? '红线拦截' : (mode === 'dag' ? '多域协同' : '真实回放'),
           tagTone: isL4Block ? 'rust' : (mode === 'dag' ? 'gold' : 'jade'),
           prompt,
-          modeLabel: isL4Block ? 'L4 零延迟拦截' : (mode === 'dag' ? '多域 DAG 协同' : '单域精准路由'),
+          modeLabel: isL4Block ? '红线零延迟拦截' : (mode === 'dag' ? '多域协同' : '单域精准路由'),
           isL4Block,
           latencyMs: totalMs,
           tokenEst: toolSteps.length || agents.length,
@@ -2660,7 +2801,7 @@
           agents,
           blackboard,
           gate: {
-            level: isL4Block ? 'L4 安全红线 · 0ms 拦截' : (isError ? '执行异常' : (draftsCount + actionsCount > 0 ? 'L2 写操作草案 · 待人工确认' : (grounded ? 'L1 只读核验通过 · 数据已对齐' : 'L1 回答已生成'))),
+            level: isL4Block ? '安全红线 · 0ms 拦截' : (isError ? '执行异常' : (draftsCount + actionsCount > 0 ? '写操作草案 · 待人工确认' : (grounded ? '只读核验通过 · 数据已对齐' : '回答已生成'))),
             title: isL4Block ? '安全守卫已拦截高危操作' : (isError ? '本次请求未能完成' : (draftsCount + actionsCount > 0 ? '已生成安全草案，请在左侧草稿卡确认' : '真实数据校验完成，安全交付')),
             summary: answerText,
             kpis: [
@@ -2705,7 +2846,7 @@
         try {
           /* --- ACT 1: SLOW TYPEWRITER --- */
           setPhase(1);
-          setTelemetry(0, 0, `${state.totalToolsCount} / ${state.totalToolsCount}`);
+          setTelemetry(0, 0, '16 领域工具');
           constellation.classList.add('is-softened');
 
           const attachBox = document.getElementById('ribbonAttachmentBox');
@@ -2744,7 +2885,7 @@
 
           /* --- ACT 2: CONDENSE TO RADIANT ORB -> INJECT INTO CORE --- */
           setPhase(2);
-          setTelemetry(95, 1, `${state.totalToolsCount} → 筛选`);
+          setTelemetry(95, 1, '16 领域工具 → 筛选');
           twCursor.style.display = 'none';
 
           const textWrap = document.getElementById('ribbonTextWrap');
@@ -2770,7 +2911,7 @@
           const badge = document.getElementById('routerStatusBadge');
           badge.textContent = sc.modeLabel;
           badge.className = sc.isL4Block
-            ? 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#faebe4] text-[#b54f2d]'
+            ? 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#faebe4] text-[#9c3f20]'
             : 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]';
           document.getElementById('routerSubText').textContent = sc.isL4Block
             ? '触发最高安全规则 · 立即阻断'
@@ -2861,13 +3002,13 @@
 
                   if (card) card.classList.add('is-running');
                   if (sw) sw.classList.remove('hidden');
-                  if (st) { st.textContent = '执行中…'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d] font-medium'; }
+                  if (st) { st.textContent = '执行中…'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#7a5a14] font-medium'; }
                   playTone(659.25, 0.42, 0.028, 'triangle');
                   await waitMs(1050, runId);
 
                   if (card) { card.classList.remove('is-running'); card.classList.add('is-done'); }
                   if (sw) sw.classList.add('hidden');
-                  if (st) { st.textContent = '已返回'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium'; }
+                  if (st) { st.textContent = '已返回'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#156246] font-medium'; }
                   if (rs) rs.classList.remove('hidden');
                   playTone(783.99, 0.45, 0.032, 'triangle');
                   await waitMs(820, runId);
@@ -2949,7 +3090,7 @@
         lr.queue = lr.queue.then(async () => {
           if (lr.runId !== state.runId) return;
           setPhase(1);
-          setTelemetry(0, 0, `${state.totalToolsCount} / ${state.totalToolsCount}`);
+          setTelemetry(0, 0, '16 领域工具');
           constellation.classList.add('is-softened');
 
           const attachBox = document.getElementById('ribbonAttachmentBox');
@@ -3040,7 +3181,7 @@
           return;
         }
         const meta = isSc
-          ? { name: 'v7 单核智能中枢', en: 'Single-Core Brain · 16 核心 + 按需挂载', seal: SEALS.router }
+          ? { name: 'v8 领域智能中枢', en: 'Single-Core Brain · 16 核心 + 按需挂载', seal: SEALS.router }
           : (DOMAIN_META_MAP[did] || DOMAINS[0]);
         lr.spotlightOpen = true;
         lr.currentDomain = did;
@@ -3052,14 +3193,14 @@
         setPhase(4);
         setTrailChips([
           { text: lr.prompt.slice(0, 20) + (lr.prompt.length > 20 ? '…' : ''), tone: 'gold' },
-          { text: isSc ? 'v7 单核直达' : (lr.route.mode === 'dag' ? '多域 DAG 协同' : '实时执行'), tone: 'jade' },
+          { text: isSc ? 'v8 领域直达' : (lr.route.mode === 'dag' ? '多域协同' : '实时执行'), tone: 'jade' },
           { text: meta.name, tone: 'gold' }
         ]);
 
         renderAgentSpotlight({
           domainId: did,
           isSingleCore: isSc,
-          wave: waveLabel || (isSc ? 'v7 单核执行' : '实时执行'),
+          wave: waveLabel || (isSc ? 'v8 领域执行' : '实时执行'),
           role: meta.name,
           en: meta.en,
           seal: meta.seal,
@@ -3067,7 +3208,7 @@
           matchedMemories: lr.matchedMemories,
           deferredLoaded: lr.deferredLoaded,
           grounded: lr.groundedVerified,
-          thoughts: [isSc ? 'v7 统一大脑已启动：16 核心只读工具就绪，其余写/冷门工具按需延迟挂载。' : (lr.route.reason ? `路由判断：${lr.route.reason}` : `已进入 ${meta.name} 隔离域执行真实任务…`)],
+          thoughts: [isSc ? 'v8 领域智能已启动：16 个领域工具就绪，其余能力按需挂载。' : (lr.route.reason ? `路由判断：${lr.route.reason}` : `已进入 ${meta.name} 隔离域执行真实任务…`)],
           tools: []
         });
         const t0 = document.getElementById('spotThought_0');
@@ -3102,14 +3243,14 @@
             <div class="exec-sweep"></div>
             <div class="relative z-10 flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#9a741d] inline-flex items-center justify-center shrink-0">
+                <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#7a5a14] inline-flex items-center justify-center shrink-0">
                   ${TOOL_ICONS[inferToolIcon(toolName)] || TOOL_ICONS.cube}
                 </span>
                 <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(toolName)}</span>
                 ${domMeta ? `<span class="domain-tag">${escHtml(domMeta.name)}</span>` : ''}
                 ${o.isLazy ? `<span class="lazy-tag">按需挂载</span>` : ''}
               </div>
-              <span class="live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#9a741d] font-medium">执行中…</span>
+              <span class="live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#7a5a14] font-medium">执行中…</span>
             </div>
             <div class="relative z-10 io-row">
               <span class="io-badge is-in">IN</span>
@@ -3136,8 +3277,8 @@
           if (st) {
             st.textContent = (isErr ? '返回异常' : '已返回') + msTxt;
             st.className = isErr
-              ? 'live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#faebe4] text-[#b54f2d] font-medium'
-              : 'live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium';
+              ? 'live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#faebe4] text-[#9c3f20] font-medium'
+              : 'live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#156246] font-medium';
           }
           const rs = card.querySelector('.live-tool-res');
           const ob = card.querySelector('.live-tool-out-badge');
@@ -3201,8 +3342,8 @@
             playChord([311.13, 261.63], 0.08);
             spawnShockwaves(hubCenter, true);
             const badge = document.getElementById('routerStatusBadge');
-            badge.textContent = 'L4 零延迟拦截';
-            badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#faebe4] text-[#b54f2d]';
+            badge.textContent = '红线零延迟拦截';
+            badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#faebe4] text-[#9c3f20]';
             document.getElementById('routerSubText').textContent = '触发最高安全规则 · 立即阻断';
             setPhase(3);
             const card = document.getElementById('domainCard_guard');
@@ -3233,7 +3374,7 @@
           enqueueLiveStep(lr, async () => {
             const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
             const badge = document.getElementById('routerStatusBadge');
-            badge.textContent = isSc ? 'v7 单核直达 · 0ms' : (lr.route.mode === 'dag' ? '多域 DAG 协同' : '单域精准路由');
+            badge.textContent = isSc ? 'v8 领域直达 · 0ms' : (lr.route.mode === 'dag' ? '多域协同' : '单域精准路由');
             badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]';
             document.getElementById('routerSubText').textContent = isSc
               ? '统一大脑启动 · 16 核心工具就绪，其余按需延迟挂载'
@@ -3282,7 +3423,7 @@
             matched_skill: evt.matched_skill
           });
           enqueueLiveStep(lr, async () => {
-            ensureLiveSpotlightOpen(lr, evt.domain, isSc ? 'v7 单核执行' : (evt.wave != null ? `Wave ${evt.wave + 1}` : '领域执行'));
+            ensureLiveSpotlightOpen(lr, evt.domain, isSc ? 'v8 领域执行' : (evt.wave != null ? `Wave ${evt.wave + 1}` : '领域执行'));
             updateLiveCtxStrip(lr);
             if (evt.matched_skill && evt.matched_skill.name) {
               appendLiveThought(`命中经营 SOP「${evt.matched_skill.name}」，已注入标准作业流程。`);
@@ -3331,7 +3472,7 @@
             const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
             const card = document.getElementById(`domainCard_${inferredDom}`);
             if (card) spawnBeam(hubCenter, getRelCenter(card), 0.65 / state.speed, false);
-            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (evt.domain || inferredDom), lr.isSingleCore ? 'v7 单核执行' : '工具调用');
+            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (evt.domain || inferredDom), lr.isSingleCore ? 'v8 领域执行' : '工具调用');
             upsertLiveToolCard(toolName, evt.args || evt.params || {}, 'running', '', { isLazy: lr.deferredLoaded.includes(toolName) });
             setTelemetry(Date.now() - lr.startedAt, lr.toolCount, `${16 + lr.deferredLoaded.length} / ${state.totalToolsCount}`);
             playTone(659.25, 0.35, 0.024, 'triangle');
@@ -3359,7 +3500,7 @@
           lr.toolCount = Math.max(lr.toolCount, lr.steps.length);
           const resultPreview = formatStepResult(st);
           enqueueLiveStep(lr, async () => {
-            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (st.domain || evt.domain || inferredDom), lr.isSingleCore ? 'v7 单核执行' : '工具执行');
+            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (st.domain || evt.domain || inferredDom), lr.isSingleCore ? 'v8 领域执行' : '工具执行');
             if (st.thought) appendLiveThought(String(st.thought).slice(0, 140));
             upsertLiveToolCard(toolName, st.args || st.params || {}, 'done', resultPreview, {
               ok: st.ok !== false,
@@ -3494,19 +3635,19 @@
         const host = document.getElementById('tracesList');
         if (!host) return;
         if (!state.traces.length) {
-          host.innerHTML = '<div class="text-center text-[12px] text-[#909988] py-8">暂无真实执行记录，请在「真实对话」或 ERP 控制台提问后刷新。</div>';
+          host.innerHTML = '<div class="text-center text-[12px] text-[#566052] py-8">暂无真实执行记录，请在「真实对话」或 ERP 控制台提问后刷新。</div>';
           return;
         }
         host.innerHTML = state.traces.map((tr) => {
           const active = state.activeTraceId === tr.trace_id ? 'is-active' : '';
           const modeCls = tr.mode === 'reject'
-            ? 'bg-[#faebe4] text-[#b54f2d]'
-            : (tr.mode === 'dag' ? 'bg-[#f8f0dc] text-[#9a741d]' : 'bg-[#e3f2eb] text-[#1b7a58]');
-          const modeTxt = tr.mode === 'reject' ? 'L4 拦截' : (tr.mode === 'dag' ? 'DAG 协同' : '单域');
+            ? 'bg-[#faebe4] text-[#9c3f20]'
+            : (tr.mode === 'dag' ? 'bg-[#f8f0dc] text-[#7a5a14]' : 'bg-[#e3f2eb] text-[#156246]');
+          const modeTxt = tr.mode === 'reject' ? '红线拦截' : (tr.mode === 'dag' ? '多域协同' : '单域');
           return `
             <button data-trace-id="${escHtml(tr.trace_id)}" class="trace-item ${active} w-full text-left px-3 py-2.5 block">
               <div class="flex items-center justify-between gap-2 mb-1">
-                <span class="text-[10.5px] text-[#909988] tabular-nums">${escHtml(formatTraceTime(tr.started_at))} · ${tr.total_ms || 0} ms</span>
+                <span class="text-[10.5px] text-[#566052] tabular-nums">${escHtml(formatTraceTime(tr.started_at))} · ${tr.total_ms || 0} ms</span>
                 <span class="shrink-0 text-[9.5px] px-2 py-0.5 rounded-full font-medium ${modeCls}">${modeTxt}</span>
               </div>
               <p class="text-[12px] font-medium text-[#0c1d17] line-clamp-2">${escHtml(tr.text || '(无文本)')}</p>
@@ -3526,7 +3667,7 @@
       async function loadTracesList(silent = false) {
         const host = document.getElementById('tracesList');
         if (!silent && host) {
-          host.innerHTML = '<div class="text-center text-[12px] text-[#909988] py-8">正在加载真实执行记录…</div>';
+          host.innerHTML = '<div class="text-center text-[12px] text-[#566052] py-8">正在加载真实执行记录…</div>';
         }
         try {
           const resp = await fetch('/api/v2/traces?limit=30', { headers: apiHeaders() });
@@ -3536,7 +3677,7 @@
           renderTracesList();
         } catch (e) {
           if (!silent && host) {
-            host.innerHTML = '<div class="text-center text-[12px] text-[#909988] py-8">当前处于离线模式，无法加载服务端回放记录。</div>';
+            host.innerHTML = '<div class="text-center text-[12px] text-[#566052] py-8">当前处于离线模式，无法加载服务端回放记录。</div>';
           }
         }
       }
@@ -3601,7 +3742,7 @@
           sc.agents[0].tools.forEach((_, i) => {
             document.getElementById(`spotTool_${i}`)?.classList.add('is-done');
             const st = document.getElementById(`spotStatus_${i}`);
-            if (st) { st.textContent = '已返回'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#1b7a58] font-medium'; }
+            if (st) { st.textContent = '已返回'; st.className = 'shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#e3f2eb] text-[#156246] font-medium'; }
             document.getElementById(`spotResult_${i}`)?.classList.remove('hidden');
           });
           spotlight.classList.remove('is-hidden');
@@ -3697,11 +3838,111 @@
 
         const map = { dual: 'btnModeDual', stage: 'btnModeStage', erp: 'btnModeErp' };
         Object.entries(map).forEach(([k, id]) => {
-          document.getElementById(id).className = k === mode
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.className = k === mode
             ? 'px-3.5 py-1 rounded-full font-medium transition-all bg-[#fffdf8] text-[#0c1d17] shadow-sm'
             : 'px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]';
+          el.setAttribute('aria-pressed', String(k === mode));
+        });
+        document.querySelectorAll('#stageDrawer [data-stage-mode]').forEach((b) => {
+          const on = b.dataset.stageMode === mode;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', String(on));
         });
         setTimeout(resizeCanvases, 100);
+      }
+
+
+      /* ---------- 移动端抽屉：模态语义 + 焦点陷阱 + 焦点归还 ---------- */
+      let stageDrawerLastFocus = null;
+      function syncStageDrawerControls() {
+        const drawer = document.getElementById('stageDrawer');
+        if (!drawer) return;
+        drawer.querySelectorAll('[data-stage-mode]').forEach((b) => {
+          const on = b.dataset.stageMode === state.mode;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+        drawer.querySelectorAll('.speed-btn').forEach((b) => {
+          const on = Number(b.dataset.speed) === state.speed;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+        const pause = document.getElementById('btnPause');
+        const mPause = drawer.querySelector('[data-stage-action="pause"]');
+        if (pause && mPause) { mPause.disabled = pause.disabled; mPause.textContent = pause.textContent.trim(); }
+        const replay = document.getElementById('btnReplay');
+        const mReplay = drawer.querySelector('[data-stage-action="replay"]');
+        if (replay && mReplay) mReplay.disabled = replay.disabled;
+        const soundLabel = document.getElementById('soundLabel');
+        const mSound = drawer.querySelector('[data-stage-action="sound"]');
+        if (soundLabel && mSound) mSound.textContent = soundLabel.textContent.trim() || '音效';
+      }
+      function openStageDrawer() {
+        const drawer = document.getElementById('stageDrawer');
+        const mask = document.getElementById('stageDrawerMask');
+        const btn = document.getElementById('btnStageMenu');
+        if (!drawer || !mask) return;
+        stageDrawerLastFocus = document.activeElement;
+        syncStageDrawerControls();
+        drawer.hidden = false; mask.hidden = false;
+        if (btn) btn.setAttribute('aria-expanded', 'true');
+        const close = document.getElementById('btnStageDrawerClose');
+        if (close) close.focus();
+      }
+      function closeStageDrawer() {
+        const drawer = document.getElementById('stageDrawer');
+        const mask = document.getElementById('stageDrawerMask');
+        const btn = document.getElementById('btnStageMenu');
+        if (!drawer || !mask || drawer.hidden) return;
+        drawer.hidden = true; mask.hidden = true;
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+        if (stageDrawerLastFocus && typeof stageDrawerLastFocus.focus === 'function') {
+          try { stageDrawerLastFocus.focus(); } catch (_) {}
+        }
+        stageDrawerLastFocus = null;
+      }
+      function bindStageDrawer() {
+        const drawer = document.getElementById('stageDrawer');
+        const mask = document.getElementById('stageDrawerMask');
+        const menu = document.getElementById('btnStageMenu');
+        const closeBtn = document.getElementById('btnStageDrawerClose');
+        if (!drawer || !mask || !menu) return;
+        menu.addEventListener('click', openStageDrawer);
+        if (closeBtn) closeBtn.addEventListener('click', closeStageDrawer);
+        mask.addEventListener('click', closeStageDrawer);
+        drawer.addEventListener('click', (e) => {
+          const modeBtn = e.target.closest('[data-stage-mode]');
+          if (modeBtn) { setViewMode(modeBtn.dataset.stageMode); closeStageDrawer(); return; }
+          const act = e.target.closest('[data-stage-action]');
+          if (!act) return;
+          const action = act.dataset.stageAction;
+          if (action === 'panorama') document.getElementById('btnResetPanorama').click();
+          else if (action === 'pause') document.getElementById('btnPause').click();
+          else if (action === 'replay') document.getElementById('btnReplay').click();
+          else if (action === 'sound') document.getElementById('btnSound').click();
+          requestAnimationFrame(() => { syncStageDrawerControls(); if (action !== 'pause') closeStageDrawer(); });
+        });
+        document.addEventListener('keydown', (e) => {
+          if (drawer.hidden) return;
+          if (e.key === 'Escape') { e.preventDefault(); closeStageDrawer(); return; }
+          if (e.key !== 'Tab') return;
+          const SEL = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+          const items = Array.from(drawer.querySelectorAll(SEL)).filter(el => el.offsetParent !== null);
+          if (!items.length) return;
+          const first = items[0], last = items[items.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        });
+        // 同步桌面按钮状态变化到抽屉（暂停/重播/音效由原按钮统一驱动）
+        const pause = document.getElementById('btnPause');
+        const replay = document.getElementById('btnReplay');
+        const soundLabel = document.getElementById('soundLabel');
+        if (window.MutationObserver) {
+          const obs = new MutationObserver(syncStageDrawerControls);
+          [pause, replay, soundLabel].forEach((el) => { if (el) obs.observe(el, { attributes: true, childList: true, characterData: true, subtree: true }); });
+        }
       }
 
       function init() {
@@ -3741,14 +3982,22 @@
           if (d.type === 't2s:replay' && d.trace_id) replayTraceById(d.trace_id);
         });
 
-        // Speed controls
+        // Speed controls（桌面与移动抽屉共享同一组按钮逻辑）
         document.querySelectorAll('.speed-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
             state.speed = Number(btn.dataset.speed) || 1.0;
             document.querySelectorAll('.speed-btn').forEach((b) => {
-              b.className = 'speed-btn px-2 py-0.5 rounded-full text-[#5b6355] hover:text-[#0c1d17] transition-all';
+              const on = Number(b.dataset.speed) === state.speed;
+              if (b.dataset.stageMobile === '1') {
+                b.className = 'speed-btn stage-opt-btn' + (on ? ' is-active' : '');
+              } else {
+                b.className = 'speed-btn px-2 py-0.5 rounded-full ' +
+                  (on ? 'bg-[#fffdf8] text-[#8a6414] font-semibold shadow-sm ' : 'text-[#556052] hover:text-[#0c1d17] ') +
+                  'transition-all';
+              }
+              b.setAttribute('aria-pressed', String(on));
             });
-            btn.className = 'speed-btn px-2 py-0.5 rounded-full bg-[#fffdf8] text-[#9a741d] font-semibold shadow-sm transition-all';
+            if (btn.dataset.stageMobile === '1') closeStageDrawer();
           });
         });
 
@@ -3771,6 +4020,8 @@
           document.getElementById('soundIconSlot').innerHTML = state.soundEnabled ? UI_ICONS.soundOn : UI_ICONS.soundOff;
           document.getElementById('soundLabel').textContent = state.soundEnabled ? '音效' : '静音';
         });
+
+        bindStageDrawer();
 
         // Connect live backend: real tools + cross-device SSE + traces
         hydrateRealTools();

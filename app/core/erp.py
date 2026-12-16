@@ -113,12 +113,6 @@ FINANCIAL_TYPES = {
     "advance_in": ("收预付款", "SYF", "会员",  False),
 }
 
-ALL_SUB_TYPES_EXTENDED = [
-    "采购", "销售", "采购退货", "销售退货", "其它", "调拨",
-    "盘点录入", "采购订单", "销售订单", "零售", "零售退货",
-    "组装单", "拆卸单", "请购单",
-]
-
 
 class ErpError(Exception):
     pass

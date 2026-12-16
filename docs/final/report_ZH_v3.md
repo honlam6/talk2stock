@@ -8,7 +8,7 @@
 | 项目标题 | Talk2Stock — Conversational Business Agent on a Real ERP |
 | 项目对接用户 / 赞助方 | 可信代理用户（2 名无 ERP 经验组员）＋ 公开仓库外部反馈（GitHub issue #1、#2） |
 | 开发平台与主要框架 | AI coding：ZCode / Codex / Claude Code；运行栈：Python 3.12+ 标准库（零第三方依赖）；原生 HTML/CSS/JS；jshERP（开源 ERP）；OpenAI-compatible 模型接口 |
-| 已发布系统 | http://111.91.30.23:8090/（`/` → 302 → `/ask`） |
+| 已发布系统 | http://<服务器IP>:8090/（`/` → 302 → `/ask`） |
 | 提交日期 | 2026-12-20 |
 
 **目录**
@@ -381,7 +381,7 @@ ERP 是一台“表单机器”。它默认操作者受过训练、供应商与�
 
 ### 6.3 访问与复现
 
-- 访问地址：http://111.91.30.23:8090/ （组外可直接打开；`/` 302 到 `/ask`）。
+- 访问地址：http://<服务器IP>:8090/ （组外可直接打开；`/` 302 到 `/ask`）。
 - 登录：使用 ERP 账号（演示账号由管理员分配；管理员账号用于诊断与配置）。
 - 本地复现：仓库根目录执行
 
@@ -405,7 +405,7 @@ cd app && python3 ../eval/run.py --full-chain --tag <tag> # 完整链路录单�
 
 ![图 A2 · 按登录用户持久化的会话历史侧栏](assets/v2/04-sidebar.png){width=76%}
 
-- 访问：http://111.91.30.23:8090/ （需 ERP 账号登录；演示账号由团队另行提供）。
+- 访问：http://<服务器IP>:8090/ （需 ERP 账号登录；演示账号由团队另行提供）。
 - 架构图：`docs/final/assets/architecture.png`。
 - Agent 循环图：`docs/final/assets/agent-loop.png`。
 - UI 证据：`docs/final/assets/v2/`，manifest 记录每张图的页面、视口与时间。

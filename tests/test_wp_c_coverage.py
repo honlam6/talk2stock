@@ -129,14 +129,14 @@ class TestWpCCoverage(unittest.TestCase):
         mem = permsmod.PermissionContext(login="alice", role="member", btn_codes={"1", "2"},
                                          depot_flag=True, allowed_depots={1, 3}, degraded=False)
         mctx = toolsmod.ToolContext(erp=self.erp, perm_ctx=mem)
-        data, note = toolsmod.REGISTRY.get("my_permissions").handler({}, mctx)
+        data, note, _extra = toolsmod.REGISTRY.get("my_permissions").handler({}, mctx)
         self.assertTrue(data["can_audit"])
         self.assertFalse(data["can_unaudit"])
         self.assertIn("仓库 ID [1, 3]", note)
 
         # system_messages DB 不可达时平滑回落 REST /msg/list
         with mock.patch("core.dbread._run", side_effect=RuntimeError("no db")):
-            mdata, _ = toolsmod.REGISTRY.get("system_messages").handler({"limit": 5}, self.tctx)
+            mdata, _, _extra = toolsmod.REGISTRY.get("system_messages").handler({"limit": 5}, self.tctx)
         self.assertEqual(mdata["count"], 2)
 
     # ---- C3: 官方 14 张报表通用工具 ----
@@ -147,7 +147,7 @@ class TestWpCCoverage(unittest.TestCase):
         self.assertEqual(len(enum_keys), 14)
         self.assertGreaterEqual(len(sp.examples), 6)
         for key in enum_keys:
-            data, note = sp.handler({"report_key": key, "begin_date": "2026-12-01", "end_date": "2026-12-13"}, self.tctx)
+            data, note, _extra = sp.handler({"report_key": key, "begin_date": "2026-12-01", "end_date": "2026-12-13"}, self.tctx)
             self.assertNotIn("error", data, f"report {key} failed: {data}")
             self.assertEqual(data["report_key"], key)
             self.assertEqual(data["returned"], 2)

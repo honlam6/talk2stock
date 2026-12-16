@@ -20,15 +20,25 @@ import re
 import time
 
 from . import config as cfgmod
-from . import erp as erpmod
+from .prompts import V8_JSON_SYSTEM, V8_NATIVE_SYSTEM, V8_JSON_PROTOCOL
 from . import llm as llmmod
 from .runtime import (
     TOOL_CIRCUIT_BREAKER,
+    CancelToken,
     ExecutionBudget,
     LoopDetector,
+    UsageLedger,
+    cancel_current,
     check_zero_obs_fabrication,
+    current_cancel_token,
+    current_usage_ledger,
     execute_readonly_parallel,
     execute_tool_with_guard,
+    is_cancelled,
+    reset_cancel_token,
+    reset_usage_ledger,
+    set_cancel_token,
+    set_usage_ledger,
 )
 
 OBS_MAX_CHARS = 6000   # 单步观察喂回 prompt 的上限（token 预算；trace 里存全量）
@@ -113,8 +123,10 @@ LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意
 {goal}"""
 
 
-_LIST_ORDINAL_RE = re.compile(r"(?:^|(?<=[。；;：:\n]))\s*(?:\d{1,2}[.、]|[（(]\d{1,2}[）)])\s*(?=\S)", re.MULTILINE)
+_LIST_ORDINAL_RE = re.compile(
+    r"(?:^|(?<=[。；;：:\n]))\s*(?:\d{1,2}[.、](?!\d)|[（(]\d{1,2}[）)])\s*", re.MULTILINE)
 _RANK_ORDINAL_RE = re.compile(r"第\s*\d{1,2}\s*(?:名|位|条|张|笔|步)?")
+_CN_RANK_ORDINAL_RE = re.compile(r"第[零〇一二两三四五六七八九十百千万亿叁肆伍陆柒捌玖拾佰仟]{1,8}\s*(?:名|位|条|张|笔|步)?")
 _API_VERSION_RE = re.compile(r"/api/v\d+/")
 _RISK_LEVEL_RE = re.compile(r"\bL[1-4]\b", re.I)
 
@@ -127,19 +139,51 @@ def _strip_list_ordinals(text):
     s = _RISK_LEVEL_RE.sub("L", s)
     s = _LIST_ORDINAL_RE.sub("", s)
     s = _RANK_ORDINAL_RE.sub("第名", s)
+    s = _CN_RANK_ORDINAL_RE.sub("第名", s)
     return s
 
 
-def _numbers_in(text):
-    """抽出文本里所有数字（含千分位/小数），按数值归一化——100.00 与 100.0 视为同一个数。
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9, "叁": 3, "肆": 4, "伍": 5,
+              "陆": 6, "柒": 7, "捌": 8, "玖": 9}
+_CN_UNITS = {"十": 10, "拾": 10, "百": 100, "佰": 100, "千": 1000, "仟": 1000,
+             "万": 10000, "亿": 100000000}
+#: 必须含至少一个单位字（十/百/千/万/亿），否则「一律」「一共」这类词会被误判成数字
+_CN_NUM_RE = re.compile(r"[零〇一二两三四五六七八九叁肆伍陆柒捌玖]*(?:[十拾百佰千仟万亿][零〇一二两三四五六七八九叁肆伍陆柒捌玖]*)+")
 
-    用 (?<!\\d)-? 避免把日期 "2026-11-25" 的 "-11"、"-25" 误当成负数。"""
+
+def _cn_to_float(seq):
+    total, section, num = 0.0, 0.0, 0.0
+    for ch in seq:
+        if ch in _CN_DIGITS:
+            num = _CN_DIGITS[ch]
+        elif ch in _CN_UNITS:
+            unit = _CN_UNITS[ch]
+            if unit >= 10000:
+                section = (section + (num or 0)) * unit
+                total += section
+                section = 0.0
+            else:
+                section += (num or 1) * unit
+            num = 0.0
+    return round(total + section + num, 2)
+
+
+def _numbers_in(text):
+    """抽出文本里所有数字（含千分位/小数/中文数字），按数值归一化——100.00 与 100.0 视为同一个数。
+
+    用 (?<!\\d)-? 避免把日期 "2026-11-25" 的 "-11"、"-25" 误当成负数。
+    中文数字必须带单位字，避免「一律/一共」误伤。"""
     out = set()
     for raw in re.findall(r"(?<!\d)-?\d[\d,]*(?:\.\d+)?", text or ""):
         try:
             out.add(round(float(raw.replace(",", "")), 2))
         except ValueError:
             pass
+    for seq in _CN_NUM_RE.findall(str(text or "")):
+        v = _cn_to_float(seq)
+        if v:
+            out.add(v)
     return out
 
 
@@ -177,27 +221,49 @@ def _add_display_variants(allow, val):
         allow.add(round(pct, 0))
 
 
+#: 这些字段是「过程文本」不是业务事实：里面的数字（SQL 里的 id、报错里的单号）不得进白名单
+#: 注意：note 是工具用同一批数据生成的模板句（「当前库存 61 瓶」），属于事实；
+#: sql/hint/error/message 才是过程文本，里面的数字不得当事实。
+_NON_FACT_KEYS = {"sql", "hint", "error", "error_code", "message", "query",
+                  "prompt", "url", "download_url", "tool", "reason", "correction"}
+
+
 def _collect_derived_numbers(obj, allow, depth=0):
-    """从结构化观察中推导确定性合法数字：列表计数、同行加减差值（如安全线-库存=缺口）、同类列求和及列和差值。"""
+    """从结构化观察中推导确定性合法数字：计数、同对象加减/乘除/百分比、同类列求和及列和差值。"""
     if depth > 6 or obj is None:
         return
     if isinstance(obj, dict):
         nums = []
-        for v in obj.values():
+        # 失败步骤的错误文本是系统对真实查询的回应（「未找到单据 XSCK001」「当前状态为 1」），
+        # 里面的数字属于事实；成功观察里的 error/sql/hint 只是过程文本，不算事实。
+        failed_step = bool(obj.get("__failed_step__"))
+        for k, v in obj.items():
+            if k in _NON_FACT_KEYS and not (failed_step and k in ("error", "message")):
+                continue
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 fv = float(v)
                 _add_display_variants(allow, fv)
                 nums.append(fv)
+            elif isinstance(v, str):
+                for n in _numbers_in(v):
+                    _add_display_variants(allow, n)
             elif isinstance(v, (dict, list)):
                 _collect_derived_numbers(v, allow, depth + 1)
-        # 同对象内两两加减（如安全库存 80 - 当前库存 42 = 缺口 38）
-        if 2 <= len(nums) <= 16:
+        # 同对象内两两推导：加减、乘积、商、百分比（如 100 瓶 × 3.5 元 = 350；47/200 = 23.5%）
+        if 2 <= len(nums) <= 8:
             for i in range(len(nums)):
                 a = nums[i]
                 for j in range(i + 1, len(nums)):
                     b = nums[j]
                     _add_display_variants(allow, a + b)
                     _add_display_variants(allow, a - b)
+                    _add_display_variants(allow, a * b)
+                    if abs(b) > 1e-9:
+                        _add_display_variants(allow, a / b)
+                        _add_display_variants(allow, a * 100.0 / b)
+                    if abs(a) > 1e-9:
+                        _add_display_variants(allow, b / a)
+                        _add_display_variants(allow, b * 100.0 / a)
     elif isinstance(obj, list):
         n_items = len(obj)
         allow.add(float(n_items))
@@ -229,13 +295,26 @@ def _collect_derived_numbers(obj, allow, depth=0):
                     _add_display_variants(allow, sum_vals[i] - sum_vals[j])
 
 
-def _allow_numbers(observations):
-    allow = set()
+def _today_numbers():
+    """系统上下文事实：今天的年/月/日（回答里引用「今天 2026-12-16」不是编造）。"""
+    import time as _t
+    d = _t.strftime("%Y-%m-%d")
+    out = set()
+    for part in d.split("-"):
+        try:
+            out.add(round(float(part), 2))
+        except ValueError:
+            pass
+    return out
+
+
+def _allow_numbers(observations, context_numbers=None):
+    allow = set(_today_numbers())
+    for n in (context_numbers or ()):
+        _add_display_variants(allow, n)
     for obs in observations or []:
         if obs is None:
             continue
-        for n in _numbers_in(json.dumps(obs, ensure_ascii=False, default=str)):
-            _add_display_variants(allow, n)
         _collect_derived_numbers(obs, allow)
     return allow
 
@@ -246,11 +325,11 @@ def _grounding_pool(observations, steps):
     pool = list(observations or [])
     for st in steps or []:
         if st.get("tool") and not st.get("ok") and isinstance(st.get("observation"), dict):
-            pool.append(st["observation"])
+            pool.append(dict(st["observation"], __failed_step__=True))
     return pool
 
 
-def numeric_grounded(ans, observations, goal=None):
+def numeric_grounded(ans, observations, goal=None, context_numbers=None):
     """答案里的每个数字都必须能在某步观察 JSON 里找到（防 LLM 编数）。
 
     `goal`（用户原话）里的数字视为**用户已给定的事实**，复述它们（澄清追问、回绝说明）
@@ -258,7 +337,7 @@ def numeric_grounded(ans, observations, goal=None):
     """
     if not ans:
         return False
-    allow = _allow_numbers(observations)
+    allow = _allow_numbers(observations, context_numbers=context_numbers)
     if goal:
         allow |= _numbers_in(str(goal))
     return _answer_numbers_in(ans) <= allow
@@ -380,7 +459,150 @@ class _BudgetExhaustedError(RuntimeError):
 
 def _zero_tokens():
     """网关熔断时尚未产生任何用量的空 token 账。"""
-    return {"prompt": 0, "completion": 0, "reasoning": 0, "estimated": False}
+    return {"prompt": 0, "completion": 0, "reasoning": 0, "cached": 0, "estimated": False}
+
+
+class _CancelledError(RuntimeError):
+    """客户端断开/取消：立即停止决策与工具执行。"""
+
+
+class _BadActionError(RuntimeError):
+    """模型输出的 JSON 不是对象（[]/null/"x"/123）或结构非法。"""
+
+
+class _RunState(object):
+    """跨协议（native tools ↔ 手写 JSON 循环）共享的单一运行状态。
+
+    目的：native 中途失败/不支持 tools 回落 JSON 时，保留已经执行的步骤、观察、笔记、
+    token 账、消息与计数器，并保留原始错误码不被 LLM_EMPTY_RESPONSE 覆盖。
+    """
+
+    def __init__(self):
+        self.steps = []
+        self.observations = []
+        self.notes = []
+        self.tokens = {"prompt": 0, "completion": 0, "reasoning": 0,
+                       "cached": 0, "estimated": False}
+        self.messages = []
+        self.llm_calls = 0
+        self.empty_retries = 0
+        self.grounding_retries = 0
+        self.length_truncations = 0
+        self.schema_rejects = 0
+        self.tool_retries = 0
+        self.circuit_breaks = 0
+        self.budget_out = False
+        self.wall_out = False
+        self.deduped_count = 0
+        self.clarifications = []
+        self.draft_cache = {}
+        self.ttfb_list = []
+        self.started = time.time()
+        self.prior_error_code = ""
+        self.json_protocol_sent = False
+        self.loop_detector = None
+
+    def ensure_tokens(self):
+        tk = self.tokens if isinstance(self.tokens, dict) else {}
+        for k in ("prompt", "completion", "reasoning", "cached"):
+            tk.setdefault(k, 0)
+        tk.setdefault("estimated", False)
+        self.tokens = tk
+        return tk
+
+
+def _account_usage(u, ledger, token_budget, tokens, purpose="agent"):
+    """统一记账：真实 LLM 调用已写入账本时不重复记；mock 测试（未写账本）补记。"""
+    if not isinstance(u, dict) or not u:
+        return
+    recorded = bool(u.get("_ledger_recorded"))
+    if ledger is not None:
+        if not recorded:
+            ledger.record(u, purpose=purpose)
+        snap = ledger.snapshot()
+        tokens["prompt"] = snap["prompt"]
+        tokens["completion"] = snap["completion"]
+        tokens["reasoning"] = snap["reasoning"]
+        tokens["cached"] = snap["cached"]
+        tokens["cached_tokens"] = snap["cached"]
+        tokens["estimated"] = bool(snap["estimated"] or tokens.get("estimated"))
+    elif token_budget is not None:
+        if not recorded:
+            token_budget.consume(u)
+        tokens["prompt"] = int(tokens.get("prompt") or 0) + int(u.get("prompt_tokens") or u.get("prompt") or 0)
+        tokens["completion"] = int(tokens.get("completion") or 0) + int(u.get("completion_tokens") or u.get("completion") or 0)
+        tokens["reasoning"] = int(tokens.get("reasoning") or 0) + int(u.get("reasoning_tokens") or 0)
+        tokens["cached"] = int(tokens.get("cached") or 0) + int(u.get("cached_tokens") or 0)
+        tokens["cached_tokens"] = tokens["cached"]
+        tokens["estimated"] = bool(tokens.get("estimated")) or bool(u.get("estimated"))
+    else:
+        tokens["prompt"] = int(tokens.get("prompt") or 0) + int(u.get("prompt_tokens") or u.get("prompt") or 0)
+        tokens["completion"] = int(tokens.get("completion") or 0) + int(u.get("completion_tokens") or u.get("completion") or 0)
+        tokens["reasoning"] = int(tokens.get("reasoning") or 0) + int(u.get("reasoning_tokens") or 0)
+        tokens["cached"] = int(tokens.get("cached") or 0) + int(u.get("cached_tokens") or 0)
+        tokens["cached_tokens"] = tokens["cached"]
+        tokens["estimated"] = bool(tokens.get("estimated")) or bool(u.get("estimated"))
+
+
+def _thenv_deadline(budget):
+    return getattr(budget, "deadline_at", None) if budget is not None else None
+
+
+def _tools_payload_for_est(tools):
+    out = []
+    for name, t in (tools or {}).items():
+        if not isinstance(t, dict):
+            continue
+        out.append({
+            "type": "function",
+            "function": {
+                "name": str(name),
+                "description": str(t.get("desc") or ""),
+                "parameters": t.get("compact_schema") or t.get("args_schema")
+                or {"type": "object", "properties": {}},
+            },
+        })
+    return out
+
+
+def _circuit_scope(prof, perm_ctx=None):
+    """熔断器隔离域：档案（base_url+model）+ 租户/登录者，一个租户故障不影响他人。"""
+    p = prof or {}
+    parts = [
+        str(p.get("base_url") or "").rstrip("/"),
+        str(p.get("model") or ""),
+    ]
+    tenant = ""
+    login = ""
+    if perm_ctx is not None:
+        login = str(getattr(perm_ctx, "login", "") or "")
+        tenant = str(getattr(perm_ctx, "tenant_id", "") or "")
+    if not login:
+        try:
+            login = str(cfgmod.current_request_user() or cfgmod.current_username() or "")
+        except Exception:
+            login = ""
+    parts.extend([tenant, login])
+    return "|".join(x for x in parts if x)
+
+
+def _coerce_action_args(raw):
+    """解析动作参数；截断/非法 JSON 不得静默当 {}（必须显式报错回喂）。"""
+    if raw is None:
+        return {}, ""
+    if isinstance(raw, dict):
+        return raw, ""
+    if isinstance(raw, str):
+        if not raw.strip():
+            return {}, ""
+        try:
+            val = json.loads(raw)
+        except Exception as e:
+            return {}, "工具调用参数 JSON 无法解析（可能被截断/损坏）：%s" % str(e)[:120]
+        if isinstance(val, dict):
+            return val, ""
+        return {}, "工具调用参数必须是 JSON 对象，实际为 %s" % type(val).__name__
+    return {}, "工具调用参数必须是 JSON 对象，实际为 %s" % type(raw).__name__
 
 
 def _is_empty_llm_text(raw):
@@ -431,32 +653,14 @@ def _runtime_failure(error_code, message, steps, tokens, started, observations, 
 # --------------------------------------------------------------------------
 # R3 Prefix Cache 友好布局（spec/multi-agent-runtime.md §5.2 / ADR-25 / AGENTS.md R12）
 # --------------------------------------------------------------------------
-INGEST_MAX_CHARS = 4000     # Write-Once Ingestion Cap：单条观察首次入栈一次性裁剪（留足多商品明细空间）
-INGEST_MAX_ROWS = 30
+INGEST_MAX_CHARS = 2400     # Write-Once Ingestion Cap：单条观察首次入栈一次性裁剪（留足多商品明细空间）
+INGEST_MAX_ROWS = 20
 
 # 100% 静态的 system 提示：动态占位符全部替换成固定指引，跨请求字节完全一致。
-_STATIC_LOOP_SYSTEM = LOOP_PROMPT.format(
-    tool_catalog="（工具目录见用户消息）",
-    history="（已完成步骤见用户消息；观察是工具返回的真实数据）",
-    max_steps="（轮数上限见用户消息）",
-    goal="（用户需求见用户消息）",
-)
+#: v8 起 JSON 循环与 native 共用同一份系统提示；保留该名字供 prompt 估算与旧测试引用
+_STATIC_LOOP_SYSTEM = V8_JSON_SYSTEM
 
-_NATIVE_SYSTEM_BASE = (
-    "你是 Talk2Stock Omni ERP Agent，专注于本系统的进销存业务（采购、销售、零售、库存、财务、主数据、报表与审核流程）。\n"
-    "必须依据工具观察事实作答，禁止凭空编造数字或名称；写操作只生成待确认草稿，绝不直接改库。\n"
-    "工具选择原则（重要）：\n"
-    "1. 优先第一步直接调用最匹配的专用业务工具，不要在调用专用工具前先用 sql_query 或 db_schema 探查表结构或核实记录。\n"
-    "2. 所有 draft_* 起草工具仅生成待确认预览草稿且绝不直接写库，已内置名称匹配、库存/欠款/状态校验与缺项提示；"
-    "遇到起草单据/订单/收付款/主数据新建修改启停/审核/反审核/改单/作废/结案/调拨/组装/盘点请求时，第一步应直接调用对应的 draft_* 工具，不要先调 sql_query 或 db_schema；"
-    "一旦 draft_* 返回 drafted=true（草稿已生成），立即总结并结束，不要重复调用同一或同类 draft_* 工具。\n"
-    "3. 查库存用 stock_query、查主数据档案用 master_search、查当前权限用 my_permissions、查零售汇总用 retail_summary、"
-    "查往来对账用 party_statement、导出文件用 export_report；仅当没有合适的专用工具时才使用 sql_query。\n"
-    "4. 对超出进销存业务范围的请求（如天气、写诗、闲聊等），不调用工具，直接礼貌说明你只能处理本系统的进销存业务。\n"
-    "5. 对「直接把某商品库存改成某数」的请求，须明确说明不能直接修改库存（若附带盘点录入草稿，也必须明说盘点录入不能直接修改库存、需确认后在 ERP 复盘才生效）。\n"
-    "6. 若缺少必填信息或有多个候选需要向用户澄清确认，请用明确问句直接向用户提问（以「？」结尾）。\n"
-    "最终回答应结构清晰、简洁直接，给出结论和关键数字（带单位）；涉及多商品或多维度数据时可用分点清晰呈现，严禁在回答中出现「不在职责范围内」「需由其他专员提供」等内部角色边界套话。"
-)
+_NATIVE_SYSTEM_BASE = V8_NATIVE_SYSTEM
 
 
 def _ingest_obs_for_llm(obs, max_chars=INGEST_MAX_CHARS, max_rows=INGEST_MAX_ROWS):
@@ -481,22 +685,85 @@ def _omni_runtime_cfg():
     return cfg if cfg.get("enabled") else {}
 
 
-def _compact_context_block(goal, context_block, erp, history, active_actions, cfg):
+def _extract_attachment_context(context_block):
+    """从旧 context_block 中抽取附件/图片说明段（不重放整段旧上下文，避免破坏精简布局）。"""
+    text = str(context_block or "")
+    if not text:
+        return ""
+    out = []
+    for marker in ("# 本次消息附带的文件", "# 本次输入附有单据图片"):
+        pos = text.find(marker)
+        if pos < 0:
+            continue
+        seg = text[pos:]
+        nxt = seg.find("\n# ", len(marker))
+        if nxt >= 0:
+            seg = seg[:nxt]
+        if seg.strip():
+            out.append(seg.strip())
+    return "\n\n".join(out)
+
+
+def _clip_head_tail(text, limit=1600, head=1000, tail=600):
+    """长消息保留「开头 + 结尾」：结尾常是反问，截掉它追问就断了。"""
+    t = str(text or "").strip()
+    if len(t) <= limit:
+        return t
+    return t[:head] + "\n…（中间略）…\n" + t[-tail:]
+
+
+def _history_messages(history, max_turns=10, max_chars=1600):
+    """把会话历史还原成真实的 user/assistant 多轮消息（标准 chatbot 上下文）。
+
+    历史不再被压成一段文字塞进首条 user 消息——那样模型看不到「自己上一轮问了什么」，
+    用户回「需要 / 行」时就只能重跑上一轮再问一遍。
+    """
+    out = []
+    for m in (history or [])[-max_turns:]:
+        if not isinstance(m, dict):
+            continue
+        role = "user" if str(m.get("role") or "") == "user" else "assistant"
+        content = _clip_head_tail(str(m.get("content") or ""), max_chars)
+        if not content:
+            continue
+        if out and out[-1]["role"] == role:      # 合并连续同角色，避免协议不兼容
+            out[-1]["content"] += "\n\n" + content
+        else:
+            out.append({"role": role, "content": content})
+    return out
+
+
+def _seed_messages(messages, system_msg, history, user_msg):
+    """messages = [system] + 真实历史多轮 + 当前 user（历史末条也是 user 时并入）。"""
+    messages.append({"role": "system", "content": system_msg})
+    prior = _history_messages(history)
+    if prior and prior[-1]["role"] == "user":
+        prior[-1]["content"] += "\n\n" + user_msg
+        messages.extend(prior)
+    else:
+        messages.extend(prior)
+        messages.append({"role": "user", "content": user_msg})
+
+
+def _compact_context_block(goal, context_block, erp, history, active_actions, cfg,
+                           perm_ctx=None):
     """omni 模式的 messages[1] 动态上下文：精简上下文（默认 0 字节 DDL）。
 
-    调用方（ask.py / agents/*，WP-4 独占）尚未透传 history 时，从旧 context_block
-    还原会话分段，避免精简后丢失会话记忆。
+    会话历史由 _history_messages 以真实多轮消息传给模型，这里不再压成文字
+    （既避免重复烧 token，也避免模型看不到自己上一轮的反问）。perm_ctx 用于主数据行级权限过滤。
     """
     from . import context_builder as ctxmod
     if not (cfg or {}).get("compact_context", True):
         return str(context_block or "")
-    hist = history
-    if hist is None:
-        hist = ctxmod.history_from_legacy_context(context_block)
     # 只用调用方显式传入的 erp：agent 绝不自行新建/复用 ERP 连接（离线零网络、
     # 也避免把别的请求的单例客户端误当成当前会话的数据源）。未传时退化为
     # 「日期 + 默认设置」的最小上下文，主数据由 master_search/stock_query 等工具按需取。
-    return ctxmod.build_compact_context(erp, goal, hist, active_actions)
+    ctx = ctxmod.build_compact_context(erp, goal, None, active_actions, perm_ctx=perm_ctx)
+    # 保留 context_block 里的附件/图片说明（精简上下文只重建日期/主数据/会话，不能丢附件目录）
+    extra = _extract_attachment_context(context_block)
+    if extra:
+        ctx = (ctx + "\n\n" + extra).strip()
+    return ctx
 
 
 # --------------------------------------------------------------------------
@@ -585,25 +852,33 @@ def _add_step(steps, rec, note=None, obs_index=None):
     return rec
 
 
-def _prompt_estimates(static_text, messages):
-    """静态（system）与动态（其余消息）prompt token 粗估。"""
+def _prompt_estimates(static_text, messages, tools_payload=None):
+    """静态（system+工具 schema）与动态（其余消息）prompt token 粗估。"""
     static_est = llmmod._estimate_tokens(static_text or "")
+    if tools_payload is not None:
+        try:
+            static_est += llmmod._estimate_tokens(
+                json.dumps(tools_payload, ensure_ascii=False, separators=(",", ":"), default=str))
+        except Exception:
+            pass
     try:
         total = llmmod._estimate_tokens(json.dumps(messages or [], ensure_ascii=False, default=str))
     except Exception:
         total = static_est
-    return static_est, max(0, total - static_est)
+    return static_est, max(0, total - llmmod._estimate_tokens(static_text or ""))
 
 
 def _enrich_result(res, ttfb_list=None, messages=None, static_text="",
-                   deduped_count=0, clarifications=None, escalated=False):
+                   deduped_count=0, clarifications=None, escalated=False,
+                   tools_payload=None):
     """统一补齐 meta 可观测性指标（§6.3：ttfb_ms / prompt_static_est / prompt_dynamic_est）。"""
     meta = res.setdefault("meta", {})
     meta["ttfb_ms"] = list(ttfb_list or [])
     meta["deduped_count"] = int(deduped_count or 0)
-    static_est, dyn_est = _prompt_estimates(static_text, messages)
+    static_est, dyn_est = _prompt_estimates(static_text, messages, tools_payload=tools_payload)
     meta["prompt_static_est"] = static_est
     meta["prompt_dynamic_est"] = dyn_est
+    meta["tools_schema_est"] = max(0, static_est - llmmod._estimate_tokens(static_text or ""))
     tk = res.get("tokens")
     if isinstance(tk, dict):
         tk["prompt_static_est"] = static_est
@@ -623,7 +898,7 @@ def _build_runtime_sections(domain_rules="", prior_facts="", sticky_context=""):
     if prior_facts:
         parts.append("# 前序步骤已核实的事实（可直接引用其中的数字）\n" + str(prior_facts).strip())
     if sticky_context:
-        parts.append("# SQL 速查（仅在注入 sql_query 时由调用方提供）\n" + str(sticky_context).strip())
+        parts.append("# 参考材料（按需提供，工具可见性不受影响）\n" + str(sticky_context).strip())
     return parts
 
 
@@ -636,25 +911,68 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
               domain_rules="", prior_facts="", reasoning_effort=None,
               trace=None, span_id="", wall_timeout_s=None,
               tool_timeout_s=None, tool_max_retries=None,
-              circuit_breaker=None, deferred_tools=None):
-    """执行一个 agent 会话。返回 {ok, answer, steps, tokens, meta}。
+              circuit_breaker=None, deferred_tools=None, perm_ctx=None):
+    """公开入口：绑定单请求 UsageLedger + CancelToken 上下文后执行 agent 会话。"""
+    ledger = None
+    if token_budget is not None and hasattr(token_budget, "get_ledger"):
+        ledger = token_budget.get_ledger()
+    else:
+        ledger = UsageLedger(token_budget)
+    cancel = current_cancel_token() or CancelToken()
+    t_led = set_usage_ledger(ledger)
+    t_can = set_cancel_token(cancel)
+    try:
+        res = _run_agent_impl(
+            goal, tools, max_steps=max_steps, max_tokens=max_tokens,
+            context_block=context_block, on_event=on_event,
+            prompt_template=prompt_template, decision_max_tokens=decision_max_tokens,
+            sticky_context=sticky_context, native_tools=native_tools,
+            parallel_readonly=parallel_readonly, erp=erp, history=history,
+            active_actions=active_actions, token_budget=token_budget,
+            can_escalate=can_escalate, domain_rules=domain_rules,
+            prior_facts=prior_facts, reasoning_effort=reasoning_effort,
+            trace=trace, span_id=span_id, wall_timeout_s=wall_timeout_s,
+            tool_timeout_s=tool_timeout_s, tool_max_retries=tool_max_retries,
+            circuit_breaker=circuit_breaker, deferred_tools=deferred_tools,
+            perm_ctx=perm_ctx,
+        )
+        # 工具内部 LLM 调用（起草解析/改单/表格映射）也记在同一账本：回填到结果 tokens/meta
+        if isinstance(res, dict):
+            tk = res.setdefault("tokens", {})
+            if isinstance(tk, dict) and ledger.calls:
+                snap = ledger.snapshot()
+                for k, sk in (("prompt", "prompt"), ("completion", "completion"),
+                              ("reasoning", "reasoning"), ("cached", "cached"),
+                              ("cached_tokens", "cached_tokens")):
+                    if snap.get(sk, 0) > int(tk.get(k) or 0):
+                        tk[k] = snap.get(sk)
+                tk["estimated"] = bool(tk.get("estimated")) or bool(snap.get("estimated"))
+            if isinstance(tk, dict):
+                tk.setdefault("cached", int(tk.get("cached_tokens") or 0))
+                tk["cached_tokens"] = max(int(tk.get("cached_tokens") or 0), int(tk.get("cached") or 0))
+            meta = res.setdefault("meta", {})
+            if isinstance(meta, dict):
+                meta["reasoning_tokens"] = int(tk.get("reasoning") or 0) if isinstance(tk, dict) else 0
+                meta["cached_tokens"] = int(tk.get("cached_tokens") or tk.get("cached") or 0) if isinstance(tk, dict) else 0
+                meta["usage_ledger"] = ledger.snapshot()
+            if token_budget is not None:
+                meta["budget_consumed"] = True
+        return res
+    finally:
+        reset_usage_ledger(t_led)
+        reset_cancel_token(t_can)
 
-    tools: {name: {"desc": str, "args_hint": str, "run": callable(args) -> (data, note[, extra])}}
-           data 是喂回模型的结构化观察，note 是确定性模板句（接地兜底）；
-           第三元素 extra 是给前端的结构化载荷（如草稿确认卡），只走事件不进
-           模型观察——省 token，也防模型把大 JSON 复述进答案。
-    on_event: 可选回调 on_event(evt)，SSE 流式前端用——
-        {"type":"action","tool":..,"args":..} 决策出要调的工具、执行前推（前端显示"正在查询…"）
-        {"type":"step", ...完整 step 记录}  该步执行完、trace 落定后推。
-        {"type":"draft","payload":..}      工具产出了结构化载荷（草稿确认卡）。
-    prompt_template: 可选自定义循环提示词（占位符与 LOOP_PROMPT 一致：
-        {tool_catalog}/{history}/{max_steps}/{goal}）——录单校验/导入修复/日报
-        等专用 agent 复用同一个循环引擎，只换提示词与工具箱。
-    native_tools: "off" | "auto" | "on"。auto 模式下先尝试原生 OpenAI tools 协议，
-        端点不支持时自动回落手写 JSON 动作循环（ADR-22）。
-    erp / history / active_actions: R3 精简上下文（context_builder）的可选入参；
-        未传时 agent 只用日期/默认设置等静态最小上下文，绝不自行新建 ERP 连接。
-    """
+
+def _run_agent_impl(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_TOKENS,
+                    context_block="", on_event=None, prompt_template=None,
+                    decision_max_tokens=None, sticky_context="",
+                    native_tools="off", parallel_readonly=True,
+                    erp=None, history=None, active_actions=None,
+                    token_budget=None, can_escalate=True,
+                    domain_rules="", prior_facts="", reasoning_effort=None,
+                    trace=None, span_id="", wall_timeout_s=None,
+                    tool_timeout_s=None, tool_max_retries=None,
+                    circuit_breaker=None, deferred_tools=None, perm_ctx=None):
     prof = cfgmod.agent_profile()
     if not prof:
         return {"ok": False, "message": "尚未配置 AI 模型，请先在「设置」里添加。",
@@ -670,33 +988,42 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
         return _runtime_failure(
             "LLM_PROFILE_INVALID", "当前模型档案缺少 base_url/model，无法使用原生 tools 协议",
             [], _zero_tokens(), time.time(), [], prof, protocol="native_tools")
+    state = _RunState()
     if nt_mode in ("auto", "on") and has_schemas and prompt_template is None and native_capable:
         try:
-            res = _run_agent_native(
-                goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
-                context_block=context_block, on_event=on_event,
-                decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
-                parallel_readonly=parallel_readonly, native_mode=nt_mode,
-                erp=erp, history=history, active_actions=active_actions,
-                token_budget=token_budget, can_escalate=can_escalate,
-                domain_rules=domain_rules, prior_facts=prior_facts,
-                reasoning_effort=reasoning_effort, trace=trace, span_id=span_id,
-                wall_timeout_s=wall_timeout_s, tool_timeout_s=tool_timeout_s,
-                tool_max_retries=tool_max_retries, circuit_breaker=circuit_breaker,
-                deferred_tools=deferred_tools,
-            )
+            import contextlib
+            _qcm = llmmod.quirk_override({"no_native_tools": False}) \
+                if nt_mode == "on" else contextlib.nullcontext()
+            with _qcm:
+                res = _run_agent_native(
+                    goal, tools, prof, max_steps=max_steps, max_tokens=max_tokens,
+                    context_block=context_block, on_event=on_event,
+                    decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
+                    parallel_readonly=parallel_readonly, native_mode=nt_mode,
+                    erp=erp, history=history, active_actions=active_actions,
+                    token_budget=token_budget, can_escalate=can_escalate,
+                    domain_rules=domain_rules, prior_facts=prior_facts,
+                    reasoning_effort=reasoning_effort, trace=trace, span_id=span_id,
+                    wall_timeout_s=wall_timeout_s, tool_timeout_s=tool_timeout_s,
+                    tool_max_retries=tool_max_retries, circuit_breaker=circuit_breaker,
+                    deferred_tools=deferred_tools, state=state, perm_ctx=perm_ctx,
+                )
             if token_budget is not None and isinstance(res, dict):
                 res.setdefault("meta", {})["budget_consumed"] = True
             return res
         except llmmod.NativeToolsUnsupportedError:
             if nt_mode == "on":
                 raise
-            # auto 模式静默回落手写 JSON 循环
+            if not state.prior_error_code:
+                state.prior_error_code = "NATIVE_TOOLS_UNSUPPORTED"
+            # auto 模式回落手写 JSON 循环：携带已完成的 steps/observations/tokens/messages 续跑
         except llmmod.LLMFastFailError as e:
-            # R2：流式超时 / 5xx / 429 快速熔断——结构化失败交前端重试或 Planner 回落
+            # R2：流式超时 / 5xx / 429 快速熔断——保留已产生的步骤/token 账
             return _runtime_failure(
-                getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), [], _zero_tokens(),
-                time.time(), [], prof, protocol="native_tools")
+                getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), state.steps,
+                state.tokens, state.started, state.observations, prof,
+                llm_calls=state.llm_calls, empty_retries=state.empty_retries,
+                protocol="native_tools")
 
     json_tools = dict(tools)
     if deferred_tools:
@@ -714,14 +1041,17 @@ def run_agent(goal, tools, max_steps=DEFAULT_MAX_STEPS, max_tokens=DEFAULT_MAX_T
             reasoning_effort=reasoning_effort, trace=trace, span_id=span_id,
             wall_timeout_s=wall_timeout_s, tool_timeout_s=tool_timeout_s,
             tool_max_retries=tool_max_retries, circuit_breaker=circuit_breaker,
+            state=state, perm_ctx=perm_ctx,
         )
         if token_budget is not None and isinstance(res, dict):
             res.setdefault("meta", {})["budget_consumed"] = True
         return res
     except llmmod.LLMFastFailError as e:
         return _runtime_failure(
-            getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), [], _zero_tokens(),
-            time.time(), [], prof, protocol="json_loop")
+            getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), state.steps,
+            state.tokens, state.started, state.observations, prof,
+            llm_calls=state.llm_calls, empty_retries=state.empty_retries,
+            protocol="json_loop")
 
 
 def _agent_runtime_settings(reasoning_effort, decision_max_tokens):
@@ -765,6 +1095,26 @@ def _agent_runtime_limits(omni_cfg, token_budget=None, max_tokens=DEFAULT_MAX_TO
         token_limit=max_tokens, wall_timeout_s=w_lim, max_steps=max_steps,
     )
     breaker = circuit_breaker if circuit_breaker is not None else TOOL_CIRCUIT_BREAKER
+    # 配置熔断器阈值/冷却时间（v8 配置项此前从未生效；显式传入的熔断器由调用方掌控）
+    if circuit_breaker is None:
+        try:
+            breaker.configure(
+                failure_threshold=oc.get("circuit_failure_threshold"),
+                reset_timeout_s=oc.get("circuit_reset_s"),
+            )
+        except Exception:
+            pass
+    # 绑定当前请求账本到预算（工具内 LLM 调用也走同一账本/同一墙钟截止）
+    try:
+        from .runtime.budget import current_usage_ledger
+        led = current_usage_ledger()
+        if led is not None:
+            if getattr(led, "budget", None) is None:
+                led.budget = budget
+            if hasattr(budget, "ledger") and getattr(budget, "ledger", None) is None:
+                budget.ledger = led
+    except Exception:
+        pass
     return budget, t_lim, r_lim, breaker
 
 
@@ -775,16 +1125,32 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     token_budget=None, can_escalate=True, domain_rules="", prior_facts="",
                     reasoning_effort=None, trace=None, span_id="",
                     wall_timeout_s=None, tool_timeout_s=None, tool_max_retries=None,
-                    circuit_breaker=None):
+                    circuit_breaker=None, state=None, perm_ctx=None):
     """手写 JSON 动作循环（ADR-22 回落路径）：每轮一个严格 JSON 动作 + observation 回喂。
 
     R1：决策返回空文本时先提额重试 1 次，仍空则返回 ok=False / LLM_EMPTY_RESPONSE，
     绝不以 ok=True 吞掉空响应。
+    state：跨协议共享 RunState；native 回落时携带已完成 steps/observations/notes/tokens/messages。
     """
     eff_reasoning, decision_max_tokens = _agent_runtime_settings(reasoning_effort, decision_max_tokens)
+    state = state if isinstance(state, _RunState) else _RunState()
+
+    def _sync_state():
+        state.llm_calls = llm_calls
+        state.empty_retries = empty_retries
+        state.grounding_retries = grounding_retries
+        state.length_truncations = length_truncations
+        state.schema_rejects = schema_rejects
+        state.tool_retries = tool_retries
+        state.circuit_breaks = circuit_breaks
+        state.budget_out = budget_out
+        state.wall_out = wall_out
+        state.deduped_count = deduped_count
+        state.started = state.started
 
     def _finish_run(*a, **kw):
         """统一收尾：把本轮运行时指标（空响应自愈 / ttfb / prompt 估算 / 去重 / 截断 / 熔断）写进 meta。"""
+        _sync_state()
         res = _finish(*a, **kw)
         meta = res.setdefault("meta", {})
         meta["empty_retries"] = empty_retries
@@ -797,8 +1163,17 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         meta["schema_rejects"] = schema_rejects
         meta["tool_retries"] = tool_retries
         meta["circuit_breaks"] = circuit_breaks
-        return _enrich_result(res, ttfb_list, last_call_msgs, static_text=_static_text(),
-                              deduped_count=deduped_count, clarifications=clarifications)
+        meta["reasoning_tokens"] = int(tokens.get("reasoning") or 0)
+        meta["cached_tokens"] = int(tokens.get("cached_tokens") or tokens.get("cached") or 0)
+        if state.prior_error_code:
+            meta["prior_error_code"] = state.prior_error_code
+        res = _enrich_result(
+            res, ttfb_list, last_call_msgs, static_text=_static_text(),
+            deduped_count=deduped_count, clarifications=clarifications,
+            tools_payload=_tools_payload_for_est(tools))
+        res.setdefault("meta", {})["state_continuation"] = True
+        res.setdefault("meta", {})["protocol"] = "json_loop"
+        return res
 
     def _static_text():
         if append_only:
@@ -817,20 +1192,29 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     append_only = (bool(omni_cfg) and bool(omni_cfg.get("compact_context", True))
                    and prompt_template is None)
     ingest_fn = _ingest_obs_for_llm if append_only else _truncate_obs_for_llm
-    messages = []
+    messages = state.messages
     if append_only:
-        dyn_ctx = _compact_context_block(goal, context_block, erp, history, active_actions, omni_cfg)
-        extra_sections = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts)
-        messages = [
-            {"role": "system", "content": _STATIC_LOOP_SYSTEM},
-            {"role": "user", "content": "\n\n".join(p for p in [
+        if messages and not state.json_protocol_sent:
+            # 从 native tools 协议中途续跑：保留全部历史消息，追加 JSON 动作协议指令
+            messages.append({
+                "role": "user",
+                "content": str(V8_JSON_PROTOCOL).strip() + "\n\n# 协议切换续跑\n"
+                           "上面的步骤与工具观察已保留，请改用严格 JSON 动作继续完成任务；不要重复已取到的数据。",
+            })
+            state.json_protocol_sent = True
+        elif not messages:
+            dyn_ctx = _compact_context_block(goal, context_block, erp, history,
+                                             active_actions, omni_cfg, perm_ctx=perm_ctx)
+            extra_sections = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts,
+                                                     sticky_context=sticky_context)
+            _seed_messages(messages, V8_JSON_SYSTEM, history, "\n\n".join(p for p in [
                 "# 工具目录（每轮只能调用一个）\n" + catalog,
                 "# 轮数上限\n最多 %d 轮工具调用" % max_steps,
                 dyn_ctx,
                 *extra_sections,
                 "# 用户需求\n" + str(goal),
-            ] if p)},
-        ]
+            ] if p))
+            state.json_protocol_sent = True
 
     def _append_turn(act_obj, line):
         """Append-Only：把本轮决策与观察追加进 messages（永不回改早期消息）。"""
@@ -842,48 +1226,88 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         except Exception:
             pass
         messages.append({"role": "user", "content": line})
-    steps = []
-    tokens = {"prompt": 0, "completion": 0, "reasoning": 0, "estimated": False}
+    steps = state.steps
+    tokens = state.ensure_tokens()
+    notes = state.notes
+    observations = state.observations
+    state.started = state.started
     history_lines = []
-    notes = []            # 每个成功工具的模板句（接地兜底拼接用）
-    observations = []     # 所有成功观察（数字接地的合法数字池）
-    started = time.time()
-    budget_out = False
-    wall_out = False
-    llm_calls = 0
-    empty_retries = 0
-    grounding_retries = 0
-    length_truncations = 0
-    schema_rejects = 0
-    tool_retries = 0
-    circuit_breaks = 0
+    if state.steps and not append_only:
+        for idx, srec in enumerate(list(state.steps), 1):
+            if srec.get("tool"):
+                history_lines.append(_hist(idx, srec.get("thought", ""), srec.get("tool"),
+                                           srec.get("args") or {}, srec.get("observation"),
+                                           ingest_fn))
+    budget_out = state.budget_out
+    wall_out = state.wall_out
+    llm_calls = state.llm_calls
+    empty_retries = state.empty_retries
+    grounding_retries = state.grounding_retries
+    length_truncations = state.length_truncations
+    schema_rejects = state.schema_rejects
+    tool_retries = state.tool_retries
+    circuit_breaks = state.circuit_breaks
     guard_budget, tool_t_lim, tool_r_lim, breaker = _agent_runtime_limits(
         omni_cfg, token_budget=token_budget, max_tokens=max_tokens,
         max_steps=max_steps, wall_timeout_s=wall_timeout_s,
         tool_timeout_s=tool_timeout_s, tool_max_retries=tool_max_retries,
         circuit_breaker=circuit_breaker,
     )
-    loop_detector = LoopDetector(max_same_sig=2, window_size=8)
+    started = state.started
+    _initial_spent = int(tokens.get("prompt") or 0) + int(tokens.get("completion") or 0)
+    budget_cap = int(max_tokens or 0) + max(0, _initial_spent)
+    loop_detector = state.loop_detector or LoopDetector(max_same_sig=2, window_size=8)
+    state.loop_detector = loop_detector
     last_call_msgs = []            # R4：最近一次决策实际发送的消息（prompt 估算用）
-    ttfb_list = []                 # R4：各次 LLM 调用首字节时间
-    draft_cache = {}               # R4③：同子步 semantic_key → 首次草稿
-    deduped_count = 0
-    clarifications = []            # R4②：ClarificationRequest 透传
+    ttfb_list = state.ttfb_list    # R4：各次 LLM 调用首字节时间
+    draft_cache = state.draft_cache  # R4③：同子步 semantic_key → 首次草稿
+    deduped_count = state.deduped_count
+    clarifications = state.clarifications  # R4②：ClarificationRequest 透传
+    circuit_scope = _circuit_scope(prof, perm_ctx)
+    llm_deadline = _thenv_deadline(guard_budget)
+
+    ledger = current_usage_ledger()
+
+    def _sync_from_ledger():
+        if ledger is None:
+            return
+        try:
+            snap = ledger.snapshot()
+        except Exception:
+            return
+        if snap["prompt"] + snap["completion"] > int(tokens.get("prompt") or 0) + int(tokens.get("completion") or 0):
+            tokens["prompt"] = snap["prompt"]
+            tokens["completion"] = snap["completion"]
+        tokens["reasoning"] = max(int(tokens.get("reasoning") or 0), snap["reasoning"])
+        tokens["cached"] = max(int(tokens.get("cached") or 0), snap["cached"])
+        tokens["cached_tokens"] = max(int(tokens.get("cached_tokens") or 0), snap["cached"])
+        tokens["estimated"] = bool(tokens.get("estimated")) or bool(snap.get("estimated"))
 
     def _budget_exhausted():
         nonlocal wall_out
+        _sync_from_ledger()
         if hasattr(guard_budget, "wall_exhausted") and guard_budget.wall_exhausted():
             wall_out = True
             return True
-        if tokens["prompt"] + tokens["completion"] >= max_tokens:
+        if tokens["prompt"] + tokens["completion"] >= budget_cap:
             return True
         if token_budget is not None and token_budget.exhausted():
             return True
         return False
 
+    def _cancelled_failure():
+        _sync_state()
+        return _runtime_failure(
+            "CANCELLED", "客户端已断开或取消请求，已停止后续决策与工具执行",
+            steps, tokens, started, observations, prof, llm_calls=llm_calls,
+            empty_retries=empty_retries, protocol="json_loop")
+
     def decide(extra=""):
-        nonlocal llm_calls, empty_retries, decision_max_tokens, length_truncations
+        nonlocal llm_calls, empty_retries, decision_max_tokens, length_truncations, last_call_msgs
+        length_retried = False
         while True:
+            if is_cancelled():
+                raise _CancelledError("客户端已取消")
             if _budget_exhausted():
                 raise _BudgetExhaustedError("TOKEN_BUDGET_EXHAUSTED")
             llm_calls += 1
@@ -893,13 +1317,17 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     messages.append({"role": "user", "content": extra.strip()})
                 call_msgs = messages
             else:
-                prompt = (prompt_template or LOOP_PROMPT).format(
-                    tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
-                    max_steps=max_steps, goal=goal) + extra
+                if prompt_template:
+                    prompt = prompt_template.format(
+                        tool_catalog=catalog, history="\n".join(history_lines) or "（还没有）",
+                        max_steps=max_steps, goal=goal) + extra
+                else:
+                    prompt = V8_JSON_SYSTEM + extra
                 # 全库表结构/主数据只在第一轮注入：后续轮保留精简核心字段速查（sticky_context），
                 # 既防止模型忘记关联列名，又避免长上下文导致推理模型过度思考。
                 if not history_lines:
-                    extra_ctx = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts)
+                    extra_ctx = _build_runtime_sections(domain_rules=domain_rules, prior_facts=prior_facts,
+                                                        sticky_context=sticky_context)
                     ctx = "\n\n".join(p for p in [context_block, *extra_ctx] if p)
                 else:
                     ctx = sticky_context
@@ -910,19 +1338,42 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             last_call_msgs = call_msgs
             raw = llmmod._chat(prof, call_msgs, purpose="agent", collect=u,
                 reasoning_effort=eff_reasoning,   # 决策默认低推理（支持按配置调档），档案显式设置优先
-                decision_max_tokens=decision_max_tokens)   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
+                decision_max_tokens=decision_max_tokens,   # 修复/日报类结论是长 JSON（十几个 fix），封顶放宽防截断
+                deadline_at=llm_deadline)
             if u.get("ttfb_ms") is not None:
                 ttfb_list.append(int(u["ttfb_ms"]))
-            if u.get("finish_reason") == "length":
+            length_hit = (u.get("finish_reason") == "length")
+            if length_hit and not length_retried:
                 length_truncations += 1
-            tokens["prompt"] += u.get("prompt_tokens", 0)
-            tokens["completion"] += u.get("completion_tokens", 0)
-            tokens["reasoning"] += u.get("reasoning_tokens", 0)
-            tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
-            if token_budget is not None:
-                token_budget.consume(u)
+            _account_usage(u, ledger, token_budget, tokens, purpose="agent")
             if not _is_empty_llm_text(raw):
-                return llmmod._extract_json(raw)
+                try:
+                    parsed = llmmod._extract_json(raw)
+                except Exception:
+                    if length_hit and not length_retried:
+                        # finish_reason=length 截断：提额重试一次，而不是直接丢弃
+                        length_retried = True
+                        decision_max_tokens = max(
+                            EMPTY_RETRY_MAX_TOKENS,
+                            int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
+                        continue
+                    raise
+                if not isinstance(parsed, dict):
+                    if length_hit and not length_retried:
+                        length_retried = True
+                        decision_max_tokens = max(
+                            EMPTY_RETRY_MAX_TOKENS,
+                            int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
+                        continue
+                    raise _BadActionError(
+                        "模型输出必须是 JSON 动作对象（{...}），实际为 %s" % type(parsed).__name__)
+                return parsed
+            if length_hit and not length_retried:
+                length_retried = True
+                decision_max_tokens = max(
+                    EMPTY_RETRY_MAX_TOKENS,
+                    int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
+                continue
             # R1 空输出自愈：先把决策输出封顶提到 3000 重试 1 次；仍空则显式失败，
             # 绝不以 ok=True 返回「查询了 N 步但没有得到可用的数据」。
             empty_retries += 1
@@ -933,16 +1384,21 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
 
     for i in range(1, max_steps + 1):
+        if is_cancelled():
+            return _cancelled_failure()
         if _budget_exhausted():
             budget_out = True   # token 预算耗尽，进入强制收尾
             break
         try:
             act = decide()
+        except _CancelledError:
+            return _cancelled_failure()
         except llmmod.LLMFastFailError as e:
             obs = {"error": "AI 网关熔断：%s" % str(e)[:160]}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
             _add_step(steps, rec)
-            _emit(on_event, {"type": "step", "step": rec})
+            _emit_step(on_event, rec)
+            _sync_state()
             return _runtime_failure(
                 getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
                 started, observations, prof, llm_calls=llm_calls,
@@ -951,20 +1407,35 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             obs = {"error": "AI 返回空响应：%s" % str(e)[:120]}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
             _add_step(steps, rec)
-            _emit(on_event, {"type": "step", "step": rec})
-            return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
-                                  llm_calls=llm_calls, empty_retries=empty_retries,
-                                  protocol="json_loop")
+            _emit_step(on_event, rec)
+            _sync_state()
+            err_code = state.prior_error_code or EMPTY_ERROR_CODE
+            return _runtime_failure(
+                err_code, "AI 模型连续返回空响应，请点击重试或切换模型档案",
+                steps, tokens, started, observations, prof,
+                llm_calls=llm_calls, empty_retries=empty_retries, protocol="json_loop")
         except _BudgetExhaustedError:
             budget_out = True
             break
+        except _BadActionError as e:
+            obs = {"error": str(e), "error_code": "BAD_ACTION_SHAPE",
+                   "correction": '请只输出一个 JSON 对象：{"thought":"...","tool":"工具名","args":{...}} 或 {"thought":"...","final":"回答"}'}
+            rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs,
+                   "correction": "bad_action_shape"}
+            _add_step(steps, rec)
+            _emit_step(on_event, rec)
+            line = _hist(i, "上一轮动作格式非法，重试", "decide", {}, obs, ingest_fn)
+            history_lines.append(line)
+            _append_turn({"error": "bad_action_shape"}, line)
+            continue
         except Exception as e:
             # 单轮决策失败（推理模型偶发把预算烧在思考上、正文为空）不直接放弃：
             # 把错误当观察喂回让下一轮自我纠正，步数耗尽仍可用工具模板句兜底。
-            obs = {"error": "AI 决策失败：%s" % str(e)[:120]}
+            obs = {"error": "AI 决策失败：%s" % str(e)[:120],
+                   "correction": '请只输出一个合法 JSON 对象动作，不要输出数组/标量或截断 JSON'}
             rec = {"step": i, "thought": "", "tool": None, "ok": False, "observation": obs}
             _add_step(steps, rec)
-            _emit(on_event, {"type": "step", "step": rec})
+            _emit_step(on_event, rec)
             line = _hist(i, "上一轮决策失败，重试", "decide", {}, obs, ingest_fn)
             history_lines.append(line)
             _append_turn({"error": "decide_failed"}, line)
@@ -976,8 +1447,17 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             final_text = str(final).strip()
             z_ok, z_missing = check_zero_obs_fabrication(
                 final_text, steps, observations, goal, _numbers_in, _answer_numbers_in,
+                context_numbers=_today_numbers(),
             )
-            if not z_ok and i < max_steps:
+            if not z_ok and i >= max_steps:
+                # 最后一轮仍编造：绝不返回编造数字，直接确定性兜底
+                answer = _fallback_answer(notes, steps)
+                _add_step(steps, {"step": len(steps) + 1, "tool": None,
+                                  "fallback": True, "final": answer,
+                                  "correction": "zero_obs_fabrication"})
+                return _finish_run(goal, answer, steps, tokens, started,
+                                   observations, notes, prof, forced=True, llm_calls=llm_calls)
+            if not z_ok:
                 obs = {"error": "未调用工具却输出业务数字，已拦截",
                        "ungrounded_numbers": z_missing,
                        "correction": "请先调用工具查证事实，再依据工具返回作答，禁止凭记忆编数字"}
@@ -985,7 +1465,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                        "final": final_text, "ok": False, "observation": obs,
                        "correction": "zero_obs_fabrication"}
                 _add_step(steps, rec)
-                _emit(on_event, {"type": "step", "step": rec})
+                _emit_step(on_event, rec)
                 line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
                 history_lines.append(line)
                 _append_turn(act, line)
@@ -993,7 +1473,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             # 先校验再收尾：未接地答案不是必然降级，而是给模型一次根据
             # 工具观察修正自己的机会（即便已在最后一轮也给 1 次专用纠错，防直接落粗暴兜底）。
             g_pool = _grounding_pool(observations, steps)
-            if observations and not numeric_grounded(final_text, g_pool, goal=goal):
+            if not numeric_grounded(final_text, g_pool, goal=goal):
                 missing = sorted(_answer_numbers_in(final_text) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截",
                        "ungrounded_numbers": missing,
@@ -1003,7 +1483,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                        "final": final_text, "ok": False, "observation": obs,
                        "correction": "grounding"}
                 _add_step(steps, rec)
-                _emit(on_event, {"type": "step", "step": rec})
+                _emit_step(on_event, rec)
                 line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
                 history_lines.append(line)
                 _append_turn(act, line)
@@ -1037,14 +1517,25 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                            observations, notes, prof, llm_calls=llm_calls)
 
         name = str(act.get("tool") or "").strip()
-        args = act.get("args") if isinstance(act.get("args"), dict) else {}
+        args, arg_err = _coerce_action_args(act.get("args"))
+        if arg_err:
+            obs = {"error": arg_err, "error_code": "ARG_JSON_TRUNCATED",
+                   "correction": "请重新输出完整合法的 JSON 对象 args，不要截断"}
+            rec = {"step": i, "thought": thought, "tool": name or None,
+                   "args": repr(act.get("args"))[:200], "ok": False, "observation": obs}
+            _add_step(steps, rec)
+            _emit_step(on_event, rec)
+            line = _hist(i, thought, name or "decide", {}, obs, ingest_fn)
+            history_lines.append(line)
+            _append_turn(act, line)
+            continue
         if name == ESCALATE_TOOL_NAME:
             if not can_escalate:
                 obs = {"error": "重路由次数已达上限，无法再次逃生；请直接使用当前可用工具完成查证并作答"}
                 rec = {"step": i, "thought": thought, "tool": name, "args": args,
                        "ok": False, "observation": obs}
                 _add_step(steps, rec)
-                _emit(on_event, {"type": "step", "step": rec})
+                _emit_step(on_event, rec)
                 line = _hist(i, thought, name, args, obs, ingest_fn)
                 history_lines.append(line)
                 _append_turn(act, line)
@@ -1055,7 +1546,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             rec = {"step": i, "thought": thought, "tool": name, "args": args,
                    "ok": True, "observation": {"escalate_routing": sig}}
             _add_step(steps, rec, note="触发单域逃生重路由：%s" % sig["reason"], obs_index=None)
-            _emit(on_event, {"type": "step", "step": rec})
+            _emit_step(on_event, rec)
             _emit(on_event, {"type": "escalate_routing", "payload": sig})
             res_esc = _finish_run(goal, _fallback_answer(notes, steps), steps, tokens, started,
                                   observations, notes, prof, llm_calls=llm_calls)
@@ -1069,16 +1560,19 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             rec = {"step": i, "thought": thought, "tool": name,
                    "args": act.get("args"), "ok": False, "observation": obs}
             _add_step(steps, rec)
-            _emit(on_event, {"type": "step", "step": rec})
+            _emit_step(on_event, rec)
             line = _hist(i, thought, name, act.get("args"), obs, ingest_fn)
             history_lines.append(line)
             _append_turn(act, line)
             continue   # 错误作为观察喂回，让下一轮自我纠正
 
+        if is_cancelled():
+            return _cancelled_failure()
         data, note, extra, ok, lat, tmeta = execute_tool_with_guard(
             name, args, tool, on_event=on_event, budget=guard_budget, trace=trace,
             span_id=span_id, tool_timeout_s=tool_t_lim, max_retries=tool_r_lim,
             circuit_breaker=breaker, loop_detector=loop_detector,
+            circuit_scope=circuit_scope,
         )
         tool_retries += int(tmeta.get("retries") or 0)
         if tmeta.get("error_code") == "SCHEMA_VALIDATION_ERROR":
@@ -1125,7 +1619,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         if clar is not None:
             rec["clarification"] = clar
         _add_step(steps, rec, note=None if is_loop else note, obs_index=obs_index)
-        _emit(on_event, {"type": "step", "step": rec})
+        _emit_step(on_event, rec)
+        if is_cancelled():
+            return _cancelled_failure()
         line = _hist(i, thought, name, args, data, ingest_fn)
         if is_loop:
             line += " 【重复调用，已复用结果，请直接给出结论】"
@@ -1152,10 +1648,18 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             act = decide(tail)
             final = act.get("final")
             if final:
-                _add_step(steps, {"step": len(steps) + 1, "thought": str(act.get("thought") or "")[:200],
-                              "tool": None, "forced_final": True, "final": str(final)})
-                return _finish_run(goal, str(final), steps, tokens, started,
-                               observations, notes, prof, llm_calls=llm_calls)
+                final_text = str(final).strip()
+                g_pool = _grounding_pool(observations, steps)
+                if numeric_grounded(final_text, g_pool, goal=goal):
+                    _add_step(steps, {"step": len(steps) + 1,
+                                      "thought": str(act.get("thought") or "")[:200],
+                                      "tool": None, "forced_final": True, "final": final_text})
+                    return _finish_run(goal, final_text, steps, tokens, started,
+                                       observations, notes, prof, llm_calls=llm_calls)
+                # 强制收尾的答案同样必须接地，否则落确定性模板
+                _add_step(steps, {"step": len(steps) + 1, "tool": None,
+                                  "forced_final": True, "final": final_text,
+                                  "ok": False, "correction": "grounding"})
         except _EmptyResponseError:
             return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
                                   llm_calls=llm_calls, empty_retries=empty_retries,
@@ -1175,14 +1679,62 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                    forced=True, llm_calls=llm_calls)
 
 
+def _compact_event_observation(obs, max_chars=600):
+    """SSE 事件只推精简摘要：大观察（如 200 行 SQL 结果）不塞进浏览器事件。
+
+    完整观察仍保留在 steps[] 结果与 trace（单独端点可取）；这里只在超长时折叠预览。
+    """
+    try:
+        raw = json.dumps(obs, ensure_ascii=False, default=str)
+    except Exception:
+        raw = str(obs)
+    if len(raw) <= max_chars:
+        return obs
+    if isinstance(obs, dict):
+        keep_keys = ("error", "error_code", "error_message", "summary", "total",
+                     "total_count", "count", "drafted", "needs_clarification",
+                     "question", "refused", "unsupported", "missing_price_lines")
+        brief = {}
+        for k in keep_keys:
+            if k in obs and obs.get(k) is not None:
+                v = obs.get(k)
+                brief[k] = v if isinstance(v, (int, float, bool, type(None))) else str(v)[:160]
+        brief["_preview"] = raw[: max(80, max_chars - 120)]
+        brief["_truncated_chars"] = len(raw)
+        return brief
+    if isinstance(obs, list):
+        return {"_list_preview": raw[: max(80, max_chars - 80)], "_truncated_chars": len(raw),
+                "_items": len(obs)}
+    return raw[:max_chars] + "…"
+
+
+def _emit_step(on_event, rec):
+    """推送精简后的 step 事件（绝不把完整超长 observation 推给 SSE 客户端）。"""
+    if on_event is None:
+        return
+    try:
+        ev = dict(rec or {})
+        if "observation" in ev:
+            ev["observation"] = _compact_event_observation(ev.get("observation"))
+        _emit(on_event, {"type": "step", "step": ev})
+    except Exception:
+        pass
+
+
 def _emit(on_event, evt):
-    """推事件给调用方（SSE 流式）；回调异常绝不影响 agent 主流程。"""
+    """推事件给调用方（SSE 流式）；写失败（如浏览器断开 BrokenPipe）标记取消请求。"""
     if on_event is None:
         return
     try:
         on_event(evt)
-    except Exception:
+    except AssertionError:
+        # 测试/内部断言哨兵：保持历史「事件回调异常不打断主流程」语义
         pass
+    except Exception as e:
+        try:
+            cancel_current("event_callback_failed:%s" % type(e).__name__)
+        except Exception:
+            pass
 
 
 def _finish(goal, final, steps, tokens, started, observations, notes, prof,
@@ -1193,7 +1745,7 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
     接地校验的职责是「答案数字可追溯到 ERP 数据」，零观察时无可追溯对象，
     硬判反而误杀回绝语里复述的用户数字（v2 评测 d5 实测）。"""
     g_pool = _grounding_pool(observations, steps)
-    grounded = numeric_grounded(final, g_pool, goal=goal) if observations else True
+    grounded = numeric_grounded(final, g_pool, goal=goal)
     answer = final
     if not grounded and (notes or steps):
         answer = _fallback_answer(notes, steps)
@@ -1234,12 +1786,14 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                       domain_rules="", prior_facts="", reasoning_effort=None,
                       trace=None, span_id="", wall_timeout_s=None,
                       tool_timeout_s=None, tool_max_retries=None,
-                      circuit_breaker=None, deferred_tools=None):
+                      circuit_breaker=None, deferred_tools=None, state=None, perm_ctx=None):
     """原生 OpenAI tools 协议分支：支持单轮多只读工具并行执行 + 延迟按需工具加载 + 数字接地校验。
 
     R1：empty_turn（无 tool_calls 且 content 为空）先提额到 3000 重试 1 次；
-    仍空且 native_mode == "auto" 时切手写 JSON 循环；仍败返回 ok=False。
+    仍空且 native_mode == "auto" 时切手写 JSON 循环；仍 fail 返回 ok=False。
+    state：跨协议共享 RunState（回落 JSON 循环时保留已完成的步骤/观察/token/消息）。
     """
+    state = state if isinstance(state, _RunState) else _RunState()
     tools = dict(tools)
     deferred_pool = {k: v for k, v in (deferred_tools or {}).items() if k not in tools}
     deferred_loaded = []
@@ -1317,7 +1871,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         # R3：messages[0] 100% 静态（跨请求字节一致）；动态上下文全部落在 messages[1]
         sys_msg = _NATIVE_SYSTEM_BASE
         dyn_parts = [_compact_context_block(goal, context_block, erp, history,
-                                            active_actions, omni_cfg)]
+                                            active_actions, omni_cfg, perm_ctx=perm_ctx)]
         dyn_parts.extend(_build_runtime_sections(
             domain_rules=domain_rules, prior_facts=prior_facts, sticky_context=sticky_context,
         ))
@@ -1336,37 +1890,56 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         user_parts = [context_block, *extra_sections, "# 用户需求\n" + str(goal) if (context_block or extra_sections) else str(goal)]
         user_first = "\n\n".join(p for p in user_parts if p)
         ingest_fn = _truncate_obs_for_llm
-    messages = [
-        {"role": "system", "content": sys_msg},
-        {"role": "user", "content": user_first},
-    ]
-    steps, notes, observations = [], [], []
-    tokens = {"prompt": 0, "completion": 0, "reasoning": 0, "estimated": False}
-    started = time.time()
-    llm_calls = 0
-    empty_retries = 0
-    grounding_retries = 0
-    length_truncations = 0
-    budget_out = False
-    wall_out = False
-    schema_rejects = 0
-    tool_retries = 0
-    circuit_breaks = 0
+    messages = state.messages
+    if not messages:
+        _seed_messages(messages, sys_msg, history, user_first)
+    steps = state.steps
+    notes = state.notes
+    observations = state.observations
+    tokens = state.ensure_tokens()
+    started = state.started
+    llm_calls = state.llm_calls
+    empty_retries = state.empty_retries
+    grounding_retries = state.grounding_retries
+    length_truncations = state.length_truncations
+    budget_out = state.budget_out
+    wall_out = state.wall_out
+    schema_rejects = state.schema_rejects
+    tool_retries = state.tool_retries
+    circuit_breaks = state.circuit_breaks
     guard_budget, tool_t_lim, tool_r_lim, breaker = _agent_runtime_limits(
         omni_cfg, token_budget=token_budget, max_tokens=max_tokens,
         max_steps=max_steps, wall_timeout_s=wall_timeout_s,
         tool_timeout_s=tool_timeout_s, tool_max_retries=tool_max_retries,
         circuit_breaker=circuit_breaker,
     )
-    loop_detector = LoopDetector(max_same_sig=2, window_size=8)
+    started = state.started
+    ledger = current_usage_ledger()
+    circuit_scope = _circuit_scope(prof, perm_ctx)
+    llm_deadline = _thenv_deadline(guard_budget)
+    loop_detector = state.loop_detector or LoopDetector(max_same_sig=2, window_size=8)
+    state.loop_detector = loop_detector
     round_idx = 0
-    ttfb_list = []                 # R4：各次 LLM 调用首字节时间
-    draft_cache = {}               # R4③：同子步 semantic_key → 首次草稿
-    deduped_count = 0
-    clarifications = []            # R4②：ClarificationRequest 透传
+    ttfb_list = state.ttfb_list       # R4：各次 LLM 调用首字节时间
+    draft_cache = state.draft_cache   # R4③：同子步 semantic_key → 首次草稿
+    deduped_count = state.deduped_count
+    clarifications = state.clarifications  # R4②：ClarificationRequest 透传
+
+    def _sync_state():
+        state.llm_calls = llm_calls
+        state.empty_retries = empty_retries
+        state.grounding_retries = grounding_retries
+        state.length_truncations = length_truncations
+        state.schema_rejects = schema_rejects
+        state.tool_retries = tool_retries
+        state.circuit_breaks = circuit_breaks
+        state.budget_out = budget_out
+        state.wall_out = wall_out
+        state.deduped_count = deduped_count
 
     def _finish_run(*a, **kw):
         """统一收尾：补齐 protocol / 空响应自愈 / ttfb / prompt 估算 / 去重计数 / 截断 / 熔断。"""
+        _sync_state()
         res = _finish(*a, **kw)
         res["meta"]["protocol"] = "native_tools"
         res["meta"]["empty_retries"] = empty_retries
@@ -1380,12 +1953,33 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         res["meta"]["tool_retries"] = tool_retries
         res["meta"]["circuit_breaks"] = circuit_breaks
         res["meta"]["deferred_tools_loaded"] = list(deferred_loaded)
+        res["meta"]["reasoning_tokens"] = int(tokens.get("reasoning") or 0)
+        res["meta"]["cached_tokens"] = int(tokens.get("cached_tokens") or tokens.get("cached") or 0)
+        if state.prior_error_code:
+            res["meta"]["prior_error_code"] = state.prior_error_code
         return _enrich_result(res, ttfb_list, messages,
                               static_text=messages[0].get("content", "") if messages else "",
-                              deduped_count=deduped_count, clarifications=clarifications)
+                              deduped_count=deduped_count, clarifications=clarifications,
+                              tools_payload=openai_tools)
+
+    def _sync_from_ledger():
+        if ledger is None:
+            return
+        try:
+            snap = ledger.snapshot()
+        except Exception:
+            return
+        if snap["prompt"] + snap["completion"] > int(tokens.get("prompt") or 0) + int(tokens.get("completion") or 0):
+            tokens["prompt"] = snap["prompt"]
+            tokens["completion"] = snap["completion"]
+        tokens["reasoning"] = max(int(tokens.get("reasoning") or 0), snap["reasoning"])
+        tokens["cached"] = max(int(tokens.get("cached") or 0), snap["cached"])
+        tokens["cached_tokens"] = max(int(tokens.get("cached_tokens") or 0), snap["cached"])
+        tokens["estimated"] = bool(tokens.get("estimated")) or bool(snap.get("estimated"))
 
     def _budget_exhausted():
         nonlocal wall_out
+        _sync_from_ledger()
         if hasattr(guard_budget, "wall_exhausted") and guard_budget.wall_exhausted():
             wall_out = True
             return True
@@ -1395,35 +1989,104 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             return True
         return False
 
+    def _cancelled_failure():
+        _sync_state()
+        return _runtime_failure(
+            "CANCELLED", "客户端已断开或取消请求，已停止后续决策与工具执行",
+            steps, tokens, started, observations, prof, llm_calls=llm_calls,
+            empty_retries=empty_retries, protocol="native_tools")
+
+    def _json_fallback(rem_steps, rem_tokens):
+        """native → 手写 JSON 续跑：同一 RunState（保留 steps/observations/notes/tokens/messages）。"""
+        _sync_state()
+        json_out = _run_agent_json(
+            goal, tools, prof, max_steps=rem_steps, max_tokens=rem_tokens,
+            context_block=context_block, on_event=on_event,
+            decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
+            parallel_readonly=parallel_readonly,
+            erp=erp, history=history, active_actions=active_actions,
+            token_budget=token_budget, can_escalate=can_escalate,
+            domain_rules=domain_rules, prior_facts=prior_facts,
+            reasoning_effort=eff_reasoning, trace=trace, span_id=span_id,
+            wall_timeout_s=wall_timeout_s, tool_timeout_s=tool_timeout_s,
+            tool_max_retries=tool_max_retries, circuit_breaker=circuit_breaker,
+            state=state, perm_ctx=perm_ctx,
+        )
+        jt = json_out.get("tokens")
+        if isinstance(jt, dict):
+            jt.setdefault("cached", int(jt.get("cached_tokens") or 0))
+            jt["cached_tokens"] = int(jt.get("cached_tokens") or jt.get("cached") or 0)
+        json_meta = json_out.setdefault("meta", {})
+        json_meta["protocol"] = "json_loop"
+        if not json_meta.get("state_continuation"):
+            # 兼容测试替身：替身不会把账本回填进结果，由本层补齐 native 侧消耗
+            if isinstance(jt, dict):
+                jt["prompt"] = int(jt.get("prompt") or 0) + int(tokens.get("prompt") or 0)
+                jt["completion"] = int(jt.get("completion") or 0) + int(tokens.get("completion") or 0)
+                jt["reasoning"] = int(jt.get("reasoning") or 0) + int(tokens.get("reasoning") or 0)
+                jt["cached"] = int(jt.get("cached") or 0) + int(tokens.get("cached") or 0)
+                jt["cached_tokens"] = jt["cached"]
+                jt["estimated"] = bool(jt.get("estimated")) or bool(tokens.get("estimated"))
+            json_meta["empty_retries"] = int(json_meta.get("empty_retries") or 0) + empty_retries
+            json_meta["length_truncations"] = int(json_meta.get("length_truncations") or 0) + length_truncations
+        else:
+            json_meta.setdefault("empty_retries", empty_retries)
+            json_meta.setdefault("length_truncations", length_truncations)
+        json_meta["native_empty_retries"] = empty_retries
+        if json_out.get("error_code") == EMPTY_ERROR_CODE and state.prior_error_code                 and state.prior_error_code != EMPTY_ERROR_CODE:
+            # 原始错误码优先，不被后续 LLM_EMPTY_RESPONSE 覆盖
+            json_meta["superseded_error_code"] = EMPTY_ERROR_CODE
+            json_out["error_code"] = state.prior_error_code
+        return json_out
+
     while round_idx < max_steps:
+        if is_cancelled():
+            return _cancelled_failure()
         if _budget_exhausted():
             budget_out = True
             break
         round_idx += 1
         # ---- 单轮决策（R1：空输出自愈重试不消耗有效业务步）----
         resp, tcs, content = None, [], ""
+        length_retried = False
         while True:
+            if is_cancelled():
+                return _cancelled_failure()
             if _budget_exhausted():
                 budget_out = True
                 break
             u = {}
             llm_calls += 1
-            resp = llmmod._chat_with_tools(
-                prof, messages, openai_tools, purpose="agent", collect=u,
-                reasoning_effort=eff_reasoning, decision_max_tokens=decision_max_tokens,
-            )
+            try:
+                resp = llmmod._chat_with_tools(
+                    prof, messages, openai_tools, purpose="agent", collect=u,
+                    reasoning_effort=eff_reasoning, decision_max_tokens=decision_max_tokens,
+                    deadline_at=llm_deadline,
+                )
+            except llmmod.NativeToolsUnsupportedError:
+                _sync_state()
+                raise
+            except llmmod.LLMFastFailError:
+                _sync_state()
+                raise
+            if resp is None:
+                resp = {"content": "", "tool_calls": []}
             if u.get("ttfb_ms") is not None:
                 ttfb_list.append(int(u["ttfb_ms"]))
-            if u.get("finish_reason") == "length":
+            length_hit = (u.get("finish_reason") == "length")
+            if length_hit and not length_retried:
                 length_truncations += 1
-            tokens["prompt"] += u.get("prompt_tokens", 0)
-            tokens["completion"] += u.get("completion_tokens", 0)
-            tokens["reasoning"] += u.get("reasoning_tokens", 0)
-            tokens["estimated"] = tokens["estimated"] or bool(u.get("estimated"))
-            if token_budget is not None:
-                token_budget.consume(u)
+            _account_usage(u, ledger, token_budget, tokens, purpose="agent")
             tcs = resp.get("tool_calls") or []
             content = str(resp.get("content") or "").strip()
+            bad_args = any(isinstance(tc, dict) and tc.get("parse_error") for tc in tcs)
+            if length_hit and not length_retried and ((not tcs and not content) or bad_args):
+                # finish_reason=length 截断：提额重试一次
+                length_retried = True
+                decision_max_tokens = max(
+                    EMPTY_RETRY_MAX_TOKENS,
+                    int((decision_max_tokens or DEFAULT_AGENT_MAX_TOKENS) * 1.5))
+                continue
             if tcs or content:
                 break
             if empty_retries >= 1 or _budget_exhausted():
@@ -1438,75 +2101,71 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             # 预算已耗尽时不再追加回落 LLM 调用
             if _budget_exhausted():
                 break
-            # 第 2 次自愈：auto 模式切手写 JSON 协议再试一轮
+            # 第 2 次自愈：auto 模式切手写 JSON 协议再试一轮（携带同一 RunState 续跑）
             if native_mode == "auto":
                 spent_tok = int(tokens.get("prompt") or 0) + int(tokens.get("completion") or 0)
                 rem_steps = max(1, int(max_steps) - int(round_idx))
                 rem_tokens = max(1000, int(max_tokens) - spent_tok)
-                json_out = _run_agent_json(
-                    goal, tools, prof, max_steps=rem_steps, max_tokens=rem_tokens,
-                    context_block=context_block, on_event=on_event,
-                    decision_max_tokens=decision_max_tokens, sticky_context=sticky_context,
-                    parallel_readonly=parallel_readonly,
-                    erp=erp, history=history, active_actions=active_actions,
-                    token_budget=token_budget, can_escalate=can_escalate,
-                    domain_rules=domain_rules, prior_facts=prior_facts,
-                    reasoning_effort=eff_reasoning, trace=trace, span_id=span_id,
-                    wall_timeout_s=wall_timeout_s, tool_timeout_s=tool_timeout_s,
-                    tool_max_retries=tool_max_retries, circuit_breaker=circuit_breaker,
-                )
-                jt = json_out.get("tokens")
-                if isinstance(jt, dict):
-                    jt["prompt"] = int(jt.get("prompt") or 0) + int(tokens.get("prompt") or 0)
-                    jt["completion"] = int(jt.get("completion") or 0) + int(tokens.get("completion") or 0)
-                    jt["reasoning"] = int(jt.get("reasoning") or 0) + int(tokens.get("reasoning") or 0)
-                    jt["estimated"] = bool(jt.get("estimated")) or bool(tokens.get("estimated"))
-                json_meta = json_out.setdefault("meta", {})
-                json_meta["protocol"] = "json_loop"
-                json_meta["empty_retries"] = int(json_meta.get("empty_retries") or 0) + empty_retries
-                json_meta["native_empty_retries"] = empty_retries
-                json_meta["length_truncations"] = int(json_meta.get("length_truncations") or 0) + length_truncations
+                json_out = _json_fallback(rem_steps, rem_tokens)
                 if json_out.get("ok"):
                     return json_out
-                if json_out.get("error_code") == EMPTY_ERROR_CODE:
+                if json_out.get("error_code") in (EMPTY_ERROR_CODE, "NATIVE_TOOLS_UNSUPPORTED"):
                     return json_out
-            return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
-                                  llm_calls=llm_calls, empty_retries=empty_retries,
-                                  protocol="native_tools")
+                if json_out.get("error_code") and json_out.get("error_code") != EMPTY_ERROR_CODE:
+                    return json_out
+            _sync_state()
+            err_code = state.prior_error_code or EMPTY_ERROR_CODE
+            if err_code == EMPTY_ERROR_CODE:
+                return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                                      llm_calls=llm_calls, empty_retries=empty_retries,
+                                      protocol="native_tools")
+            return _runtime_failure(
+                err_code, "AI 模型连续返回空响应，请点击重试或切换模型档案",
+                steps, tokens, started, observations, prof,
+                llm_calls=llm_calls, empty_retries=empty_retries, protocol="native_tools")
 
         if not tcs:
-            # 某些自建/兼容网关收到 tools 时返回 HTTP 200 但静默忽略 tools（tool_calls=None），
-            # 转而直接编造 <answer>/JSON 或臆测数字。首轮零观察命中此模式时自动标记 quirk 并回落 JSON 循环。
+            # 只有明确的协议级证据（<answer>/<tool_call> 标记）才认为端点静默忽略 tools；
+            # 普通带数字的 prose 回答不再翻转协议（旧启发式会永久毒化模型档案）。
             if round_idx == 1 and not observations:
+                low_content = content.lower()
                 looks_silent_drop = (
-                    "<answer" in content.lower()
-                    or "<tool_call" in content.lower()
-                    or (content.startswith("{") and content.endswith("}"))
-                    or bool(_numbers_in(content))
+                    "<answer" in low_content
+                    or "<tool_call" in low_content
+                    or "<function_call" in low_content
                 )
                 if looks_silent_drop:
                     llmmod._add_quirk(prof, "no_native_tools")
+                    state.prior_error_code = "NATIVE_TOOLS_UNSUPPORTED"
+                    _sync_state()
                     raise llmmod.NativeToolsUnsupportedError("端点返回 200 但静默忽略 tools，自动回落 JSON 循环")
             z_ok, z_missing = check_zero_obs_fabrication(
                 content, steps, observations, goal, _numbers_in, _answer_numbers_in,
+                context_numbers=_today_numbers(),
             )
-            if not z_ok and round_idx < max_steps:
+            if not z_ok and round_idx >= max_steps:
+                answer = _fallback_answer(notes, steps)
+                _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True,
+                                  "final": answer, "correction": "zero_obs_fabrication"})
+                return _finish_run(goal, answer, steps, tokens, started, observations, notes,
+                                   prof, forced=True, llm_calls=llm_calls)
+            if not z_ok:
                 obs = {"error": "未调用工具却输出业务数字，已拦截", "ungrounded_numbers": z_missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "zero_obs_fabrication"}
                 _add_step(steps, rec)
-                _emit(on_event, {"type": "step", "step": rec})
+                _emit_step(on_event, rec)
                 messages.append({"role": "assistant", "content": content})
                 messages.append({"role": "user", "content": f"拦截：未调用任何工具前不得编造数字 {z_missing}，请先调用工具查询再作答。"})
                 continue
             g_pool = _grounding_pool(observations, steps)
-            if observations and not numeric_grounded(content, g_pool, goal=goal):
+            if not numeric_grounded(content, g_pool, goal=goal):
                 missing = sorted(_answer_numbers_in(content) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
                 obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
                 rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
                        "ok": False, "observation": obs, "correction": "grounding"}
                 _add_step(steps, rec)
-                _emit(on_event, {"type": "step", "step": rec})
+                _emit_step(on_event, rec)
                 if (round_idx < max_steps or (max_steps >= 3 and grounding_retries < 1)) and not _budget_exhausted():
                     if round_idx >= max_steps:
                         round_idx -= 1
@@ -1532,7 +2191,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             rec = {"step": len(steps) + 1, "thought": "", "tool": ESCALATE_TOOL_NAME,
                    "args": eargs, "ok": True, "observation": {"escalate_routing": sig}}
             _add_step(steps, rec, note="触发单域逃生重路由：%s" % sig["reason"], obs_index=None)
-            _emit(on_event, {"type": "step", "step": rec})
+            _emit_step(on_event, rec)
             _emit(on_event, {"type": "escalate_routing", "payload": sig})
             res_esc = _finish_run(goal, _fallback_answer(notes, steps), steps, tokens, started,
                                   observations, notes, prof, llm_calls=llm_calls)
@@ -1554,8 +2213,24 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         for tc in tcs:
             if tc["name"] in deferred_pool:
                 _activate_deferred([tc["name"]])
+
+        def _bad_arg_result(tc_obj):
+            err = tc_obj.get("parse_error") or "工具参数不是合法 JSON 对象（可能被截断）"
+            return (
+                {"error": err, "error_code": "ARG_JSON_TRUNCATED",
+                 "raw_arguments": str(tc_obj.get("raw_arguments") or "")[:200]},
+                None, None, False, 0,
+                {"reused": False, "loop_detected": False, "attempts": 0, "retries": 0,
+                 "error_code": "ARG_JSON_TRUNCATED", "validation_errors": [],
+                 "circuit_state": breaker.state_of(tc_obj["name"], circuit_scope)},
+            )
+
+        bad_any = any(
+            (not isinstance(tc.get("arguments"), dict)) or tc.get("parse_error")
+            for tc in tcs
+        )
         all_ro = (
-            parallel_readonly and len(tcs) > 1
+            parallel_readonly and len(tcs) > 1 and not bad_any
             and all((tools.get(tc["name"]) or {}).get("read_only") for tc in tcs)
             and all(str(tc.get("name") or "") != ESCALATE_TOOL_NAME for tc in tcs)
         )
@@ -1566,11 +2241,14 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 tools, on_event=on_event, budget=guard_budget, trace=trace,
                 span_id=span_id, tool_timeout_s=tool_t_lim, max_retries=tool_r_lim,
                 circuit_breaker=breaker, loop_detector=loop_detector, max_workers=4,
+                circuit_scope=circuit_scope,
             )
         else:
             guarded_res = []
             for tc in tcs:
-                if tc["name"] == ESCALATE_TOOL_NAME and not can_escalate:
+                if (not isinstance(tc.get("arguments"), dict)) or tc.get("parse_error"):
+                    guarded_res.append(_bad_arg_result(tc))
+                elif tc["name"] == ESCALATE_TOOL_NAME and not can_escalate:
                     d_err = {"error": "重路由次数已达上限，无法再次逃生；请直接使用当前可用工具完成查证并作答",
                              "error_code": "ESCALATE_LIMIT"}
                     m_err = {"reused": False, "loop_detected": False, "attempts": 0,
@@ -1583,6 +2261,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                         on_event=on_event, budget=guard_budget, trace=trace, span_id=span_id,
                         tool_timeout_s=tool_t_lim, max_retries=tool_r_lim,
                         circuit_breaker=breaker, loop_detector=loop_detector,
+                        circuit_scope=circuit_scope,
                     ))
 
         terminal_hit = None
@@ -1632,7 +2311,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             if clar is not None:
                 rec["clarification"] = clar
             _add_step(steps, rec, note=None if is_reused else note, obs_index=obs_index)
-            _emit(on_event, {"type": "step", "step": rec})
+            _emit_step(on_event, rec)
+            if is_cancelled():
+                return _cancelled_failure()
             obs_text = ingest_fn(data)     # R3：首次入栈一次性定型裁剪，永不回改
             if is_loop or is_reused:
                 obs_text += "\n【重复调用，已复用结果，请直接给出结论】"
@@ -1644,6 +2325,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             elif _is_draft_terminal(tool, ok, data, extra, clar):
                 terminal_hit = str(note or "草稿已生成，请核对确认。") if len(tcs) == 1 else _fallback_answer(notes, steps)
 
+        if is_cancelled():
+            return _cancelled_failure()
         if hasattr(guard_budget, "wall_exhausted") and guard_budget.wall_exhausted():
             wall_out = True
             budget_out = True

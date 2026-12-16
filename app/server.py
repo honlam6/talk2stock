@@ -81,6 +81,131 @@ from core.sheet import SheetError           # noqa: E402
 PORT = int(os.environ.get("PORT", "8090"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 
+# 请求体大小上限（超出在读取前直接 413，防止无上限读入打爆内存）
+MAX_JSON_BYTES = 2 * 1024 * 1024          # JSON API：2MB
+MAX_MULTIPART_BYTES = 20 * 1024 * 1024    # multipart 总请求体：20MB
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024       # /api/upload 单文件：10MB
+
+# 允许内联图片（base64 data URL）的 JSON 端点：与 multipart 共用同一上限。
+# 前端契约是「≤6 个附件、图片压到 1600px JPEG」，6 张 base64 约 2~5MB，
+# 用 2MB 的通用 JSON 门会把多图问答/解析误杀（同一份附件不该因传输方式不同而被拒）。
+_INLINE_IMAGE_PATHS = frozenset((
+    "/api/ask", "/api/ask/stream", "/api/parse", "/api/parse/stream",
+))
+
+
+def _json_limit_for(path):
+    """按路由给 JSON 请求体上限：带图端点走附件级上限，其余一律 2MB。"""
+    return MAX_MULTIPART_BYTES if str(path or "").split("?", 1)[0] in _INLINE_IMAGE_PATHS else MAX_JSON_BYTES
+
+
+def _sse_writer(handler):
+    """SSE 事件写入器：客户端断开后停止写入，并通知 agent 取消（不再空烧 token）。
+
+    旧写法是写失败抛异常、由调用方 try/except 吞掉——请求照跑到底，
+    一个已经没人看的回答会继续花掉整轮 token。
+    """
+    state = {"gone": False}
+
+    def ev(obj):
+        if state["gone"]:
+            return
+        try:
+            data = json.dumps(obj, ensure_ascii=False, default=str)
+            handler.wfile.write(("data: %s\n\n" % data).encode("utf-8"))
+            handler.wfile.flush()
+        except Exception:
+            state["gone"] = True
+            try:
+                from core.runtime.budget import cancel_current
+                cancel_current("sse_client_gone")
+            except Exception:
+                pass
+
+    ev.gone = lambda: state["gone"]
+    return ev
+
+
+def _sse_compact_result(r, obs_limit=1200):
+    """SSE done 载荷瘦身：去掉 trace 全量（按 trace_id 可回查），步骤观察截到 UI 展示长度。
+
+    前端只读 answer/drafts/actions/steps/trace_id；trace 全量走 /api/v2/traces/<id>。
+    """
+    if not isinstance(r, dict):
+        return r
+    out = dict(r)
+    out.pop("trace", None)
+    steps = out.get("steps")
+    if isinstance(steps, list):
+        slim = []
+        for s in steps:
+            if not isinstance(s, dict):
+                slim.append(s)
+                continue
+            s2 = dict(s)
+            obs = s2.get("observation")
+            if isinstance(obs, str) and len(obs) > obs_limit:
+                s2["observation"] = obs[:obs_limit] + "\n…（截断，全量见 trace）"
+            slim.append(s2)
+        out["steps"] = slim
+    return out
+
+
+class PayloadTooLarge(Exception):
+    """请求体超过全局上限：调用方应回 413 且不再读入剩余数据。"""
+
+
+class V1PermissionDenied(Exception):
+    """v1 写路径权限门拒绝（用于解析/起草管线逐单预检）。"""
+
+
+# /api/upload 白名单（按扩展名 + 内容嗅探双重校验；拒绝 html/svg/可执行/脚本）
+UPLOAD_ALLOWED_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+    ".pdf", ".txt", ".md", ".csv",
+    ".doc", ".docx", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx",
+}
+_IMAGE_MAGICS = (
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"\xff\xd8", "jpg"),
+    (b"GIF87a", "gif"), (b"GIF89a", "gif"),
+    (b"BM", "bmp"),
+)
+_TEXT_DANGEROUS_HEADS = (b"<html", b"<!doctype", b"<svg", b"<script", b"<?xml")
+
+
+def _validate_upload(filename, data):
+    """校验上传文件：返回 (ok, http_code, message)。"""
+    name = os.path.basename(str(filename or "").strip())
+    if not name:
+        return False, 400, "缺少文件名"
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in UPLOAD_ALLOWED_EXTS:
+        return False, 400, "不支持的文件类型「%s」；仅允许图片/PDF/Office/文本表格" % (ext or "无扩展名")
+    if not data:
+        return False, 400, "文件内容为空"
+    if len(data) > MAX_UPLOAD_BYTES:
+        return False, 413, "文件超过 %dMB 上限" % (MAX_UPLOAD_BYTES // (1024 * 1024))
+    head = data[:64]
+    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"):
+        ok = any(head.startswith(magic) for magic, _ in _IMAGE_MAGICS) or (
+            head.startswith(b"RIFF") and data[8:12] == b"WEBP")
+        if not ok:
+            return False, 400, "图片内容与扩展名不匹配（已拒绝伪造文件）"
+    elif ext == ".pdf":
+        if not data.startswith(b"%PDF-"):
+            return False, 400, "PDF 内容与扩展名不匹配（已拒绝伪造文件）"
+    elif ext in (".docx", ".xlsx", ".xlsm", ".pptx"):
+        if not data.startswith(b"PK\x03\x04"):
+            return False, 400, "Office 文件内容与扩展名不匹配（已拒绝伪造文件）"
+    elif ext in (".doc", ".xls", ".ppt"):
+        if not data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            return False, 400, "Office 文件内容与扩展名不匹配（已拒绝伪造文件）"
+    elif ext in (".txt", ".md", ".csv"):
+        if b"\x00" in data[:4096] or head.lstrip().lower().startswith(_TEXT_DANGEROUS_HEADS):
+            return False, 400, "文本文件包含 HTML/SVG/脚本或二进制内容，已拒绝"
+    return True, 200, ""
+
 MIME = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -131,6 +256,7 @@ def _log_api_call(path, t0, body, res, login):
                 fields["party"] = d.get("party") or ""
             if body.get("source"):
                 fields["source"] = str(body.get("source"))[:20]
+        fields = gatemod.scrub_sensitive(fields)
         oplogmod.append("api", **fields)
     except Exception:
         pass
@@ -166,6 +292,11 @@ def api_config_erp(_q, body):
     if not pwd or pwd == "******":
         pwd = cur.get("pass") or ""
     cfgmod.update_section("erp", {"base": base, "user": user, "pass": pwd})
+    try:
+        authmod.invalidate_service_tenant()
+        authmod.invalidate_role_map()
+    except Exception:
+        pass
     try:
         erpmod.get_client(force=True)
         return {"ok": True, "message": "ERP 连接已保存，登录测试通过", "config": cfgmod.public()}
@@ -296,7 +427,8 @@ def api_auth_login(_q, body):
     """ERP 账号密码登录（MD5 在服务端做，密码不落盘不进日志）。"""
     login = (body.get("login_name") or body.get("loginName") or "").strip()
     pwd = body.get("password") or ""
-    out = authmod.login_and_issue(login, pwd)
+    client_key = str((body or {}).get("_client_ip") or "").strip() or None
+    out = authmod.login_and_issue(login, pwd, client_key=client_key)
     return {k: v for k, v in out.items() if k != "token"} if not out.get("ok") else out
 
 
@@ -464,7 +596,12 @@ _bill_meta_public = draftmod.meta_public
 
 def _parse_to_bills(drafts, meta, erp, source, raw_text, batch_id=""):
     """prepare_bills + 业务防重：每张卡的预览多带 duplicate，
-    前端显示「近 30 分钟疑似已录过同单」，不阻断提交。"""
+    前端显示「近 30 分钟疑似已录过同单」，不阻断提交。
+    签发令牌前逐单过 v1 权限门：无对应业务域按钮/数据范围的成员不签令牌。"""
+    for d in drafts or []:
+        ok_perm, reason_perm = _guard_v1_write(d, erp)
+        if not ok_perm:
+            raise V1PermissionDenied(reason_perm or "当前账号无权生成该单据草稿")
     bills = draftmod.prepare_bills(drafts, meta, erp, source, raw_text, batch_id)
     for b in bills:
         try:
@@ -492,7 +629,10 @@ def _compose_parse(out, source, raw_text, erp):
                 "meta": {k: meta.get(k) for k in ("model", "confidence", "note", "revision")},
                 "check": check}
     batch_id = uuid.uuid4().hex[:12]
-    bills = _parse_to_bills(drafts, meta, erp, source, raw_text, batch_id)
+    try:
+        bills = _parse_to_bills(drafts, meta, erp, source, raw_text, batch_id)
+    except V1PermissionDenied as e:
+        return {"ok": False, "message": str(e)}
     resp = {"ok": True, "count": len(bills), "bills": bills,
             "batch_id": batch_id, "meta": _bill_meta_public(meta), "check": check}
     if bills:   # 单张兼容旧形状：顶层 draft/preview 指向第一张（老脚本不炸）
@@ -509,6 +649,9 @@ def api_parse(_q, body):
     if len(text) > MAX_PARSE_CHARS:
         return {"ok": False,
                 "message": "输入太长了（%d 字）——单次最多 %d 字；多笔业务用「；」分段，还装不下就分两次录" % (len(text), MAX_PARSE_CHARS)}
+    ok_pre, reason_pre = _v1_parse_precheck()
+    if not ok_pre:
+        return {"ok": False, "message": reason_pre}
     if not llmmod.is_configured():
         return {"ok": False, "need_config": True,
                 "message": "尚未配置 AI 模型，请点右上角「设置」添加一个模型档案（Base URL / API Key / 模型名）后再试。"}
@@ -521,7 +664,7 @@ def api_parse(_q, body):
     from core import billcheck as bcmod
     try:
         out = bcmod.parse_and_check(
-            text, erp, operator=(body.get("operator") or cfgmod.current_username() or ""),
+            text, erp, operator=(cfgmod.current_username() or ""),
             prev_draft=prev, skip_clarify=skip_clarify)
     except Exception as e:
         return {"ok": False, "message": "AI 解析失败：%s" % friendly(e)}
@@ -556,6 +699,9 @@ def api_parse_image(_q, body):
             break
     if not images:
         return {"ok": False, "message": "没有收到图片（字段名应为 image）"}
+    ok_pre, reason_pre = _v1_parse_precheck()
+    if not ok_pre:
+        return {"ok": False, "message": reason_pre}
     if not llmmod.is_configured():
         return {"ok": False, "need_config": True,
                 "message": "尚未配置 AI 模型，请点右上角「设置」添加一个模型档案后再试。"}
@@ -569,7 +715,10 @@ def api_parse_image(_q, body):
     from core import billcheck as bcmod
     check = bcmod.check_and_patch(drafts, erp, operator=cfgmod.current_username() or "", meta=meta)
     batch_id = uuid.uuid4().hex[:12]
-    bills = _parse_to_bills(drafts, meta, erp, "ai_image", text or "（图片录入）", batch_id)
+    try:
+        bills = _parse_to_bills(drafts, meta, erp, "ai_image", text or "（图片录入）", batch_id)
+    except V1PermissionDenied as e:
+        return {"ok": False, "message": str(e)}
     resp = {"ok": True, "count": len(bills), "bills": bills,
             "batch_id": batch_id, "meta": _bill_meta_public(meta), "check": check}
     if bills:
@@ -593,7 +742,7 @@ def api_commit_batch(_q, body):
         return {"ok": False, "message": "一次最多批量写入 %d 张单，请分批提交" % BATCH_MAX}
     source = (body.get("source") or "").strip()
     raw_text = (body.get("raw_text") or "").strip()
-    operator = (body.get("_operator") or body.get("operator") or "").strip()[:40]
+    operator = (body.get("_operator") or "").strip()[:40]
     batch_id = uuid.uuid4().hex[:12]
     erp = _erp()
     results, ok_count = [], 0
@@ -602,6 +751,14 @@ def api_commit_batch(_q, body):
         token = (it.get("confirm_token") or "").strip() if isinstance(it, dict) else ""
         if not isinstance(d, dict) or not d:
             results.append({"index": i, "ok": False, "message": "第 %d 张草稿数据缺失" % (i + 1)})
+            continue
+        ok_perm, reason_perm = _guard_v1_write(d, erp)
+        if not ok_perm:
+            gatemod.log_rejected(reason_perm or "越权写入", d, source=source,
+                                 raw_text=(it.get("raw_text") or raw_text or ""),
+                                 operator=operator)
+            results.append({"index": i, "ok": False,
+                            "message": reason_perm or "当前账号无权写入该单据"})
             continue
         ok, meta, reason = gatemod.check(token, d)
         if not ok:
@@ -675,7 +832,11 @@ def api_commit_batch(_q, body):
 # 表格导入：inspect（解析文件）→ map（AI 映射，≤2 轮有界修复）→
 # transform（人工改映射后确定性重变换）→ resolve（逐行出预览+令牌）
 # --------------------------------------------------------------------------
-TMP_DIR = os.path.join(cfgmod.DATA_DIR, "tmp_uploads")
+def _tmp_dir():
+    """临时上传目录：动态跟随 cfgmod.data_dir()（测试隔离时不落进真实数据目录）。"""
+    return os.path.join(cfgmod.data_dir(), "tmp_uploads")
+
+
 MAX_SHEET_BYTES = 20 * 1024 * 1024
 _SHEET_REPAIR_THRESHOLD = 0.2   # 失败行占比超过该值才触发修复轮（省 token：小毛病行级标出来就够）
 
@@ -684,8 +845,9 @@ def _sweep_tmp():
     """临时上传目录清理：2 小时前的文件删掉（导入完没用的表不留盘）。"""
     try:
         now = time.time()
-        for n in os.listdir(TMP_DIR):
-            p = os.path.join(TMP_DIR, n)
+        d = _tmp_dir()
+        for n in os.listdir(d):
+            p = os.path.join(d, n)
             if os.path.isfile(p) and now - os.path.getmtime(p) > 7200:
                 os.remove(p)
     except OSError:
@@ -696,9 +858,10 @@ def _load_tmp_sheet(ref, sheet_name=None):
     """按 ref 取回临时文件并解析工作表。ref 必须是 hex（防路径穿越）。"""
     if not re.fullmatch(r"[0-9a-f]{8,32}", str(ref or "")):
         raise SheetError("文件引用无效，请重新上传")
-    for n in os.listdir(TMP_DIR) if os.path.isdir(TMP_DIR) else []:
+    d = _tmp_dir()
+    for n in os.listdir(d) if os.path.isdir(d) else []:
         if n.startswith(str(ref)):
-            with open(os.path.join(TMP_DIR, n), "rb") as f:
+            with open(os.path.join(d, n), "rb") as f:
                 wb = sheetmod.read_workbook(n, f.read())
             break
     else:
@@ -726,11 +889,15 @@ def api_sheet_inspect(_q, body):
         return {"ok": False, "message": str(e)}
     ref = uuid.uuid4().hex
     try:
-        os.makedirs(TMP_DIR, exist_ok=True)
+        d = _tmp_dir()
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        cfgmod.secure_file(d, 0o700)
         _sweep_tmp()
         ext = os.path.splitext(fname)[1].lower() or ".bin"
-        with open(os.path.join(TMP_DIR, ref + ext), "wb") as fo:
+        tmp_path = os.path.join(d, ref + ext)
+        with open(tmp_path, "wb") as fo:
             fo.write(data)
+        cfgmod.secure_file(tmp_path, 0o600)
     except OSError as e:
         return {"ok": False, "message": "文件暂存失败：%s" % e}
     sheets = []
@@ -833,6 +1000,14 @@ def api_sheet_resolve(_q, body):
     if len(items) > BATCH_MAX:
         return {"ok": False, "message": "一次最多导入 %d 行，请拆分文件" % BATCH_MAX}
     erp = _erp()
+    for it in items:
+        d0 = it.get("draft") if isinstance(it, dict) and isinstance(it.get("draft"), dict) else (
+            it if isinstance(it, dict) else None)
+        if not d0:
+            continue
+        ok_perm, reason_perm = _guard_v1_write(d0, erp)
+        if not ok_perm:
+            return {"ok": False, "message": reason_perm or "当前账号无权导入该单据"}
     bills = []
     for i, it in enumerate(items):
         d = it.get("draft") if isinstance(it, dict) and isinstance(it.get("draft"), dict) else (
@@ -847,7 +1022,10 @@ def api_sheet_resolve(_q, body):
         preview = draftmod.resolve(d, erp)
         m = _confirm_meta("import", "导入行%s" % ((it.get("row_no") or i + 1) if isinstance(it, dict) else i + 1),
                           extra={"draft_resolved": d, "bill_index": i})
-        preview["confirm_token"] = gatemod.issue(d, m)
+        try:
+            preview["confirm_token"] = gatemod.issue(d, m)
+        except gatemod.GateDuplicateError as e:
+            return {"ok": False, "duplicate_committed": True, "message": str(e)}
         bills.append({"row_no": it.get("row_no") if isinstance(it, dict) else None,
                       "draft": d, "preview": preview, "confirm_token": preview["confirm_token"]})
     return {"ok": True, "count": len(bills), "bills": bills}
@@ -863,6 +1041,9 @@ def api_resolve(_q, body):
     elif _ot:
         d["oper_time"] = _ot
     erp = _erp()
+    ok_perm, reason_perm = _guard_v1_write(d, erp)
+    if not ok_perm:
+        return {"ok": False, "message": reason_perm or "当前账号无权生成该单据草稿"}
     preview = draftmod.resolve(d, erp)
     try:
         preview["duplicate"] = dedupemod.check(
@@ -871,7 +1052,10 @@ def api_resolve(_q, body):
         preview["duplicate"] = {"hit": False, "skipped": True}
     meta_info = _confirm_meta((body.get("source") or "form").strip(),
                               extra={"draft_resolved": d})
-    preview["confirm_token"] = gatemod.issue(d, meta_info)
+    try:
+        preview["confirm_token"] = gatemod.issue(d, meta_info)
+    except gatemod.GateDuplicateError as e:
+        return {"ok": False, "duplicate_committed": True, "message": str(e)}
     return {"ok": True, "draft": d, "preview": preview}
 
 
@@ -891,10 +1075,16 @@ def api_bill_reverse(_q, body):
     if not out.get("ok"):
         return out
     erp = _erp()
+    ok_perm, reason_perm = _guard_v1_write(out["draft"], erp)
+    if not ok_perm:
+        return {"ok": False, "message": reason_perm or "当前账号无权生成该反向单据草稿"}
     preview = draftmod.resolve(out["draft"], erp)
     preview["duplicate"] = {"hit": False, "skipped": True}
     meta_info = _confirm_meta("reverse", extra={"draft_resolved": out["draft"]})
-    preview["confirm_token"] = gatemod.issue(out["draft"], meta_info)
+    try:
+        preview["confirm_token"] = gatemod.issue(out["draft"], meta_info)
+    except gatemod.GateDuplicateError as e:
+        return {"ok": False, "duplicate_committed": True, "message": str(e)}
     return {"ok": True, "draft": out["draft"], "preview": preview,
             "message": out["message"]}
 
@@ -920,6 +1110,334 @@ def _erp_operator_log(erp, operator, d, res):
     erp._req("/log/add", "POST", body)
 
 
+#: v1 写路径的统一风险/按钮权限映射（与 perms.ACTION_BTN_REQUIRED 对齐）
+_V1_KIND_META = {
+    "bill.create": ("L1", "1"),
+    "bill.update": ("L2", "1"),
+    "bill.audit": ("L2", "2"),
+    "bill.unaudit": ("L2", "7"),
+    "bill.void": ("L3", "1"),
+    "order.close": ("L2", "2"),
+    "finance.create": ("L1", "1"),
+    "finance.update": ("L2", "1"),
+    "finance.audit": ("L2", "2"),
+    "finance.unaudit": ("L2", "7"),
+    "finance.void": ("L3", "1"),
+    "master.create": ("L1", "1"),
+    "master.update": ("L2", "1"),
+    "master.toggle": ("L2", "1"),
+}
+_FALLBACK_BIZ_DOMAIN = {
+    "purchase_in": "purchase", "purchase_return": "purchase",
+    "sale_out": "sales", "sale_return": "sales",
+    "other_in": "inventory", "other_out": "inventory",
+}
+_FINANCE_BIZ_ALIASES = {
+    "money_in", "money_out", "item_in", "item_out", "giro", "advance_in",
+    "收款", "付款", "收入", "支出", "转账", "收预付款",
+}
+_MASTER_ENTITY_ALIASES = {
+    "customer", "supplier", "vendor", "member", "material", "product", "depot",
+    "warehouse", "account", "客户", "供应商", "会员", "商品", "仓库", "账户",
+}
+_MASTER_L3_FIELDS = ("initialAmount", "beginNeedGet", "beginNeedPay")
+_V1_OP_ALIASES = {
+    "new": "create", "add": "create", "create": "create", "新建": "create", "新增": "create",
+    "update": "update", "edit": "update", "modify": "update", "改单": "update",
+    "修改": "update", "变更": "update",
+    "audit": "audit", "approve": "audit", "审核": "audit", "复核": "audit",
+    "unaudit": "unaudit", "unapprove": "unaudit", "反审核": "unaudit",
+    "取消审核": "unaudit",
+    "void": "void", "delete": "void", "cancel": "void", "作废": "void",
+    "删除": "void", "红冲": "void",
+    "close": "close", "order.close": "close", "结案": "close", "强制结案": "close",
+    "toggle": "toggle", "enable": "toggle", "disable": "toggle", "启停": "toggle",
+    "启用": "toggle", "停用": "toggle", "禁用": "toggle",
+}
+
+
+def _v1_biz_domain(biz, d=None):
+    from core import perms as permsmod
+    b = str(biz or "").strip()
+    if b in _FALLBACK_BIZ_DOMAIN:
+        return _FALLBACK_BIZ_DOMAIN[b]
+    if b in getattr(permsmod, "BIZ_DOMAIN", {}):
+        return permsmod.BIZ_DOMAIN[b]
+    try:
+        dom = permsmod.action_menu_domain(d or {})
+        return dom if dom in ("purchase", "sales", "inventory") else ""
+    except Exception:
+        return ""
+
+
+def _v1_kind_domain(kind, d, payload):
+    if kind.startswith("finance."):
+        return "finance"
+    if kind.startswith("master."):
+        return "master"
+    from core import perms as permsmod
+    biz = str((d or {}).get("biz") or (payload or {}).get("biz") or "").strip()
+    dom = _v1_biz_domain(biz, d)
+    if dom:
+        return dom
+    for src in (d, payload):
+        try:
+            dom = permsmod.action_menu_domain(src or {})
+        except Exception:
+            dom = ""
+        if dom in ("purchase", "sales", "inventory"):
+            return dom
+    return ""
+
+
+def _v1_action_spec(d):
+    """把 v1 草稿/动作载荷归类成 {kind, risk, domain, btn}。
+
+    识别顺序：显式 kind（含嵌套 action）→ 财务/主数据标记 → 单据 biz + 流转 op。
+    返回 (spec, reason)：spec 为 None 时 reason 是拒绝原因（未知操作一律 fail-closed）。
+    """
+    if not isinstance(d, dict):
+        return None, "草稿数据格式非法"
+    from core import perms as permsmod
+    url_payload = None
+    if isinstance(d.get("action_draft"), dict):
+        url_payload = d["action_draft"]
+    elif isinstance(d.get("action"), dict):
+        url_payload = d["action"]
+    src = url_payload or d
+    payload = src.get("payload") if isinstance(src.get("payload"), dict) else src
+
+    def pick(keys):
+        for obj in (src, d, payload):
+            if not isinstance(obj, dict):
+                continue
+            for k in keys:
+                v = obj.get(k)
+                if v not in (None, ""):
+                    return v
+        return ""
+
+    explicit_kind = str(src.get("kind") or d.get("kind") or "").strip()
+    biz_raw = str(pick(("biz",)) or "").strip()
+    if not explicit_kind and biz_raw in _V1_KIND_META:
+        explicit_kind = biz_raw
+
+    risk_override = str(pick(("risk",)) or "").strip().upper()
+    if risk_override == "L4":
+        return None, "L4 高危操作永久禁止"
+    if risk_override and risk_override not in ("L1", "L2", "L3"):
+        return None, "非法风险等级：%s" % risk_override
+
+    def _finish(kind, risk, domain, btn):
+        # 客户端显式标 L3 只能升级不能降级（防伪造 L1 绕过管理员门禁）
+        order = {"L1": 1, "L2": 2, "L3": 3}
+        if risk_override and order[risk_override] > order[risk]:
+            risk = risk_override
+        fields = pick(("fields", "changes"))
+        if (kind in ("master.create", "master.update") and isinstance(fields, dict)
+                and any(k in fields for k in _MASTER_L3_FIELDS)
+                and order[risk] < 3):
+            risk = "L3"
+        return {"kind": kind, "risk": risk, "domain": domain, "btn": btn}, ""
+
+    if explicit_kind:
+        if explicit_kind not in _V1_KIND_META:
+            return None, "未登记权限映射的操作类型：%s" % explicit_kind
+        risk, btn = _V1_KIND_META[explicit_kind]
+        return _finish(explicit_kind, risk, _v1_kind_domain(explicit_kind, d, payload), btn)
+
+    ftype = str(pick(("ftype", "finance_type")) or "").strip()
+    entity = str(pick(("entity", "master_type", "master")) or "").strip()
+    op_raw = pick(("op", "operation", "flow", "action_type", "action"))
+    if isinstance(op_raw, (dict, list)):
+        op_raw = ""
+    op = str(op_raw or "").strip().lower()
+    op = _V1_OP_ALIASES.get(op, op)
+
+    finance_types = getattr(erpmod, "FINANCIAL_TYPES", {}) or {}
+    biz_low = biz_raw.lower()
+    is_finance = (ftype in finance_types or biz_raw in _FINANCE_BIZ_ALIASES
+                  or biz_low in _FINANCE_BIZ_ALIASES
+                  or biz_low.startswith("finance")
+                  or str(op_raw).startswith("finance."))
+    entity_key = entity.lower() if entity else ""
+    is_master = bool(entity) or biz_raw in _MASTER_ENTITY_ALIASES \
+        or biz_low in _MASTER_ENTITY_ALIASES or biz_low.startswith("master") \
+        or (entity_key in _MASTER_ENTITY_ALIASES) \
+        or (isinstance(payload, dict) and isinstance(payload.get("entity"), str)
+            and payload.get("entity").lower() in _MASTER_ENTITY_ALIASES)
+
+    if is_master:
+        if op and op not in ("create", "update", "toggle"):
+            return None, "主数据不支持的操作类型：%s" % op
+        if not op:
+            changes = pick(("changes",))
+            has_target = pick(("id", "name", "target_name")) not in (None, "")
+            has_flag = pick(("enabled", "status")) not in (None, "")
+            if changes or (has_target and not pick(("fields",))):
+                op = "toggle" if (has_flag and not changes) else "update"
+            else:
+                op = "create"
+        kind = "master." + op
+        risk, btn = _V1_KIND_META[kind]
+        return _finish(kind, risk, "master", btn)
+
+    if is_finance:
+        if not op:
+            changes = pick(("changes", "rows", "header_ops", "item_ops"))
+            has_number = pick(("number", "bill_no", "id")) not in (None, "")
+            op = "update" if (has_number and changes) else "create"
+        if op not in ("create", "update", "audit", "unaudit", "void"):
+            return None, "财务单不支持的操作类型：%s" % op
+        kind = "finance." + op
+        risk, btn = _V1_KIND_META[kind]
+        return _finish(kind, risk, "finance", btn)
+
+    if op in ("create", "update", "audit", "unaudit", "void", "close"):
+        kind = "order.close" if op == "close" else "bill." + op
+    elif op:
+        return None, "未登记权限映射的操作类型：%s" % op
+    else:
+        kind = "bill.create"
+    risk, btn = _V1_KIND_META[kind]
+    return _finish(kind, risk, _v1_biz_domain(biz_raw, d), btn)
+
+
+def _will_create_master(d, erp):
+    """单据草稿是否会在 commit 时自动新建主数据（往来单位/仓库/商品）。"""
+    if erp is None or not isinstance(d, dict):
+        return False
+    try:
+        biz = str(d.get("biz") or "")
+        party = str(d.get("party") or "").strip()
+        if party:
+            party_type = "客户"
+            bt = (getattr(erpmod, "BILL_TYPES", {}) or {}).get(biz)
+            if bt and len(bt) > 2 and bt[2]:
+                party_type = bt[2]
+            elif biz.startswith("purchase") or biz == "other_in":
+                party_type = "供应商"
+            row, kind = erp.find_party(party, party_type)
+            if not row and kind == "none":
+                return True
+        depot = str(d.get("depot") or "").strip()
+        if depot:
+            row, kind = erp.find_depot(depot)
+            if not row and kind == "none":
+                return True
+        for it in d.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            mid = it.get("material_id")
+            if mid not in (None, ""):
+                fn = getattr(erp, "material_by_id", None)
+                if callable(fn):
+                    try:
+                        if not fn(mid):
+                            return True
+                    except Exception:
+                        pass
+                continue
+            name = str(it.get("name") or "").strip()
+            if not name:
+                continue
+            row, kind = erp.find_material(name)
+            if not row and kind == "none":
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _v1_parse_precheck():
+    """解析/起草端点前置门禁：已登录成员至少要有任一单据域的 btn:1，避免无权限
+    成员先烧 LLM/图片 token 再被逐单拦截（免登录/管理员直接放行）。"""
+    login = cfgmod.current_request_user()
+    role = cfgmod.current_role()
+    if not login or role == "admin":
+        return True, ""
+    from core import perms as permsmod
+    try:
+        pctx = permsmod.resolve_permissions(erp=_erp())
+    except Exception as e:  # noqa: BLE001
+        return False, "权限校验失败，已拒绝：%s" % friendly(e)
+    if pctx.is_admin:
+        return True, ""
+    for dom in ("purchase", "sales", "inventory"):
+        if pctx.has_btn("1", domain=dom):
+            return True, ""
+    return False, "当前账号缺少单据新增权限（按钮 1）"
+
+
+def _guard_v1_write(d, erp=None):
+    """v1 写路径统一权限门：风险等级 + 按钮权限 + 行级数据权限 + 主数据代建权限。
+
+    覆盖单据新建/修改/审核/反审核/作废/结案、财务单（收付款/转账/收入支出）、
+    主数据（客户/供应商/商品/仓库/账户/会员的新建/修改/启停）；L3 仅限管理员。
+    权限解析失败 fail-closed；成员缺按钮权限或数据范围不符一律拒绝。
+    """
+    from core import perms as permsmod
+    spec, why = _v1_action_spec(d)
+    if not spec:
+        return False, why or "无法识别的写入类型"
+    try:
+        pctx = permsmod.resolve_permissions(erp=erp)
+    except Exception as e:  # noqa: BLE001
+        return False, "权限校验失败，已拒绝写入：%s" % str(e)[:80]
+    if pctx is None:
+        return False, "权限校验失败，已拒绝写入"
+    kind, risk, domain, btn = spec["kind"], spec["risk"], spec["domain"], spec["btn"]
+
+    if risk == "L3":
+        if not pctx.is_admin:
+            return False, "L3 高危操作仅限管理员执行"
+        if pctx.login == "__noauth__":
+            try:
+                cfg = cfgmod.omni_config()
+            except Exception:
+                cfg = {}
+            if not cfg.get("allow_l3_without_auth"):
+                return False, "L3 高危操作要求已登录的管理员（当前为免登录模式）"
+    if not pctx.is_admin:
+        if risk in ("L2", "L3") and pctx.degraded:
+            return False, "当前账号权限不足，无法执行 %s 变更操作" % risk
+        if btn and not pctx.has_btn(btn, domain=domain or None):
+            note = "（%s 域）" % domain if domain else ""
+            return False, "当前账号缺少该操作所需的 jshERP 功能权限（按钮 %s）%s" % (btn, note)
+
+    # 行级仓库/往来单位范围（受限成员；解析失败 fail-closed）
+    if not pctx.is_admin and (pctx.depot_flag or pctx.customer_flag):
+        depot_id = organ_id = None
+        try:
+            dep = d.get("depot") or ""
+            if dep and erp is not None:
+                row, _ = erp.find_depot(str(dep))
+                depot_id = (row or {}).get("id")
+            party = d.get("party") or ""
+            if party and erp is not None:
+                for ptype in ("客户", "会员", "供应商"):
+                    row, _ = erp.find_party(str(party), ptype)
+                    if row and row.get("id"):
+                        organ_id = row.get("id")
+                        break
+        except Exception:  # noqa: BLE001
+            if pctx.restricted and (d.get("depot") or d.get("party")):
+                return False, "无法校验仓库/往来单位数据权限，已拒绝写入"
+        biz = str(d.get("biz") or "")
+        is_customer = (biz.startswith("sale") or biz in _FINANCE_BIZ_ALIASES
+                       and biz in ("money_in", "item_in", "advance_in", "收款", "收入", "收预付款"))
+        ok, reason = permsmod.check_rest_params(
+            pctx, depot_id=depot_id, organ_id=organ_id, is_customer=is_customer)
+        if not ok:
+            return False, reason or "无权写入该仓库/往来单位的单据"
+
+    # 主数据新建权限：草稿 commit 会自动 ensure_party/ensure_depot/ensure_material
+    if kind == "bill.create" and not pctx.is_admin:
+        if not pctx.has_btn("1", domain="master") and _will_create_master(d, erp):
+            return False, "该单据将新建主数据（往来单位/仓库/商品），当前账号缺少主数据新增权限（按钮 1）"
+    return True, ""
+
+
 def api_commit(_q, body):
     d = _pick_draft(body)
     if not d:
@@ -927,13 +1445,18 @@ def api_commit(_q, body):
     token = (body.get("confirm_token") or "").strip()
     source = (body.get("source") or "").strip()
     raw_text = (body.get("raw_text") or "").strip()
-    operator = (body.get("_operator") or body.get("operator") or "").strip()[:40]
+    operator = (body.get("_operator") or "").strip()[:40]
     ok, meta, reason = gatemod.check(token, d)
     if not ok:
         # 闸门拒绝：不写库，记录审计（这正是「未经确认写入为 0」的取证位置）
         gatemod.log_rejected(reason, d, source=source, raw_text=raw_text, operator=operator)
         return {"ok": False, "need_confirm": True, "message": reason}
     erp = _erp()
+    ok_perm, reason_perm = _guard_v1_write(d, erp)
+    if not ok_perm:
+        gatemod.log_rejected(reason_perm or "越权写入", d, source=source,
+                             raw_text=raw_text, operator=operator)
+        return {"ok": False, "message": reason_perm or "无权写入该仓库/往来单位的单据"}
     res = draftmod.commit(d, erp)
     if not res.get("ok") and not res.get("message"):
         res["message"] = "写入失败，请检查数据后重试"
@@ -1145,13 +1668,26 @@ def api_procurement_draft(_q, body):
     """
     from core import procurement as pmod
     erp = _erp()
+    ok_perm, reason_perm = _guard_v1_write(
+        {"biz": "purchase_in", "party": "", "depot": "", "items": []}, erp)
+    if not ok_perm:
+        return {"ok": False, "message": reason_perm or "当前账号无权生成采购草稿"}
     res = pmod.suggest(erp)
     if not res.get("ok"):
         return res
     only = body.get("only") if isinstance(body, dict) else None
     if only is not None and not isinstance(only, list):
         return {"ok": False, "message": "only 应为 material_id 数组"}
-    return pmod.to_drafts(res, erp, only=only)
+    out = pmod.to_drafts(res, erp, only=only)
+    if isinstance(out, dict) and out.get("ok"):
+        for b in out.get("bills") or []:
+            d = (b or {}).get("draft") if isinstance(b, dict) else None
+            if not isinstance(d, dict):
+                continue
+            ok2, reason2 = _guard_v1_write(d, erp)
+            if not ok2:
+                return {"ok": False, "message": reason2 or "当前账号无权生成采购草稿"}
+    return out
 
 
 def api_diagnose(_q, _body):
@@ -1229,7 +1765,7 @@ def api_history(q, _body):
         limit = min(max(int((q.get("limit") or ["30"])[0]), 1), 100)
     except Exception:
         limit = 30
-    path = os.path.join(cfgmod.DATA_DIR, "audit.jsonl")
+    path = os.path.join(cfgmod.data_dir(), "audit.jsonl")
     if not os.path.isfile(path):
         return {"ok": True, "items": []}
     recs = []
@@ -1342,9 +1878,25 @@ def api_upload(q, body):
     biz = (up.get("biz") or "bill").strip()
     if biz not in ("bill", "financial", "material"):
         return {"ok": False, "message": "文件分类非法（应为 bill/financial/material）"}
-    erp = _erp()
     try:
-        path = erp.upload_file(up["file_path"], biz)
+        fpath = up["file_path"]
+        fname = str(up.get("filename") or os.path.basename(fpath) or "")
+        try:
+            size = os.path.getsize(fpath)
+        except OSError:
+            size = 0
+        if size > MAX_UPLOAD_BYTES:
+            return {"ok": False, "message": "文件超过 %dMB 上限" % (MAX_UPLOAD_BYTES // (1024 * 1024))}
+        try:
+            with open(fpath, "rb") as f:
+                data_chk = f.read(MAX_UPLOAD_BYTES + 1)
+            ok_u, _code_u, msg_u = _validate_upload(fname, data_chk)
+            if not ok_u:
+                return {"ok": False, "message": msg_u}
+        except OSError:
+            pass
+        erp = _erp()
+        path = erp.upload_file(fpath, biz)
         return {"ok": True, "path": path, "name": up.get("filename", "")}
     except Exception as e:
         return {"ok": False, "message": friendly(e)}
@@ -1428,7 +1980,7 @@ def api_v2_action_commit(_q, body):
         token, action, erp=erp, confirm_code=confirm_code,
         source=str(body.get("source") or "api_v2"),
         raw_text=str(body.get("raw_text") or ""),
-        operator=str(body.get("_operator") or body.get("operator") or cfgmod.current_username() or ""),
+        operator=str(body.get("_operator") or cfgmod.current_username() or ""),
         role=cfgmod.current_role() or ("admin" if not cfgmod.current_request_user() else "member"),
         perm_ctx=pctx,
     )
@@ -1737,12 +2289,21 @@ def api_v2_traces(q, _body):
     return {"ok": True, "traces": trace_store.list_traces(limit)}
 
 
+def _memory_perm_ctx():
+    """记忆接口的权限上下文：企业规则仅管理员可写（模块内强制），个人记忆按登录者隔离。"""
+    from core import perms as permsmod
+    login = cfgmod.current_request_user() or ""
+    role = cfgmod.current_role() or ("admin" if not login else "member")
+    return permsmod.PermissionContext(login=login, role=role)
+
+
 def api_v2_memory_get(q, _body):
-    """列出企业专属业务规则记忆（v7 Business Memory）。"""
+    """列出可见记忆（企业规则 + 本人偏好）。"""
     from core import memory as memmod
     cat = ((q.get("category") or [""])[0] or "").strip()
     kw = ((q.get("query") or [""])[0] or "").strip()
-    items = memmod.list_memories(category=cat or None, query=kw or None)
+    items = memmod.list_memories(category=cat or None, query=kw or None,
+                                 perm_ctx=_memory_perm_ctx())
     return {"ok": True, "count": len(items), "items": items, "categories": memmod.CATEGORIES}
 
 
@@ -1751,8 +2312,10 @@ def api_v2_memory_post(_q, body):
     from core import memory as memmod
     b = body if isinstance(body, dict) else {}
     action = str(b.get("action") or "save").strip().lower()
+    pctx = _memory_perm_ctx()
+    op = cfgmod.current_username() or ""
     if action == "delete":
-        return memmod.delete_memory(b.get("id"))
+        return memmod.delete_memory(b.get("id"), perm_ctx=pctx, operator=op)
     return memmod.save_memory(
         rule=b.get("rule"),
         category=b.get("category") or "ops_pref",
@@ -1760,14 +2323,16 @@ def api_v2_memory_post(_q, body):
         keywords=b.get("keywords"),
         source=str(b.get("source") or "manual"),
         mem_id=b.get("id"),
+        perm_ctx=pctx, operator=op,
     )
 
 
 def api_v2_memory_delete(q, body):
-    """按 ID 删除业务规则记忆。"""
+    """按 ID 删除业务规则记忆（仅管理员）。"""
     from core import memory as memmod
     mid = ((q.get("id") or [""])[0] or (body or {}).get("id") or "").strip()
-    return memmod.delete_memory(mid)
+    return memmod.delete_memory(mid, perm_ctx=_memory_perm_ctx(),
+                                operator=cfgmod.current_username() or "")
 
 
 def api_v2_skills_get(_q, _body):
@@ -1960,6 +2525,24 @@ def _load_static_cached(full, ctype):
 # --------------------------------------------------------------------------
 # HTTP Handler
 # --------------------------------------------------------------------------
+def _cors_origin_for(handler):
+    """同源才回显 Origin（原来一律 `*`，任何网站都能带凭据调本机 API）。"""
+    headers = getattr(handler, "headers", None)
+    if headers is None:
+        return None
+    origin = (headers.get("Origin") or "").strip()
+    host = (headers.get("Host") or "").strip()
+    if not origin or not host:
+        return None
+    try:
+        from urllib.parse import urlparse
+        if urlparse(origin).netloc == host:
+            return origin
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "jshERP-AI/1.0"
     protocol_version = "HTTP/1.1"
@@ -1992,7 +2575,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Accept-Encoding")
         if cache_control:
             self.send_header("Cache-Control", cache_control)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        _o = _cors_origin_for(self)
+        if _o:
+            self.send_header("Access-Control-Allow-Origin", _o)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-T2S-Pass, X-Operator")
         self.send_header("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
         for k, v in headers.items():
@@ -2008,12 +2594,22 @@ class Handler(BaseHTTPRequestHandler):
         self._send(302, b"", "text/plain; charset=utf-8", {"Location": to})
 
     # ---- 鉴权 ----
+    def _client_ip(self):
+        try:
+            addr = getattr(self, "client_address", None)
+            if isinstance(addr, (tuple, list)) and addr:
+                return str(addr[0])
+        except Exception:
+            pass
+        return "local"
+
     def _session(self):
         """解析当前请求凭证 → (role, login, username) 或 None。
 
         优先级：会话令牌（/api/auth/login 用 ERP 账号签发的 HMAC 令牌）
-        → 静态口令 T2S_DEMO_PASS（视为管理员后备通道）。
+        → 静态口令 T2S_DEMO_PASS（视为管理员后备通道，带失败限速）。
         """
+        self._static_wait = 0
         given = self.headers.get("X-T2S-Pass") or ""
         if not given:
             auth = self.headers.get("Authorization") or ""
@@ -2033,16 +2629,26 @@ class Handler(BaseHTTPRequestHandler):
         if p:
             return (p.get("r") or "member"), (p.get("u") or ""), \
                    (p.get("n") or p.get("u") or ""), (p.get("uid") or None)
-        if cfgmod.check_pass(given):
-            return "admin", "", "管理员", None
+        if given:
+            ok_pass, wait = authmod.static_pass_check(given, self._client_ip())
+            if ok_pass:
+                return "admin", "", "管理员", None
+            self._static_wait = int(wait or 0)
         return None
 
     # ---- 输入 ----
-    def _body(self):
+    def _body(self, limit=None):
+        if limit is None:
+            limit = _json_limit_for(getattr(self, "path", ""))
+        else:
+            limit = int(limit)
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except Exception:
             n = 0
+        if n > limit:
+            self.close_connection = True
+            raise PayloadTooLarge("请求体过大（上限 %dMB）" % max(1, limit // (1024 * 1024)))
         if n <= 0:
             return {}
         raw = self.rfile.read(n)
@@ -2058,7 +2664,11 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, relpath):
         relpath = relpath.lstrip("/")
         full = os.path.normpath(os.path.join(WEB_DIR, relpath))
-        if not full.startswith(WEB_DIR) or not os.path.isfile(full):
+        try:
+            inside = os.path.commonpath([os.path.abspath(full), os.path.abspath(WEB_DIR)]) == os.path.abspath(WEB_DIR)
+        except ValueError:
+            inside = False
+        if not inside or not os.path.isfile(full):
             self._send(404, "404 页面不存在", "text/plain; charset=utf-8")
             return
         ext = os.path.splitext(full)[1].lower()
@@ -2081,7 +2691,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        _o = _cors_origin_for(self)
+        if _o:
+            self.send_header("Access-Control-Allow-Origin", _o)
+            self.send_header("Vary", "Origin")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
@@ -2123,22 +2736,21 @@ class Handler(BaseHTTPRequestHandler):
                         "message": "尚未配置 AI 模型，请点右上角「设置」添加。"}, 200)
             return
 
-        def ev(obj):
-            data = json.dumps(obj, ensure_ascii=False, default=str)
-            self.wfile.write(("data: %s\n\n" % data).encode("utf-8"))
-            self.wfile.flush()
+        ev = _sse_writer(self)
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        _o = _cors_origin_for(self)
+        if _o:
+            self.send_header("Access-Control-Allow-Origin", _o)
+            self.send_header("Vary", "Origin")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
         # 立刻推一条 start：前端点击后就能显示「正在理解」，不再等首次模型决策（6~7s 空窗）
-        try:
-            ev({"type": "start"})
-        except Exception:
+        ev({"type": "start"})
+        if ev.gone():
             return
         try:
             from core import ask as askmod
@@ -2147,13 +2759,10 @@ class Handler(BaseHTTPRequestHandler):
                            plan_override=body.get("plan_override"),
                            previous_actions=body.get("previous_actions"),
                            previous_action=body.get("previous_action"))
-            ev({"type": "done", "result": r})
+            ev({"type": "done", "result": _sse_compact_result(r)})
         except Exception as e:
             sys.stderr.write(traceback.format_exc())
-            try:
-                ev({"type": "error", "message": friendly(e)})
-            except Exception:
-                pass
+            ev({"type": "error", "message": friendly(e)})
 
     # ---- 流式诊断（SSE）：调查步骤逐推，done 带完整结论 ----
     def _diagnose_stream(self, body):
@@ -2164,15 +2773,15 @@ class Handler(BaseHTTPRequestHandler):
                         "message": "尚未配置 AI 模型，请点右上角「设置」添加。"}, 200)
             return
 
-        def ev(obj):
-            data = json.dumps(obj, ensure_ascii=False, default=str)
-            self.wfile.write(("data: %s\n\n" % data).encode("utf-8"))
-            self.wfile.flush()
+        ev = _sse_writer(self)
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        _o = _cors_origin_for(self)
+        if _o:
+            self.send_header("Access-Control-Allow-Origin", _o)
+            self.send_header("Vary", "Origin")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
@@ -2201,20 +2810,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False,
                         "message": "输入太长了（%d 字）——单次最多 %d 字；多笔业务用「；」分段" % (len(text), MAX_PARSE_CHARS)}, 400)
             return
+        ok_pre, reason_pre = _v1_parse_precheck()
+        if not ok_pre:
+            self._json({"ok": False, "message": reason_pre}, 403)
+            return
         if not llmmod.is_configured():
             self._json({"ok": False, "need_config": True,
                         "message": "尚未配置 AI 模型，请点右上角「设置」添加一个模型档案后再试。"}, 200)
             return
 
-        def ev(obj):
-            data = json.dumps(obj, ensure_ascii=False, default=str)
-            self.wfile.write(("data: %s\n\n" % data).encode("utf-8"))
-            self.wfile.flush()
+        ev = _sse_writer(self)
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        _o = _cors_origin_for(self)
+        if _o:
+            self.send_header("Access-Control-Allow-Origin", _o)
+            self.send_header("Vary", "Origin")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
@@ -2223,7 +2836,7 @@ class Handler(BaseHTTPRequestHandler):
             prev = body.get("draft")
             prev = prev if isinstance(prev, dict) and prev else None
             out = bcmod.parse_and_check(
-                text, _erp(), operator=(body.get("operator") or cfgmod.current_username() or ""),
+                text, _erp(), operator=(cfgmod.current_username() or ""),
                 prev_draft=prev, skip_clarify=bool(body.get("skip_clarify")), on_event=ev)
             ev({"type": "done", "result": _compose_parse(out, "ai", text, _erp())})
         except Exception as e:
@@ -2248,9 +2861,14 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/auth/login":
                 try:
                     body = self._body()
+                except PayloadTooLarge as e:
+                    self._json({"ok": False, "message": str(e)}, 413)
+                    return
                 except ValueError as e:
                     self._json({"ok": False, "message": str(e)}, 400)
                     return
+                if isinstance(body, dict):
+                    body["_client_ip"] = self._client_ip()
                 self._json(api_auth_login(q, body))
                 return
             # 鉴权：会话令牌（ERP 账号登录签发）优先，静态口令 = 管理员后备通道。
@@ -2258,8 +2876,13 @@ class Handler(BaseHTTPRequestHandler):
             sess = self._session()
             if cfgmod.require_auth():
                 if not sess:
-                    self._json({"ok": False, "need_auth": True,
-                                "message": "请先登录（使用 ERP 账号）"}, 401)
+                    wait = int(getattr(self, "_static_wait", 0) or 0)
+                    if wait:
+                        self._json({"ok": False, "need_auth": True,
+                                    "message": "尝试次数过多，请 %d 秒后再试" % wait}, 429)
+                    else:
+                        self._json({"ok": False, "need_auth": True,
+                                    "message": "请先登录（使用 ERP 账号）"}, 401)
                     return
                 role, login, uname, uid = sess
             else:
@@ -2294,6 +2917,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/ask/stream":
                 try:
                     body = self._body()
+                except PayloadTooLarge as e:
+                    self._json({"ok": False, "message": str(e)}, 413)
+                    return
                 except ValueError as e:
                     self._json({"ok": False, "message": str(e)}, 400)
                     return
@@ -2303,6 +2929,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/parse/stream":
                 try:
                     body = self._body()
+                except PayloadTooLarge as e:
+                    self._json({"ok": False, "message": str(e)}, 413)
+                    return
                 except ValueError as e:
                     self._json({"ok": False, "message": str(e)}, 400)
                     return
@@ -2312,6 +2941,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/diagnose/stream":
                 try:
                     body = self._body()
+                except PayloadTooLarge as e:
+                    self._json({"ok": False, "message": str(e)}, 413)
+                    return
                 except ValueError as e:
                     self._json({"ok": False, "message": str(e)}, 400)
                     return
@@ -2331,8 +2963,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if method == "GET" and path.startswith("/api/v2/exports/"):
                 from core import export as exportmod
-                fname = urllib.parse.unquote(path[len("/api/v2/exports/"):])
-                full = exportmod.safe_export_path(fname)
+                raw = urllib.parse.unquote(path[len("/api/v2/exports/"):])
+                owner_seg, _, fname = raw.partition("/")
+                if not fname:
+                    # 兼容旧扁平路径：仅管理员可下载历史文件
+                    if role != "admin":
+                        self._json({"ok": False, "message": "无权下载他人导出文件"}, 403)
+                        return
+                    owner_seg, fname = None, owner_seg
+                elif owner_seg != (login or "local") and role != "admin":
+                    self._json({"ok": False, "message": "无权下载他人导出文件"}, 403)
+                    return
+                full = exportmod.safe_export_path(fname, owner=owner_seg)
                 if not full or not os.path.isfile(full):
                     self._json({"ok": False, "message": "导出文件不存在或文件名非法"}, 404)
                     return
@@ -2365,6 +3007,11 @@ class Handler(BaseHTTPRequestHandler):
                         n = int(self.headers.get("Content-Length") or 0)
                     except ValueError:
                         n = 0
+                    if n > MAX_MULTIPART_BYTES:
+                        self.close_connection = True
+                        self._json({"ok": False,
+                                    "message": "上传内容过大（上限 %dMB）" % (MAX_MULTIPART_BYTES // (1024 * 1024))}, 413)
+                        return
                     raw = self.rfile.read(n) if n > 0 else b""
                     fields = _parse_multipart(ctype, raw)
                     if path == "/api/upload":
@@ -2373,14 +3020,20 @@ class Handler(BaseHTTPRequestHandler):
                             self._json({"ok": False, "message": "没有收到文件（字段名应为 file）"}, 400)
                             return
                         fname0, data = up
-                        ext = os.path.splitext(fname0)[1] or ""
+                        ok_up, code_up, msg_up = _validate_upload(fname0, data)
+                        if not ok_up:
+                            self._json({"ok": False, "message": msg_up}, code_up)
+                            return
+                        safe_name = os.path.basename(str(fname0).strip())
+                        ext = os.path.splitext(safe_name)[1] or ""
                         fd, tmp = tempfile.mkstemp(suffix=ext)
                         with os.fdopen(fd, "wb") as f:
                             f.write(data)
+                        cfgmod.secure_file(tmp, 0o600)
                         biz = str(fields.get("biz") or "bill").strip()
                         try:
                             self._json(fn(q, {"_upload": {
-                                "file_path": tmp, "filename": fname0, "biz": biz, "tmp": True
+                                "file_path": tmp, "filename": safe_name, "biz": biz, "tmp": True
                             }}))
                         except Exception as e:
                             sys.stderr.write(traceback.format_exc())
@@ -2394,15 +3047,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 body = self._body() if method in ("POST", "PUT", "DELETE") else {}
+            except PayloadTooLarge as e:
+                self._json({"ok": False, "message": str(e)}, 413)
+                return
             except ValueError as e:
                 self._json({"ok": False, "message": str(e)}, 400)
                 return
             t0 = time.time()
             try:
                 # 操作人标识（基线实验归因用）：登录名最可靠，其次请求头，最后 body
+                # 操作人只认会话身份：请求体里的 operator/_operator 一律不可信（防审计伪造）
                 op = login or (self.headers.get("X-Operator") or "").strip()[:40]
-                if op and isinstance(body, dict):
-                    body.setdefault("_operator", op)
+                if isinstance(body, dict):
+                    body["_operator"] = op
+                    body.pop("operator", None)
                 res = fn(q, body)
                 _log_api_call(path, t0, body, res, login)
                 self._json(res)
@@ -2443,6 +3101,8 @@ class Handler(BaseHTTPRequestHandler):
             self._static("tasks.html")
         elif path in ("/stage", "/stage.html", "/roadshow"):
             self._static("stage.html")
+        elif path in ("/demo", "/demo.html"):
+            self._static("demo.html")
         elif path == "/style.css":
             self._static("style.css")
         elif path == "/favicon.ico":
@@ -2452,17 +3112,27 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._static(path)
 
+    def _dispatch(self, method):
+        try:
+            self._handle(method)
+        finally:
+            # 请求级身份上下文不泄漏到线程外（同线程复用/单测连续调用时尤其重要）
+            try:
+                cfgmod.set_request_user(None, "", "", None)
+            except Exception:
+                pass
+
     def do_GET(self):
-        self._handle("GET")
+        self._dispatch("GET")
 
     def do_HEAD(self):
-        self._handle("GET")
+        self._dispatch("GET")
 
     def do_POST(self):
-        self._handle("POST")
+        self._dispatch("POST")
 
     def do_DELETE(self):
-        self._handle("DELETE")
+        self._dispatch("DELETE")
 
     def do_OPTIONS(self):
         self._send(204, b"", "text/plain")
@@ -2475,7 +3145,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # 启动安全加固：umask 077 + data/.env 权限收口（0600/0700）
+    try:
+        cfgmod.harden_permissions()
+    except Exception:
+        pass
     os.makedirs(WEB_DIR, exist_ok=True)
+    try:
+        from core import export as exportmod
+        exportmod.cleanup_exports()
+        exportmod.start_cleanup_thread()
+    except Exception:
+        pass
     try:
         from core import scheduler as schedmod
         schedmod.start_background_scheduler()

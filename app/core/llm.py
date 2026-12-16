@@ -12,6 +12,8 @@
   网关不支持时按字符粗估并标注 estimated，统计失败绝不阻断业务）
 - 网络错误 / 5xx 指数退避重试（4xx 参数问题不重试）
 """
+import contextlib
+import contextvars
 import http.client
 import io
 import json
@@ -42,6 +44,7 @@ PLANNER_WALL_TIMEOUT = 30.0      # Planner 总墙钟
 NON_STREAM_TIMEOUT = 60.0        # 仅协议不兼容时才允许的非流式兜底
 FAST_RETRY_BACKOFF = 1.5         # 唯一一次短退避
 MAX_FAST_RETRIES = 1
+QUIRK_TTL_S = 900.0              # 协议 quirk 记忆有效期（秒），过期自动重探测
 PROTOCOL_FALLBACK_STATUS = (400, 404, 422)   # 仅这些状态码允许降级/切非流式
 _THINKING_MODEL_HINTS = ("reason", "think", "qwq", "hy4", "deepseek", "kimi")
 _THINKING_MODEL_RE = None        # 延迟编译（避免模块导入期正则开销）
@@ -128,20 +131,39 @@ def _is_thinking_profile(prof):
     return bool(_THINKING_MODEL_RE.search(model))
 
 
-def _stream_timeouts(prof, purpose=""):
-    """按档案/用途解析四段式超时；档案显式配置优先。"""
+def _stream_timeouts(prof, purpose="", deadline_at=None):
+    """按档案/用途解析四段式超时；档案显式配置优先。
+
+    传入请求级墙钟截止 `deadline_at`（monotonic）时，各段超时都裁剪到剩余预算内，
+    剩余不足一次最小尝试时直接抛墙钟超时（绝不发起无意义调用）。
+    """
     p = prof or {}
     thinking = _is_thinking_profile(p)
     first = float(p.get("first_chunk_timeout")
                   or (FIRST_CHUNK_TIMEOUT if thinking else FIRST_CHUNK_TIMEOUT_PLAIN))
     is_planner = str(purpose or "") in ("planner", "omni_plan")
     wall = float(p.get("wall_timeout") or (PLANNER_WALL_TIMEOUT if is_planner else WALL_TIMEOUT))
-    return {
+    to = {
         "connect": float(p.get("connect_timeout") or CONNECT_TIMEOUT),
         "first_chunk": first,
         "inter_chunk": float(p.get("inter_chunk_timeout") or INTER_CHUNK_TIMEOUT),
         "wall": wall,
     }
+    if deadline_at is not None:
+        rem = float(deadline_at) - _now()
+        if rem <= 0:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
+        for k in ("connect", "first_chunk", "inter_chunk", "wall"):
+            to[k] = max(0.01, min(to[k], rem))
+    return to
+
+
+def _remaining_for_retry(deadline_at, delay):
+    """墙钟预算是否还够一次重试（含退避与最小尝试窗口）。"""
+    if deadline_at is None:
+        return True
+    rem = float(deadline_at) - _now()
+    return rem > max(0.0, float(delay or 0.0)) + 0.05
 
 
 def _socket_of(resp):
@@ -485,11 +507,16 @@ def _insecure_context():
 
 
 def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=None,
-          stats=None, timeouts=None):
+          stats=None, timeouts=None, deadline_at=None):
     """发请求，返回 (文本, usage)。usage 为 None 表示网关未返回精确用量。
     extra_headers：档案级自定义请求头（config.json 档案里配），随请求原样带上。
     stream=True 时走 R2 四段式超时（connect/首块/块间/墙钟，心跳与思考流刷新活跃计时）。
+    deadline_at：请求级墙钟截止（monotonic）；所有段超时与阻塞等待都裁剪到剩余预算。
     """
+    if deadline_at is not None:
+        rem = float(deadline_at) - _now()
+        if rem <= 0:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
     if not stream:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {
@@ -501,25 +528,46 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
             if k and v:
                 headers[str(k)] = str(v)
         req = urllib.request.Request(url, data=body, method="POST", headers=headers)
-        kw = {"timeout": NON_STREAM_TIMEOUT}
+        wait_s = NON_STREAM_TIMEOUT
+        if deadline_at is not None:
+            wait_s = max(0.05, min(wait_s, float(deadline_at) - _now()))
+        kw = {"timeout": wait_s}
         if ssl_context is not None:
             kw["context"] = ssl_context
-        with urllib.request.urlopen(req, **kw) as r:
-            j = json.loads(r.read().decode("utf-8", "replace"))
-            ch = (j.get("choices") or [{}])[0] or {}
-            if isinstance(stats, dict) and ch.get("finish_reason") is not None:
-                stats["finish_reason"] = str(ch.get("finish_reason") or "")
-            content = (ch.get("message") or {}).get("content", "")
-            return content, _norm_usage(j.get("usage"))
+        try:
+            with urllib.request.urlopen(req, **kw) as r:
+                j = json.loads(r.read().decode("utf-8", "replace"))
+                ch = (j.get("choices") or [{}])[0] or {}
+                if isinstance(stats, dict) and ch.get("finish_reason") is not None:
+                    stats["finish_reason"] = str(ch.get("finish_reason") or "")
+                content = (ch.get("message") or {}).get("content", "")
+                return content, _norm_usage(j.get("usage"))
+        except (TimeoutError, socket.timeout) as e:
+            raise LLMTimeoutError("wall" if (deadline_at is not None and _now() >= deadline_at)
+                                  else "first_chunk", wait_s, str(e))
 
     # ---- SSE 流式：逐行读取 "data: {...}"，拼接 choices[0].delta.content ----
     # include_usage 时 usage 挂在最后一个 chunk（choices 为空），先抓再跳过
     to = dict(_DEFAULT_TIMEOUTS, **(timeouts or {}))
+    if deadline_at is not None:
+        rem = float(deadline_at) - _now()
+        if rem <= 0:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
+        for k in ("connect", "first_chunk", "inter_chunk", "wall"):
+            to[k] = max(0.01, min(to[k], rem))
     started = _now()
     conn, resp = _open_stream(url, payload, api_key, ssl_context=ssl_context,
                               extra_headers=extra_headers,
                               connect_timeout=to["connect"],
                               first_chunk_timeout=to["first_chunk"])
+    if deadline_at is not None:
+        rem_open = float(deadline_at) - started
+        if rem_open <= 0:
+            _close_stream(conn, resp)
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
+        to["wall"] = max(0.01, min(to["wall"], rem_open))
+        to["first_chunk"] = min(to["first_chunk"], to["wall"])
+        to["inter_chunk"] = min(to["inter_chunk"], to["wall"])
     text = ""
     usage = None
     try:
@@ -534,8 +582,13 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
                 break
             try:
                 obj = json.loads(data)
-            except Exception:
-                continue
+            except Exception as e:
+                raise LLMFastFailError(
+                    "LLM_SSE_BAD_CHUNK",
+                    "流式响应 chunk JSON 解析失败（数据可能损坏/截断）：%s" % str(e)[:120])
+            if not isinstance(obj, dict):
+                raise LLMFastFailError(
+                    "LLM_SSE_BAD_CHUNK", "流式响应 chunk 不是 JSON 对象：%s" % type(obj).__name__)
             u = _norm_usage(obj.get("usage"))
             if u:
                 usage = u
@@ -556,30 +609,58 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
 
 
 def _post_retry(url, payload, api_key, stream=False, ssl_context=None,
-                retries=MAX_FAST_RETRIES, extra_headers=None, stats=None, timeouts=None):
-    """带重试的 POST：超时 / 5xx / 429 / 网络错误最多短退避重试 1 次（R2 快速熔断）。"""
+                retries=MAX_FAST_RETRIES, extra_headers=None, stats=None, timeouts=None,
+                deadline_at=None):
+    """带重试的 POST：超时 / 5xx / 429 / 网络错误最多短退避重试 1 次（R2 快速熔断）。
+
+    传入 deadline_at 时：剩余墙钟不足以覆盖退避 + 一次最小尝试窗口，就不再重试。
+    """
     delay = FAST_RETRY_BACKOFF
     for attempt in range(retries + 1):
+        if deadline_at is not None:
+            rem = float(deadline_at) - _now()
+            if rem <= 0.05:
+                raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽，不再重试")
         try:
             return _post(url, payload, api_key, stream=stream, ssl_context=ssl_context,
-                         extra_headers=extra_headers, stats=stats, timeouts=timeouts)
+                         extra_headers=extra_headers, stats=stats, timeouts=timeouts,
+                         deadline_at=deadline_at)
         except urllib.error.HTTPError as e:
             if (e.code >= 500 or e.code == 429) and attempt < retries:
-                _backoff_sleep(delay)
+                if not _remaining_for_retry(deadline_at, delay):
+                    raise
+                wait_s = delay
+                if deadline_at is not None:
+                    wait_s = max(0.0, min(wait_s, float(deadline_at) - _now() - 0.05))
+                _backoff_sleep(wait_s)
+                continue
+            raise
+        except LLMTimeoutError:
+            # 墙钟已到（或首块/块间超时）：剩余预算不足时不再重试
+            if attempt < retries and _remaining_for_retry(deadline_at, delay):
+                wait_s = delay
+                if deadline_at is not None:
+                    wait_s = max(0.0, min(wait_s, float(deadline_at) - _now() - 0.05))
+                _backoff_sleep(wait_s)
                 continue
             raise
         except (LLMFastFailError, urllib.error.URLError, TimeoutError, OSError):
             # 超时 / 流中断 / 拒连：POST 幂等（纯生成），只允许这一次短退避重试
-            if attempt < retries:
-                _backoff_sleep(delay)
+            if attempt < retries and _remaining_for_retry(deadline_at, delay):
+                wait_s = delay
+                if deadline_at is not None:
+                    wait_s = max(0.0, min(wait_s, float(deadline_at) - _now() - 0.05))
+                _backoff_sleep(wait_s)
                 continue
             raise
 
 
-# 网关能力记忆：按 (base_url, model) 隔离，避免单个端点的 400 污染全部模型档案。
-# 兼容老单测直接对 _quirks.clear() / `in _quirks` 操作时，用统一辅助读写。
+# 网关能力记忆：按 (base_url, model) 隔离 + TTL（默认 15 分钟自动过期重新探测）+ 请求级覆盖。
+# 兼容老单测直接对 _quirks.clear() / `in _quirks` / `update(...)` 操作时，用统一辅助读写。
 _quirks = set()
+_quirk_expiry = {}
 _quirks_lock = threading.Lock()
+_QUIRK_OVERRIDE = contextvars.ContextVar("t2s_quirk_override", default=None)
 
 
 def _quirk_key(prof, flag):
@@ -589,13 +670,48 @@ def _quirk_key(prof, flag):
 
 
 def _has_quirk(prof, flag):
+    # 1) 请求级覆盖（contextvar 或档案显式声明）优先
+    ov = _QUIRK_OVERRIDE.get()
+    if isinstance(ov, dict) and flag in ov:
+        return bool(ov[flag])
+    if flag == "no_native_tools":
+        p = prof or {}
+        if "no_native_tools" in p:
+            return bool(p.get("no_native_tools"))
+        if p.get("force_native_tools") is True or p.get("native_tools_supported") is True:
+            return False
+        if p.get("native_tools_supported") is False:
+            return True
     with _quirks_lock:
-        return flag in _quirks or _quirk_key(prof, flag) in _quirks
+        if flag in _quirks:
+            return True
+        key = _quirk_key(prof, flag)
+        if key in _quirks:
+            exp = _quirk_expiry.get(key)
+            if exp is not None and _now() >= exp:
+                _quirks.discard(key)
+                _quirk_expiry.pop(key, None)
+                return False
+            return True
+    return False
 
 
-def _add_quirk(prof, flag):
+def _add_quirk(prof, flag, ttl_s=None):
+    key = _quirk_key(prof, flag)
+    ttl = QUIRK_TTL_S if ttl_s is None else max(0.01, float(ttl_s))
     with _quirks_lock:
-        _quirks.add(_quirk_key(prof, flag))
+        _quirks.add(key)
+        _quirk_expiry[key] = _now() + ttl
+
+
+@contextlib.contextmanager
+def quirk_override(flags):
+    """请求级覆盖协议 quirk（例如本次请求显式强制尝试原生 tools）。"""
+    tok = _QUIRK_OVERRIDE.set(dict(flags or {}))
+    try:
+        yield
+    finally:
+        _QUIRK_OVERRIDE.reset(tok)
 
 
 def _norm_usage(u):
@@ -609,6 +725,11 @@ def _norm_usage(u):
             det = u.get("completion_tokens_details")
             if isinstance(det, dict) and det.get("reasoning_tokens") is not None:
                 out["reasoning_tokens"] = int(det.get("reasoning_tokens") or 0)
+            pdet = u.get("prompt_tokens_details")
+            if isinstance(pdet, dict) and pdet.get("cached_tokens") is not None:
+                out["cached_tokens"] = int(pdet.get("cached_tokens") or 0)
+            elif u.get("prompt_cache_hit_tokens") is not None:
+                out["cached_tokens"] = int(u.get("prompt_cache_hit_tokens") or 0)
             return out
         except (TypeError, ValueError):
             return None
@@ -616,8 +737,20 @@ def _norm_usage(u):
 
 
 def _estimate_tokens(text):
-    """拿不到精确 usage 时的粗估：中文约 1 字 1 token、英文约 4 字符 1 token，混合取 0.8。"""
-    return max(1, int(round(len(text or "") * 0.8)))
+    """拿不到精确 usage 时的字符类别估算：CJK ≈ 1 token/字，ASCII/JSON ≈ 1 token/3.8 字符。
+
+    修复旧版 0.8*len 对 JSON/英文/代码高估 2–3 倍（会过早触发预算截断）的问题。
+    """
+    s = str(text or "")
+    if not s:
+        return 1
+    cjk = 0
+    for ch in s:
+        o = ord(ch)
+        if o >= 0x2E80 or 0x3000 <= o <= 0x303F or 0xFF00 <= o <= 0xFFEF:
+            cjk += 1
+    other = len(s) - cjk
+    return max(1, int(round(cjk * 1.0 + other / 3.8)))
 
 
 # --------------------------------------------------------------------------
@@ -640,6 +773,8 @@ def _record_usage(prof, purpose, usage, latency_ms):
             "user": cfgmod.current_request_user() or "",   # 登录者归因：谁的调用记谁头上
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "completion_tokens": usage.get("completion_tokens", 0),
+            "reasoning_tokens": int(usage.get("reasoning_tokens") or 0),
+            "cached_tokens": int(usage.get("cached_tokens") or 0),
             "estimated": bool(usage.get("estimated")),
             "latency_ms": int(latency_ms),
         }
@@ -659,6 +794,7 @@ def usage_summary():
     """聚合今日（本地时区）LLM 用量，供看板/设置页成本卡展示。"""
     today = time.strftime("%Y-%m-%d")
     out = {"date": today, "calls": 0, "prompt_tokens": 0, "completion_tokens": 0,
+           "reasoning_tokens": 0, "cached_tokens": 0,
            "estimated_calls": 0, "by_purpose": {}, "avg_latency_ms": 0}
     lat_total = 0
     try:
@@ -677,6 +813,8 @@ def usage_summary():
                 out["calls"] += 1
                 out["prompt_tokens"] += int(r.get("prompt_tokens") or 0)
                 out["completion_tokens"] += int(r.get("completion_tokens") or 0)
+                out["reasoning_tokens"] += int(r.get("reasoning_tokens") or 0)
+                out["cached_tokens"] += int(r.get("cached_tokens") or 0)
                 if r.get("estimated"):
                     out["estimated_calls"] += 1
                 p = str(r.get("purpose") or "?")
@@ -784,17 +922,58 @@ def _base_payload(prof, messages, force_json=True, purpose="", extra_effort=None
     return payload
 
 
+def _request_context(deadline_at):
+    """从当前请求账本解析墙钟截止与预算；预算耗尽时快速失败（含工具内 LLM 调用）。"""
+    try:
+        from .runtime.budget import current_usage_ledger
+        ledger = current_usage_ledger()
+    except Exception:
+        ledger = None
+    dl = deadline_at
+    if dl is None and ledger is not None and getattr(ledger, "budget", None) is not None:
+        b = ledger.budget
+        if hasattr(b, "deadline_monotonic"):
+            dl = b.deadline_monotonic()
+        if hasattr(b, "remaining_tokens") and b.remaining_tokens() <= 0:
+            raise LLMFastFailError("LLM_BUDGET_EXHAUSTED", "请求 token 预算已耗尽，停止调用模型")
+        if dl is not None and _now() >= dl:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
+    return ledger, dl
+
+
+def _record_call_usage(prof, purpose, usage, latency_ms, collect, ledger, stats):
+    """统一记录用量：usage.jsonl + 请求账本 + collect 透传（cached/reasoning 不丢）。"""
+    _record_usage(prof, purpose, usage, latency_ms)
+    if ledger is not None:
+        try:
+            ledger.record(usage, purpose=purpose, latency_ms=latency_ms)
+        except Exception:
+            pass
+    if collect is not None:
+        collect.clear()
+        collect.update(usage)
+        if stats.get("ttfb_ms") is not None:
+            collect["ttfb_ms"] = int(stats["ttfb_ms"])
+        collect["finish_reason"] = str(stats.get("finish_reason") or "")
+        collect["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0)
+        collect["cached_tokens"] = int(usage.get("cached_tokens") or 0)
+        if ledger is not None:
+            collect["_ledger_recorded"] = True
+
+
 def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_effort=None,
-          decision_max_tokens=None):
+          decision_max_tokens=None, deadline_at=None):
     """单次对话调用（流式优先 + 精准降级 + 用量记录），返回模型文本。
     purpose 标记调用来源（parse/ask_select/ask_answer/agent/insight/test），进用量台账。
     collect 传入 dict 时，把本次 usage（及 ttfb_ms）写入其中。
     reasoning_effort：调用方建议的推理强度（档案显式设置优先），见 _base_payload。
+    deadline_at：请求级墙钟截止（monotonic）；未传时自动绑定当前请求预算账本的 deadline。
 
     R2 降级纪律：只有 HTTP 400/404/422（协议不兼容）才允许继续降级乃至切非流式；
     超时 / 5xx / 429 / 连接异常一律快速失败，绝不叠加 120s 阻塞非流式调用。
     """
     started = time.time()
+    ledger, deadline_at = _request_context(deadline_at)
     if prof.get("merge_system"):
         messages = _merge_system(messages)
     url = prof["base_url"].rstrip("/") + "/chat/completions"
@@ -803,7 +982,6 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
     text, usage, last_err = None, None, None
     stats = {}
     protocol_fallback = False
-    to = _stream_timeouts(prof, purpose)
 
     def _record_quirks(detail):
         if "stream_options" in detail:
@@ -819,20 +997,23 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
         base = _base_payload(prof, messages, force_json=force_json, purpose=purpose,
                              extra_effort=reasoning_effort,
                              decision_max_tokens=decision_max_tokens)   # 重建：quirks 可能刚记上
+        to = _stream_timeouts(prof, purpose, deadline_at=deadline_at)
         if level == 1:      # 流式 + response_format + stream_options
             payload = dict(base, stream=True)
             if not _has_quirk(prof, "no_stream_options"):
                 payload["stream_options"] = {"include_usage": True}
             return _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx,
-                               extra_headers=extra_headers, stats=stats, timeouts=to)
+                               extra_headers=extra_headers, stats=stats, timeouts=to,
+                               deadline_at=deadline_at)
         if level == 2:      # 流式，去掉 response_format / stream_options
             payload = {k: v for k, v in base.items() if k != "response_format"}
             payload["stream"] = True
             return _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx,
-                               extra_headers=extra_headers, stats=stats, timeouts=to)
+                               extra_headers=extra_headers, stats=stats, timeouts=to,
+                               deadline_at=deadline_at)
         payload = {k: v for k, v in base.items() if k != "response_format"}
         return _post_retry(url, payload, prof["api_key"], stream=False, ssl_context=ctx,
-                           extra_headers=extra_headers)
+                           extra_headers=extra_headers, deadline_at=deadline_at)
 
     # 1) 流式 + response_format（优先；很多推理端点非流式会挂起）+ include_usage
     try:
@@ -886,14 +1067,8 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
             "completion_tokens": _estimate_tokens(text or ""),
             "estimated": True,
         }
-    _record_usage(prof, purpose, usage, int((time.time() - started) * 1000))
-    if collect is not None:
-        collect.clear()
-        collect.update(usage)
-        if stats.get("ttfb_ms") is not None:
-            collect["ttfb_ms"] = int(stats["ttfb_ms"])
-        collect["finish_reason"] = str(stats.get("finish_reason") or "")
-        collect["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0)
+    _record_call_usage(prof, purpose, usage, int((time.time() - started) * 1000),
+                       collect, ledger, stats)
     return text
 
 
@@ -902,25 +1077,50 @@ class NativeToolsUnsupportedError(RuntimeError):
     pass
 
 
-def _retry_fast(fn):
-    """最多 1 次短退避重试（仅超时 / 5xx / 429 / 网络错误；4xx 参数问题不重试）。"""
+def _retry_fast(fn, deadline_at=None):
+    """最多 1 次短退避重试（仅超时 / 5xx / 429 / 网络错误；4xx 参数问题不重试）。
+
+    传入 deadline_at 时：剩余预算不足以覆盖退避 + 一次最小尝试窗口就不重试。
+    """
     for attempt in range(MAX_FAST_RETRIES + 1):
+        if deadline_at is not None and float(deadline_at) - _now() <= 0.05:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽，不再重试")
         try:
             return fn()
         except urllib.error.HTTPError as e:
-            if (e.code >= 500 or e.code == 429) and attempt < MAX_FAST_RETRIES:
-                _backoff_sleep(FAST_RETRY_BACKOFF)
+            if (e.code >= 500 or e.code == 429) and attempt < MAX_FAST_RETRIES \
+                    and _remaining_for_retry(deadline_at, FAST_RETRY_BACKOFF):
+                wait_s = FAST_RETRY_BACKOFF
+                if deadline_at is not None:
+                    wait_s = max(0.0, min(wait_s, float(deadline_at) - _now() - 0.05))
+                _backoff_sleep(wait_s)
+                continue
+            raise
+        except LLMTimeoutError:
+            if attempt < MAX_FAST_RETRIES and _remaining_for_retry(deadline_at, FAST_RETRY_BACKOFF):
+                wait_s = FAST_RETRY_BACKOFF
+                if deadline_at is not None:
+                    wait_s = max(0.0, min(wait_s, float(deadline_at) - _now() - 0.05))
+                _backoff_sleep(wait_s)
                 continue
             raise
         except (LLMFastFailError, urllib.error.URLError, TimeoutError, OSError):
-            if attempt < MAX_FAST_RETRIES:
-                _backoff_sleep(FAST_RETRY_BACKOFF)
+            if attempt < MAX_FAST_RETRIES and _remaining_for_retry(deadline_at, FAST_RETRY_BACKOFF):
+                wait_s = FAST_RETRY_BACKOFF
+                if deadline_at is not None:
+                    wait_s = max(0.0, min(wait_s, float(deadline_at) - _now() - 0.05))
+                _backoff_sleep(wait_s)
                 continue
             raise
 
 
-def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None):
+def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None,
+                   deadline_at=None):
     """非流式原生 tools 请求（仅协议不兼容 400/404/422 时才允许调用）。"""
+    if deadline_at is not None:
+        rem = float(deadline_at) - _now()
+        if rem <= 0:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
@@ -931,15 +1131,22 @@ def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None):
         if k and v:
             headers[str(k)] = str(v)
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    kw = {"timeout": NON_STREAM_TIMEOUT}
+    wait_s = NON_STREAM_TIMEOUT
+    if deadline_at is not None:
+        wait_s = max(0.05, min(wait_s, float(deadline_at) - _now()))
+    kw = {"timeout": wait_s}
     if ssl_context is not None:
         kw["context"] = ssl_context
-    with urllib.request.urlopen(req, **kw) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+    try:
+        with urllib.request.urlopen(req, **kw) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except (TimeoutError, socket.timeout) as e:
+        raise LLMTimeoutError("wall" if (deadline_at is not None and _now() >= deadline_at)
+                              else "first_chunk", wait_s, str(e))
 
 
 def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_headers=None,
-                           stats=None, timeouts=None):
+                           stats=None, timeouts=None, deadline_at=None):
     """流式发送原生 tools 请求并拼装 content / tool_calls / usage（避免推理端点非流式挂起）。
 
     R2：四段式超时 + 思考流心跳刷新活跃计时；零事件返回 None（由调用方按空响应处理，
@@ -947,11 +1154,25 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
     """
     sp = dict(payload, stream=True, stream_options={"include_usage": True})
     to = dict(_DEFAULT_TIMEOUTS, **(timeouts or {}))
+    if deadline_at is not None:
+        rem = float(deadline_at) - _now()
+        if rem <= 0:
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
+        for k in ("connect", "first_chunk", "inter_chunk", "wall"):
+            to[k] = max(0.01, min(to[k], rem))
     started = _now()
     conn, resp = _open_stream(url, sp, api_key, ssl_context=ssl_context,
                               extra_headers=extra_headers,
                               connect_timeout=to["connect"],
                               first_chunk_timeout=to["first_chunk"])
+    if deadline_at is not None:
+        rem_open = float(deadline_at) - started
+        if rem_open <= 0:
+            _close_stream(conn, resp)
+            raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽")
+        to["wall"] = max(0.01, min(to["wall"], rem_open))
+        to["first_chunk"] = min(to["first_chunk"], to["wall"])
+        to["inter_chunk"] = min(to["inter_chunk"], to["wall"])
     content_parts = []
     tc_acc = {}  # index -> {"id": str, "name": str, "arguments": list[str]}
     usage = None
@@ -970,8 +1191,13 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
                 break
             try:
                 ev = json.loads(data_str)
-            except Exception:
-                continue
+            except Exception as e:
+                raise LLMFastFailError(
+                    "LLM_SSE_BAD_CHUNK",
+                    "原生 tools 流式 chunk JSON 解析失败（数据可能损坏/截断）：%s" % str(e)[:120])
+            if not isinstance(ev, dict):
+                raise LLMFastFailError(
+                    "LLM_SSE_BAD_CHUNK", "原生 tools 流式 chunk 不是 JSON 对象：%s" % type(ev).__name__)
             got_chunk = True
             if ev.get("usage"):
                 usage = _norm_usage(ev.get("usage")) or usage
@@ -1016,7 +1242,7 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
 
 
 def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None,
-                     reasoning_effort=None, decision_max_tokens=None):
+                     reasoning_effort=None, decision_max_tokens=None, deadline_at=None):
     """发送 OpenAI 原生 tools 请求（流式优先），返回标准化 message dict：
     {"content": str, "tool_calls": [{"id": str, "name": str, "arguments": dict}]}。
     端点不认 tools 时记录 no_native_tools quirk 并抛 NativeToolsUnsupportedError。
@@ -1027,6 +1253,7 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
     if _has_quirk(prof, "no_native_tools"):
         raise NativeToolsUnsupportedError("该模型档案已记录不支持原生 tools")
     started = time.time()
+    ledger, deadline_at = _request_context(deadline_at)
     msgs = _merge_system(messages) if prof.get("merge_system") else list(messages)
     payload = _base_payload(
         prof, msgs, force_json=False, purpose=purpose,
@@ -1044,7 +1271,8 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
         j = _retry_fast(lambda: _post_raw_stream_tools(
             url, payload, prof["api_key"], ssl_context=ctx,
             extra_headers=extra_headers, stats=stats,
-            timeouts=_stream_timeouts(prof, purpose)))
+            timeouts=_stream_timeouts(prof, purpose, deadline_at=deadline_at),
+            deadline_at=deadline_at), deadline_at=deadline_at)
     except urllib.error.HTTPError as e:
         detail = _http_detail(e)
         low = detail.lower()
@@ -1066,7 +1294,8 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
     if j is None and protocol_fallback:
         try:
             j = _retry_fast(lambda: _post_raw_json(
-                url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers))
+                url, payload, prof["api_key"], ssl_context=ctx, extra_headers=extra_headers,
+                deadline_at=deadline_at), deadline_at=deadline_at)
         except urllib.error.HTTPError as e:
             detail = _http_detail(e)
             low = detail.lower()
@@ -1079,11 +1308,12 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
         except Exception as e:
             raise RuntimeError(f"AI 原生 tools 请求失败：{e}")
 
+    tools_est = _estimate_tokens(json.dumps(openai_tools or [], ensure_ascii=False))
     if j is None:
         # 流式 200 但零事件：按空响应返回，绝不回落阻塞非流式（R1 空输出自愈接管）
         msg = {"content": "", "tool_calls": []}
         usage = {
-            "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
+            "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)) + tools_est,
             "completion_tokens": 0,
             "estimated": True,
         }
@@ -1096,7 +1326,7 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
             stats["finish_reason"] = str(ch0.get("finish_reason") or "")
         msg = ch0.get("message") or {}
         usage = _norm_usage(j.get("usage")) or {
-            "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)),
+            "prompt_tokens": _estimate_tokens(json.dumps(msgs, ensure_ascii=False)) + tools_est,
             "completion_tokens": _estimate_tokens(json.dumps(msg, ensure_ascii=False)),
             "estimated": True,
         }
@@ -1105,27 +1335,32 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
     for i, tc in enumerate(msg.get("tool_calls") or []):
         fn = (tc or {}).get("function") or {}
         raw_args = fn.get("arguments")
+        parse_err = ""
         if isinstance(raw_args, dict):
             parsed_args = raw_args
+        elif raw_args is None or (isinstance(raw_args, str) and not raw_args.strip()):
+            parsed_args = {}
         else:
             try:
-                parsed_args = json.loads(raw_args or "{}")
-            except Exception:
+                parsed_args = json.loads(raw_args)
+                if not isinstance(parsed_args, dict):
+                    parse_err = "工具参数不是 JSON 对象（实际 %s）" % type(parsed_args).__name__
+                    parsed_args = {}
+            except Exception as e:
+                parse_err = "工具调用参数 JSON 无法解析（可能被截断/损坏）：%s" % str(e)[:100]
                 parsed_args = {}
-        tcs.append({
+        item = {
             "id": str(tc.get("id") or f"call_{i}"),
             "name": str(fn.get("name") or ""),
-            "arguments": parsed_args if isinstance(parsed_args, dict) else {},
-        })
+            "arguments": parsed_args,
+        }
+        if parse_err:
+            item["parse_error"] = parse_err
+            item["raw_arguments"] = str(raw_args)[:240]
+        tcs.append(item)
 
-    _record_usage(prof, purpose, usage, int((time.time() - started) * 1000))
-    if collect is not None:
-        collect.clear()
-        collect.update(usage)
-        if stats.get("ttfb_ms") is not None:
-            collect["ttfb_ms"] = int(stats["ttfb_ms"])
-        collect["finish_reason"] = str(stats.get("finish_reason") or "")
-        collect["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0)
+    _record_call_usage(prof, purpose, usage, int((time.time() - started) * 1000),
+                       collect, ledger, stats)
     return {"content": str(msg.get("content") or ""), "tool_calls": tcs}
 
 

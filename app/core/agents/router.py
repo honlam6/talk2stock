@@ -345,10 +345,6 @@ def classify_fast(text, erp=None, perm_ctx=None, dual_identity_names=None):
     return {"abstain": False, "reason": "", "mode": mode, "domain": dom, "domains": [dom]}
 
 
-# 兼容别名
-fast_classify = classify_fast
-
-
 def _slot_dict(slot, list_index):
     if hasattr(slot, "to_dict"):
         d = slot.to_dict()
@@ -810,10 +806,3 @@ def reroute_after_escalation(text, prof, erp=None, perm_ctx=None, omni_cfg=None,
     dec.escalated_from = escalated_from
     dec.escalation_count = int(escalation_count) + 1
     return dec
-
-
-# 兼容别名
-route = route_request
-resolve_target = resolve_revision_target
-classify = classify_fast
-reroute = reroute_after_escalation

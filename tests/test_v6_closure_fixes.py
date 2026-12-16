@@ -38,7 +38,7 @@ class TestReportPartyRankAndSelfCheck(unittest.TestCase):
         with mock.patch.object(ledgermod, "top_parties", return_value=fake_res) as m_top:
             res = sp.handler({"top": 5}, ctx)
         self.assertIsInstance(res, tuple)
-        self.assertEqual(len(res), 2)
+        self.assertEqual(len(res), 3)          # 统一信封 (data, note, extra)
         self.assertEqual(res[0], fake_res)
         self.assertIn("5", res[1])
         m_top.assert_called_once_with(top=5)
@@ -422,7 +422,7 @@ class TestV6LiveClosureFixes(unittest.TestCase):
             {"material": "可乐", "net_sell_qty": 5, "net_sell_amt": 15, "avg_buy_price": 2.0},
         ]
         with mock.patch.object(dbmod, "_run", return_value={"rows": fake_rows}):
-            data, _ = toolsmod.REGISTRY.get("report_profit").handler({}, ctx)
+            data, _, _extra = toolsmod.REGISTRY.get("report_profit").handler({}, ctx)
         self.assertEqual([r.get("rank") for r in data["items"]], [1, 2])
         self.assertTrue(agentmod.numeric_grounded("1. 农夫山泉 20 元；2. 可乐 15 元。", [data]))
 
@@ -441,7 +441,7 @@ class TestV6LiveClosureFixes(unittest.TestCase):
              "mBarCode": "BC994", "enabled": True, "purchaseDecimal": 42.0, "commodityDecimal": 55.0}
         ]
         ctx = toolsmod.ToolContext(erp=fake_erp, perm_ctx=None)
-        data, _ = toolsmod.REGISTRY.get("master_search").handler({"entity": "material", "keyword": "维达"}, ctx)
+        data, _, _extra = toolsmod.REGISTRY.get("master_search").handler({"entity": "material", "keyword": "维达"}, ctx)
         self.assertEqual(data["items"][0]["purchaseDecimal"], 42.0)
         self.assertEqual(data["items"][0]["commodityDecimal"], 55.0)
 
@@ -692,7 +692,7 @@ class TestV6LiveClosureFixes(unittest.TestCase):
             {"id": 2, "number": "CG001", "sub_type": "采购", "organ_name": "玖龙纸业", "unpaid": 330.0},
         ]
         with mock.patch.object(fintools, "_unpaid_rows_scoped", return_value=fake_rows):
-            data, note = toolsmod.REGISTRY.get("unpaid_bills").handler({}, ctx)
+            data, note, _extra = toolsmod.REGISTRY.get("unpaid_bills").handler({}, ctx)
         self.assertEqual(data["receivable_count"], 1)
         self.assertEqual(data["receivable_total"], 100.0)
         self.assertEqual(data["payable_count"], 1)

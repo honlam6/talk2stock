@@ -191,7 +191,7 @@ class TestToolRegistryV6(unittest.TestCase):
         self.assertTrue(cmod.assert_signature(toolsmod.escalate_routing, "escalate_routing"))
         sp = toolsmod.REGISTRY.get("escalate_routing")
         self.assertIsNotNone(sp)
-        obs, note = sp.handler({"reason": "错域", "suggested_domains": ["sales", "不存在的域"]}, None)
+        obs, note, _extra = sp.handler({"reason": "错域", "suggested_domains": ["sales", "不存在的域"]}, None)
         self.assertTrue(obs["escalated"])
         self.assertEqual(obs["suggested_domains"], ["sales"])
         self.assertIn("重路由", note)
