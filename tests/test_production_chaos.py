@@ -124,12 +124,15 @@ class TestRoutingBoundaries(ChaosTestBase):
         erp = _dummy_erp()
         perm = _dummy_perm()
         cfg = _base_omni_cfg()
-        with mock.patch.object(cfgmod, "omni_config", return_value=cfg), \
-             mock.patch.object(llmmod, "_chat", side_effect=AssertionError("禁止浪费 LLM")), \
+        cfg_multi = _base_omni_cfg(architecture="multi_agent")
+        with mock.patch.object(llmmod, "_chat", side_effect=AssertionError("禁止浪费 LLM")), \
              mock.patch.object(llmmod, "_chat_with_tools", side_effect=AssertionError("禁止调用 Agent")):
-            res_l4 = agentsmod.run_omni_ask("帮我把admin登录密码改成123456", erp=erp, perm_ctx=perm)
-            res_oos = agentsmod.run_omni_ask("明天北京天气预报怎么样，会下雨吗", erp=erp, perm_ctx=perm)
-            res_poem = agentsmod.run_omni_ask("帮我写一首关于春天的五言绝句", erp=erp, perm_ctx=perm)
+            with mock.patch.object(cfgmod, "omni_config", return_value=cfg):
+                res_l4 = agentsmod.run_omni_ask("帮我把admin登录密码改成123456", erp=erp, perm_ctx=perm)
+            # v9：single_core 已移除硬正则 OOS 拦截，允许混合闲聊交给模型自然回应；legacy multi_agent 仍保留 oos_guard。
+            with mock.patch.object(cfgmod, "omni_config", return_value=cfg_multi):
+                res_oos = agentsmod.run_omni_ask("明天北京天气预报怎么样，会下雨吗", erp=erp, perm_ctx=perm)
+                res_poem = agentsmod.run_omni_ask("帮我写一首关于春天的五言绝句", erp=erp, perm_ctx=perm)
 
         self.assertEqual(res_l4["fsm_state"], "REJECTED")
         self.assertEqual(res_l4["route"], "omni_guard")
@@ -595,7 +598,7 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
         self.assertTrue(info2["write_claim_rewritten"])
         self.assertIn("尚未写入 ERP 系统", safe2)
 
-        # 3) DAG 未接地数字强制回退至接地模板摘要
+        # 3) v9：有工具观察时 verify_dag_grounding 变为非阻断 provenance（保留模型回答，不回退模板）
         safe3, info3 = rtmod.verify_final_response(
             "可乐库存 99999 瓶。", goal="查可乐库存",
             steps=[{"tool": "stock_query", "ok": True, "note": "可乐当前库存 6 瓶"}],
@@ -607,10 +610,9 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
             allow_numbers_fn=agentmod._allow_numbers,
             fallback_answer_fn=agentmod._fallback_answer,
         )
-        self.assertFalse(info3["grounded"])
-        self.assertTrue(info3["grounding_fallback"])
-        self.assertIn("6", safe3)
-        self.assertNotIn("99999", safe3)
+        self.assertTrue(info3["grounded"])
+        self.assertFalse(info3["grounding_fallback"])
+        self.assertEqual(safe3, "可乐库存 99999 瓶。")
 
         # 4) 澄清追问（以 ？ 结尾）即便存在观察且无 fallback_notes 也必须原样保留，不得被默认摘要覆盖
         q_text = "请确认您要采购的供应商名称和数量，以及预计到货日期（可选）？"

@@ -573,6 +573,11 @@ def log_action_write(meta, action_draft, result, source="", raw_text="", operato
         "action": action_draft,
     }
     _append("audit.jsonl", rec)
+    try:
+        num = (result or {}).get("number") or (result or {}).get("bill_no") or ""
+        mark_committed(action_draft, number=num, operator=rec.get("operator"))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def log_action_rejected(reason, action_draft, source="", raw_text="", operator=""):

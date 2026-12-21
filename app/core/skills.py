@@ -28,15 +28,19 @@ BUILTIN_SKILLS = [
         "category": "库存采购",
         "description": "并行核查安全线缺口、近30天销量与库存总货值，输出可直接转采购草稿的补货清单。",
         "triggers": ["低库存补货", "补货巡检", "缺货补货", "安全库存补货", "采购巡检"],
-        "tools_hint": ["low_stock", "procurement_suggest", "stock_value"],
+        "tools_hint": [
+            "erp_inventory(action='low_stock')",
+            "erp_inventory(action='restock_suggest')",
+            "erp_inventory(action='value')",
+        ],
         "prompt": (
             "请执行【低库存补货巡检 SOP】：\n"
-            "1. 并行调用 low_stock、procurement_suggest、stock_value 一次性取齐缺货清单、近30天消耗/建议补货量及当前总货值；\n"
+            "1. 并行调用 erp_inventory(action='low_stock')、erp_inventory(action='restock_suggest', days=30)、erp_inventory(action='value') 一次性取齐缺货清单、近30天消耗/建议补货量及当前总货值；\n"
             "2. 用清晰表格列出每个低于安全线的商品：当前库存、安全库存、缺口、近30天出库量、建议补货量；\n"
             "3. 附带当前库存总货值与积压提醒（如有），最后询问是否需要按供应商生成采购入库草稿。"
         ),
         "checklist": [
-            "并行调用 low_stock + procurement_suggest + stock_value",
+            "并行调用 erp_inventory 的 low_stock + restock_suggest + value",
             "输出安全线缺口、近30天消耗与建议补货量对照表",
             "汇总当前库存总货值，并提示可一键起草采购入库草稿",
         ],
@@ -49,15 +53,19 @@ BUILTIN_SKILLS = [
         "category": "财务往来",
         "description": "汇总客户欠款排名、账面资金余额与应收应付净额，锁定优先催收对象。",
         "triggers": ["应收催收", "催收核对", "欠款清查", "应收核对", "账期核对", "催款清单"],
-        "tools_hint": ["debts", "account_balance", "recent_bills"],
+        "tools_hint": [
+            "erp_finance(action='debts')",
+            "erp_finance(action='balance')",
+            "erp_bills(action='recent')",
+        ],
         "prompt": (
             "请执行【应收催收核对 SOP】：\n"
-            "1. 并行调用 debts 与 account_balance 获取应收/应付全量往来与各资金账户实时余额；\n"
+            "1. 并行调用 erp_finance(action='debts') 与 erp_finance(action='balance') 获取应收/应付全量往来与各资金账户实时余额；\n"
             "2. 按欠款金额从高到低排列重点欠款客户，标明应收总额、应付总额、往来净额与当前可用资金；\n"
             "3. 给出前 3 名优先催收建议，并提示如需录入收款单可直接说「收XX货款XX元」。"
         ),
         "checklist": [
-            "并行调用 debts + account_balance",
+            "并行调用 erp_finance 的 debts + balance",
             "按欠款金额降序列出重点客户与资金余额",
             "给出优先催收建议与收款单起草入口",
         ],
@@ -70,17 +78,27 @@ BUILTIN_SKILLS = [
         "category": "月度复盘",
         "description": "一站式盘点本月进销存净额、退货情况、资金余额、往来欠款与库存总货值。",
         "triggers": ["月底对账", "月末结账", "月底结账", "月度复盘", "结账核对", "月度盘点"],
-        "tools_hint": ["month_stats", "account_balance", "debts", "stock_value"],
+        "tools_hint": [
+            "erp_report(action='month')",
+            "erp_finance(action='balance')",
+            "erp_finance(action='debts')",
+            "erp_inventory(action='value')",
+        ],
         "prompt": (
             "请执行【月底结账对账 SOP】：\n"
-            "1. 并行调用 month_stats、account_balance、debts、stock_value 取齐本月收支、资金、往来与库存四大核心数据；\n"
+            "1. 并行调用 erp_report(action='month')、erp_finance(action='balance')、erp_finance(action='debts')、erp_inventory(action='value') 取齐本月收支、资金、往来与库存四大核心数据；\n"
             "2. 分模块汇报：本月销售与退货净额、采购净额、账户总余额、应收应付净额、期末库存总货值；\n"
-            "3. 明确指出需重点关注的异常项（如大额退货、集中欠款或低库存风险）。"
+            "3. 明确指出需重点关注的异常项（如大额退货、集中欠款或低库存风险）；如需导出报表，必须调用 "
+            "erp_system(action='export', filename='YYYY-MM_月底结账对账.xlsx', "
+            "headers=['模块','项目','往来/账户','单量/数量','金额','备注'], "
+            "rows=[['经营汇总','本月采购','',21,2164.0,''], ...])，"
+            "把前面已查到的明细按 headers 列顺序填入非空二维数组 rows，禁止传空数组。"
         ),
         "checklist": [
-            "并行调用 month_stats + account_balance + debts + stock_value",
+            "并行调用 erp_report(month) + erp_finance(balance/debts) + erp_inventory(value)",
             "区分正常单与退货单，汇报本月净成交额",
             "同步核对资金余额、往来欠款与期末库存总货值",
+            "如需导出 Excel，调用 erp_system(action='export', filename=..., headers=[...], rows=[[...], ...]) 并确保 rows 含真实明细行（禁止空数组）",
         ],
         "builtin": True,
     },
@@ -91,15 +109,20 @@ BUILTIN_SKILLS = [
         "category": "每日巡检",
         "description": "30 秒掌握今日成交、账户资金、缺货预警与重点欠款四象限经营体检。",
         "triggers": ["经营晨报", "老板早报", "老板晨报", "今日经营简报", "经营体检", "每日巡检"],
-        "tools_hint": ["today_stats", "account_balance", "low_stock", "debts"],
+        "tools_hint": [
+            "erp_report(action='today')",
+            "erp_finance(action='balance')",
+            "erp_inventory(action='low_stock')",
+            "erp_finance(action='debts')",
+        ],
         "prompt": (
             "请执行【老板经营晨报 SOP】：\n"
-            "1. 并行调用 today_stats、account_balance、low_stock、debts 一次性取齐四象限实时数据；\n"
+            "1. 并行调用 erp_report(action='today')、erp_finance(action='balance')、erp_inventory(action='low_stock')、erp_finance(action='debts') 一次性取齐四象限实时数据；\n"
             "2. 按「今日成交 / 账户资金 / 缺货预警 / 重点欠款」四块精炼汇报，全部数字带单位；\n"
             "3. 最后给出 1-2 条今天最值得优先处理的经营动作建议。"
         ),
         "checklist": [
-            "并行调用 today_stats + account_balance + low_stock + debts",
+            "并行调用 erp_report(today) + erp_finance(balance/debts) + erp_inventory(low_stock)",
             "输出四象限精炼老板简报（今日成交/资金/缺货/欠款）",
             "给出 1-2 条今日优先动作建议",
         ],

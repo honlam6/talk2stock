@@ -120,7 +120,8 @@ def _retail_summary(args, ctx):
     args_schema={
         "type": "object",
         "properties": {
-            "biz": {"type": "string", "description": "sale_order | retail_out | retail_back | sale_out"},
+            "biz": {"type": "string", "enum": ["sale_order", "retail_out", "retail_back", "sale_out"],
+                    "description": "sale_order | retail_out | retail_back | sale_out"},
             "party": {"type": "string", "description": "客户或会员名称（零售散客可空）"},
             "depot": {"type": "string", "description": "仓库名，可空"},
             "account": {"type": "string", "description": "收款账户名称（零售/销售可选）"},
@@ -156,10 +157,10 @@ def _retail_summary(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_sales_order(args, ctx):
-    from ..actions import bill as billact
+    from .. import actions as actmod
     p = dict(args or {})
     if p.get("biz") not in ("sale_order", "retail_out", "retail_back", "sale_out"):
         p["biz"] = "sale_order"
-    action = billact.resolve_bill_create(p, ctx.erp)
+    action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "销售草稿")
 

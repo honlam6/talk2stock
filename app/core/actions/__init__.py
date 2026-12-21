@@ -182,6 +182,11 @@ def execute_action(token, action_draft, erp=None, confirm_code="",
         except Exception:
             pass
         try:
+            from .. import dedupe as dedupemod
+            dedupemod.invalidate()
+        except Exception:
+            pass
+        try:
             eventsmod.emit("action.committed", {
                 "kind": kind, "risk": risk, "operator": eff_op,
                 "result": {k: res.get(k) for k in ("ok", "number", "id", "ids", "status", "amount", "total") if k in res},

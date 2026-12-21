@@ -3,7 +3,13 @@
 import time
 
 from ..erp import FINANCIAL_TYPES, get_client
-from .base import bill_before_snapshot, compute_diff, make_action_draft
+from .base import (
+    _normalize_oper_time,
+    attach_replace_slot,
+    bill_before_snapshot,
+    compute_diff,
+    make_action_draft,
+)
 from .resolver import resolve_bill_target
 
 FIN_LABEL = {
@@ -55,9 +61,9 @@ def resolve_finance_create(payload, erp=None):
     ftype = normalize_ftype(raw_ftype)
     if ftype is None:
         # 根因修复：过去 `or "money_in"` 会把缺失/非法类型静默变成「收款单」（写语义 fail-open）
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "finance.create", "finance", "L1", "财务单类型缺失或无法识别", p,
-            errors=["请指定财务单类型 ftype（%s）" % " / ".join(FIN_LABEL.keys())])
+            errors=["请指定财务单类型 ftype（%s）" % " / ".join(FIN_LABEL.keys())]), p)
     p["ftype"] = ftype
     ptype, _, party_type, _ = FINANCIAL_TYPES[ftype]
     errors, warnings = [], []
@@ -115,13 +121,30 @@ def resolve_finance_create(payload, erp=None):
             errors.append("没有收支项目「%s」；现有：%s。可改用现有项目，或先在 ERP 里新建"
                           % (item_name, avail))
 
+    # 顶层 to_account（名称或数字 ID）统一解析，供 giro / advance_in 使用
+    top_to_acc_id = p.get("to_account_id")
+    top_to_acc_name = str(p.get("to_account") or "").strip()
+    if not top_to_acc_id and top_to_acc_name:
+        if top_to_acc_name.isdigit():
+            for a in (erp.accounts() or []):
+                if str(a.get("id")) == top_to_acc_name:
+                    top_to_acc_id = a.get("id")
+                    break
+        else:
+            for a in (erp.accounts() or []):
+                if str(a.get("name") or "").strip() == top_to_acc_name:
+                    top_to_acc_id = a.get("id")
+                    break
+            if not top_to_acc_id:
+                errors.append(f"未找到转入/收款账户：{top_to_acc_name}")
+
     raw_rows = list(p.get("rows") or [])
     if not raw_rows and _num(p.get("amount")) > 0:
         raw_rows = [{
             "eachAmount": _num(p.get("amount")),
             "billNumber": str(p.get("source_number") or p.get("target_bill_no") or ""),
             "inOutItemId": in_out_item_id,
-            "accountId": p.get("to_account_id"),
+            "accountId": top_to_acc_id,
             "remark": str(p.get("remark") or ""),
         }]
     if not raw_rows:
@@ -160,7 +183,7 @@ def resolve_finance_create(payload, erp=None):
         if r.get("inOutItemId"):
             row_out["inOutItemId"] = int(r["inOutItemId"])
         if ftype in ("giro", "advance_in"):
-            to_acc = r.get("accountId") or p.get("to_account_id")
+            to_acc = r.get("accountId") or top_to_acc_id
             _to_name = str(r.get("to_account") or "").strip()
             if not to_acc and _to_name.isdigit():
                 # 转入账户按 ID 给定时精确匹配（「账户 ID 18」）
@@ -187,22 +210,22 @@ def resolve_finance_create(payload, erp=None):
         "party": party_name,
         "organ_id": organ_id,
         "account_id": acc_id,
-        "bill_time": p.get("bill_time") or time.strftime("%Y-%m-%d %H:%M:%S"),
+        "bill_time": _normalize_oper_time(p.get("bill_time")),
         "discount_money": abs(round(_num(p.get("discount_money")), 2)),
         "hands_person_id": p.get("hands_person_id"),
         "remark": str(p.get("remark") or ""),
-        "status": str(p.get("status") or "1"),
+        "status": str(p.get("status") if p.get("status") not in (None, "") else "0"),
         "rows": clean_rows,
     }
     if abs(_num(normalized.get("discount_money"))) > round(total_amt, 2) + 0.01:
         errors.append(f"优惠金额 {_num(normalized.get('discount_money'))} 大于收付款合计 {round(total_amt, 2)}，拒绝签发令牌（E07）")
     label = FIN_LABEL.get(ftype, ptype)
     summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · 金额 {round(total_amt, 2)} 元"
-    return make_action_draft(
+    return attach_replace_slot(make_action_draft(
         "finance.create", "finance", "L1", f"起草{label}", normalized,
         target={"ftype": ftype, "organ_id": organ_id},
         summary=summary, warnings=warnings, errors=errors,
-    )
+    ), p)
 
 
 # --------------------------------------------------------------------------
@@ -367,17 +390,17 @@ def resolve_finance_update(payload, erp=None):
     bill_no = str(p.get("number") or p.get("bill_no") or "").strip()
     reason = str(p.get("reason") or "修改未审核财务单").strip()
     if not bill_no:
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "finance.update", "finance", "L2", "修改财务单", p, reason=reason,
             errors=["缺少原财务单编号 number"],
-        )
+        ), p)
     res = resolve_bill_target("financial", bill_no, erp=erp)
     det = res.get("detail") if res.get("status") == "ok" else None
     if not det or not det.get("head"):
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, reason=reason,
             errors=[res.get("message") or f"未找到财务单 {bill_no}"],
-        )
+        ), p)
     head = det["head"]
     base_items = [dict(r) for r in (det.get("items") or []) if isinstance(r, dict)]
     status = str(head.get("status") or "")
@@ -391,7 +414,7 @@ def resolve_finance_update(payload, erp=None):
              "desc": "先起草反审核（L2）→ 确认后再修改 → 再审核"},
             {"path": "B", "action": "reverse", "desc": "生成红冲冲销单 + 重开正确新单"},
         ]
-        return act
+        return attach_replace_slot(act, p)
 
     header_ops = p.get("header_ops")
     item_ops = p.get("item_ops")
@@ -409,7 +432,7 @@ def resolve_finance_update(payload, erp=None):
         )
         act["ops"] = {"header_ops": st["header_ops"], "item_ops": st["item_ops"],
                       "base_head": dict(head), "base_items": base_items}
-        return act
+        return attach_replace_slot(act, p)
 
     # —— 兼容旧路径：changes + 整表 rows 透传（行为与 v5 完全一致）——
     changes = dict(p.get("changes") or {})
@@ -417,10 +440,10 @@ def resolve_finance_update(payload, erp=None):
     after = dict(head, **changes)
     diff = compute_diff(head, after, fields=list(changes.keys()))
     if not diff and not p.get("rows"):
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "finance.update", "finance", "L2", f"修改财务单 {bill_no}", p, before=head, reason=reason,
             errors=["未检测到任何变更字段"],
-        )
+        ), p)
     snap = bill_before_snapshot(head)
     act = make_action_draft(
         "finance.update", "finance", "L2", f"修改财务单 {bill_no}",
@@ -432,7 +455,7 @@ def resolve_finance_update(payload, erp=None):
     )
     act["ops"] = {"header_ops": _normalize_header_ops(changes), "item_ops": [],
                   "base_head": dict(head), "base_items": base_items}
-    return act
+    return attach_replace_slot(act, p)
 
 
 def execute_finance_action(action, erp):
@@ -447,11 +470,9 @@ def execute_finance_action(action, erp):
             organ_id = prow.get("id")
         rows = list(p.get("rows") or [])
         if ftype in ("item_in", "item_out"):
-            for r in rows:
+            for idx, r in enumerate(rows, 1):
                 if not r.get("inOutItemId"):
-                    items = erp.in_out_items() or []
-                    if items:
-                        r["inOutItemId"] = items[0]["id"]
+                    return {"ok": False, "message": f"第{idx}行收入/支出明细缺少收支项目（inOutItemId），已拒绝静默填充默认值"}
         return erp.create_financial(
             ftype, organ_id, rows,
             account_id=p.get("account_id"),
@@ -459,7 +480,7 @@ def execute_finance_action(action, erp):
             discount_money=_num(p.get("discount_money")),
             remark=p.get("remark") or "",
             bill_time=p.get("bill_time"),
-            status=p.get("status") or "1",
+            status=p.get("status") if p.get("status") not in (None, "") else "0",
         )
     if kind == "finance.update":
         return erp.update_financial(p["head_id"], p["info"], p["rows"])

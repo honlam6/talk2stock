@@ -270,8 +270,8 @@ class TestServerStageRoutesAndSSE(unittest.TestCase):
         with open(os.path.join(web_dir, "ask.html"), encoding="utf-8") as f:
             ask_html = f.read()
         self.assertIn("talk2stock_omni_sync", ask_html)
-        self.assertIn("回放流程", ask_html)
-        self.assertIn("演示舞台", ask_html)
+        self.assertIn("回放轨迹", ask_html)
+        self.assertIn("/stage", ask_html)
         # ask 是唯一对话实现：草稿/动作确认、会话历史、舞台内嵌协议都在这里
         self.assertIn("/api/ask/stream", ask_html)
         self.assertIn("fd.append('file' + i", ask_html)

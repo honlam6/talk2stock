@@ -106,6 +106,13 @@ class TestRunAgentDraftEvent(unittest.TestCase):
 
 
 class TestDraftOrder(unittest.TestCase):
+    def setUp(self):
+        self._omni_patch = mock.patch.object(cfgmod, "omni_config", lambda cfg=None: {"enabled": False})
+        self._omni_patch.start()
+
+    def tearDown(self):
+        self._omni_patch.stop()
+
     def _ask(self, text, replies):
         """统一起草：mock 模型决策与校验，任何直接写库都立即失败。"""
         def fake_resolve(d, erp):
@@ -117,6 +124,7 @@ class TestDraftOrder(unittest.TestCase):
                     "clarify": None, "clarify_all": None}
 
         with _patch_profile(), \
+             mock.patch.object(cfgmod, "omni_config", return_value={"enabled": False}), \
              mock.patch.object(llmmod, "_chat", side_effect=replies), \
              mock.patch("core.billcheck.parse_and_check", side_effect=fake_parse) as mp, \
              mock.patch.object(draftmod, "resolve", side_effect=fake_resolve), \
@@ -135,6 +143,7 @@ class TestDraftOrder(unittest.TestCase):
         ]
         stats = {"today": {"buy": 100.0, "buy_n": 1, "sell": 200.0, "sell_n": 2, "profit": 100.0}}
         with _patch_profile(), \
+             mock.patch.object(cfgmod, "omni_config", return_value={"enabled": False}), \
              mock.patch.object(llmmod, "_chat", side_effect=replies) as chat, \
              mock.patch.object(askmod, "official_stats", return_value=stats), \
              mock.patch.object(askmod.dbmod, "schema_brief", return_value=""):
@@ -175,6 +184,7 @@ class TestDraftOrder(unittest.TestCase):
             _resp({"thought": "拒绝", "final": "问一问只能查询和起草新单，不能修改已有数据"}),
         ]
         with _patch_profile(), \
+             mock.patch.object(cfgmod, "omni_config", return_value={"enabled": False}), \
              mock.patch.object(llmmod, "_chat", side_effect=replies), \
              mock.patch.object(llmmod, "parse", side_effect=parse_boom), \
              mock.patch.object(askmod.dbmod, "schema_brief", return_value=""):
@@ -251,6 +261,7 @@ class TestDraftOrder(unittest.TestCase):
             _resp({"thought": "合并完成", "final": "已起草 2 张草稿（采购 1 张 + 销售 1 张），请在草稿卡核对"}),
         ]
         with _patch_profile(), \
+             mock.patch.object(cfgmod, "omni_config", return_value={"enabled": False}), \
              mock.patch.object(llmmod, "_chat", side_effect=replies), \
              mock.patch("core.billcheck.parse_and_check", side_effect=parse_seq), \
              mock.patch.object(draftmod, "resolve", side_effect=lambda d, erp: dict(PREVIEW, items=[dict(x) for x in PREVIEW["items"]])), \

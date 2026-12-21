@@ -414,6 +414,7 @@ def draft_result(action, ctx, desc_word="草稿", obs_extra=None):
     prep = actmod.prepare_action(
         action, meta={"source": "omni_tool", "operator": getattr(ctx, "operator", "")},
         perm_ctx=getattr(ctx, "perm_ctx", None),
+        omni_cfg=getattr(ctx, "omni_cfg", None),
     )
     if not prep.get("ok"):
         return {"error": prep.get("message") or "起草校验失败",

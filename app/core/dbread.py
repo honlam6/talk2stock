@@ -403,6 +403,40 @@ CORE_SQL_CHEATSHEET = (
 )
 
 
+def sql_cheatsheet():
+    """动态 SQL 口径速查（按系统当前 force_approval 配置切换审核过滤口径）。"""
+    force = True
+    try:
+        from . import ledger as ledgermod
+        force = bool(ledgermod.force_approval())
+    except Exception:
+        force = True
+    status_cond = " AND status IN ('1','2','3')" if force else ""
+    h_status_cond = " AND h.status IN ('1','2','3')" if force else ""
+    audit_note = (
+        "- 审核状态口径：当前系统已开启强审核，正式统计须加 status IN ('1','2','3')（待审核单据为 status='0'）。\n"
+        if force
+        else "- 审核状态口径：当前系统未开启强审核，正式口径统计全部未删除单据（delete_flag='0'）；仅当用户明确要求『已审核』或『待审核/草稿』时才过滤 status='1'/'0'。\n"
+    )
+    return (
+        "# 核心业务表关联速查（写 SQL 严格按此列名，禁止猜字段）\n"
+        "- jsh_depot_head(id, type, sub_type, number, oper_time, organ_id, account_id, change_amount, total_price, discount_last_money, status, delete_flag)：往来单位一律用 organ_id 关联 jsh_supplier.id（无 supplier_id/customer_id 列）；sub_type 取值含 采购/采购退货/销售/销售退货/零售/零售退货\n"
+        "- jsh_supplier(id, supplier, type, delete_flag)：供应商(type='供应商')与客户(type='客户')都在本表，名称列是 supplier（绝不查 jsh_user）\n"
+        "- jsh_depot_item(id, header_id, material_id, oper_number, basic_number, unit_price, all_price, depot_id, delete_flag)：header_id=jsh_depot_head.id，material_id=jsh_material.id\n"
+        "- jsh_material(id, name, model, unit, unit_id, delete_flag)：无 ratio 列（多单位换算在 jsh_unit.ratio）\n"
+        "- jsh_material_current_stock(material_id, depot_id, current_number, delete_flag)\n"
+        "# 金额与退货铁律（必守）：\n"
+        + audit_note +
+        "- jsh_depot_head.total_price 对采购入库与销售退货存**负数**，比较单据金额大小/按金额筛选**必须用 `ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END)`**！\n"
+        "- `销售退货`/`零售退货` 的 `type='入库'`、`采购退货` 的 `type='出库'`，统计净销售/净采购**严禁按 `type='出库'` 筛退货，必须按 `sub_type` 筛**！\n"
+        "- 库存货值以 `erp_inventory(action=\"value\")` 官方口径为准，勿用 SQL 覆盖。\n"
+        "# 黄金 SQL 蓝本（直接套用口径，防漏 delete_flag / oper_time / 退货负向）：\n"
+        f"- 期间净销售额：SELECT ROUND(SUM(CASE WHEN sub_type IN ('销售','零售') THEN ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) WHEN sub_type IN ('销售退货','零售退货') THEN -ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) ELSE 0 END),2) AS net_sell FROM jsh_depot_head WHERE delete_flag='0'{status_cond} AND oper_time>=DATE_FORMAT(CURDATE(),'%Y-%m-01') AND oper_time<DATE_ADD(DATE_FORMAT(CURDATE(),'%Y-%m-01'), INTERVAL 1 MONTH)\n"
+        f"- 客户消费排行：SELECT s.supplier AS party, COUNT(h.id) AS cnt, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN ABS(CASE WHEN h.discount_last_money!=0 THEN h.discount_last_money ELSE h.total_price END) ELSE -ABS(CASE WHEN h.discount_last_money!=0 THEN h.discount_last_money ELSE h.total_price END) END),2) AS net_amt FROM jsh_depot_head h JOIN jsh_supplier s ON s.id=h.organ_id WHERE h.delete_flag='0' AND s.delete_flag='0'{h_status_cond} AND h.sub_type IN ('销售','零售','销售退货','零售退货') GROUP BY s.id, s.supplier ORDER BY net_amt DESC LIMIT 10\n"
+        f"- 商品期间销量：SELECT m.name, ROUND(SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN IFNULL(i.basic_number,i.oper_number) ELSE -IFNULL(i.basic_number,i.oper_number) END),2) AS net_qty FROM jsh_depot_item i JOIN jsh_depot_head h ON h.id=i.header_id JOIN jsh_material m ON m.id=i.material_id WHERE h.delete_flag='0' AND i.delete_flag='0' AND m.delete_flag='0'{h_status_cond} AND h.sub_type IN ('销售','零售','销售退货','零售退货') AND h.oper_time>=DATE_FORMAT(CURDATE(),'%Y-%m-01') GROUP BY m.id, m.name ORDER BY net_qty DESC LIMIT 20"
+    )
+
+
 def schema_index(max_chars=INDEX_MAX_CHARS):
     """表名 + 一句话功能索引（≤800 字符），供 Mode B 懒加载注入。
 
@@ -463,11 +497,11 @@ def schema_brief(max_cols=18):
         cols = [c for c, _ in g["cols"][:max_cols]]
         more = "…（共%d列，用 db_schema 看全字段）" % len(g["cols"]) if len(g["cols"]) > max_cols else ""
         lines.append("- %s【%s】：%s%s" % (t, g["comment"], ", ".join(cols), more))
-    lines.append(CORE_SQL_CHEATSHEET)
+    lines.append(sql_cheatsheet())
     lines.append("# 通用口径：软删除表加 delete_flag='0'；大表查明细带 LIMIT。")
     lines.append("# 业务关键规范（必守）：")
     lines.append("#   1) 业务日期一律用 jsh_depot_head.oper_time（绝不用 create_time 过滤今天/本月/区间，create_time 常为批量导入同日时间戳）；")
-    lines.append("#   2) 已审核有效单据加 delete_flag='0' AND status IN ('1','2','3')（待审核单据为 status='0'）；")
+    lines.append("#   2) 审核过滤严格跟随上方 sql_cheatsheet() 的当前系统 force_approval 口径；")
     lines.append("#   3) 采购/销售退货在库内 total_price/change_amount 常存负数，计算金额请用 ABS(CASE WHEN discount_last_money!=0 THEN discount_last_money ELSE total_price END) 并结合 sub_type 区分采购/销售/退货；统计某月或某段期间的销售额/采购额时，默认按扣除退货后的净额计算（销售/零售计正、销售退货/零售退货计负；采购计正、采购退货计负），并与看板统计口径一致；")
     lines.append("#   4) 实时库存查 jsh_material_current_stock.current_number（已含 jsh_material_initial_stock.number 期初）；单据数量用 IFNULL(basic_number, oper_number)；")
     lines.append("#   5) 资金账户余额优先调用 account_balance 工具；若写 SQL，不可读 jsh_account.current_amount（静态旧列），须由 jsh_account.initial_amount 加上 jsh_depot_head.change_amount（单账户按 account_id、多账户按 account_id_list/account_money_list，绝不重复计）及 jsh_account_head/jsh_account_item 流水；")
@@ -483,7 +517,7 @@ def db_schema(args):
     """
     table = str(args.get("table") or "").strip()
     if not table:
-        return ({"cheatsheet": CORE_SQL_CHEATSHEET,
+        return ({"cheatsheet": sql_cheatsheet(),
                  "tables": table_names()[:60],
                  "hint": "先看 cheatsheet 的口径与表名，再写单条 SELECT；需要某表字段时再带 table 参数"},
                 "已返回 SQL 速查与业务表清单。")

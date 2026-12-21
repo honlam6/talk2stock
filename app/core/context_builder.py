@@ -18,7 +18,7 @@ import re
 import time
 
 DEFAULT_TOP_K = 8
-DEFAULT_MAX_MASTER_CHARS = 300
+DEFAULT_MAX_MASTER_CHARS = 900
 DEFAULT_HISTORY_TURNS = 6
 DEFAULT_HISTORY_CHARS = 240
 
@@ -58,13 +58,68 @@ def _safe_call(fn, default):
     return out if out is not None else default
 
 
-def _mat_label(m):
-    """商品写法：名字 + 型号整串（同名不同规格靠型号区分）。"""
+def _fmt_ratio(val):
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return ""
+    if f <= 0:
+        return ""
+    return str(int(f)) if abs(f - round(f)) < 1e-6 else ("%.4f" % f).rstrip("0").rstrip(".")
+
+
+def _unit_display(m, unit_groups_by_id=None):
+    """为商品提取简洁的单位与多单位换算描述（兼容 basicUnit / unitGroup / unitName）。"""
+    if not isinstance(m, dict):
+        return ""
+    basic = str(m.get("basicUnit") or m.get("unit") or "").strip()
+    other = str(m.get("otherUnit") or m.get("other_unit") or "").strip()
+    ratio = m.get("ratio")
+    unit_name = str(m.get("unitName") or "").strip()
+    ug = m.get("unitGroup") if isinstance(m.get("unitGroup"), dict) else None
+    if not ug and unit_groups_by_id and m.get("unitId") not in (None, ""):
+        ug = unit_groups_by_id.get(str(m.get("unitId")))
+    if isinstance(ug, dict):
+        basic = basic or str(ug.get("basicUnit") or "").strip()
+        if not other:
+            for ukey, rkey in (("otherUnit", "ratio"), ("otherUnitTwo", "ratioTwo"), ("otherUnitThree", "ratioThree")):
+                cand_u = str(ug.get(ukey) or "").strip()
+                if cand_u:
+                    other = cand_u
+                    if ratio in (None, "", 0, "0"):
+                        ratio = ug.get(rkey)
+                    break
+    if not other and unit_name:
+        mm = re.search(r"^([^/(]+?)\s*/\s*\(\s*([^=]+?)\s*=\s*(\d+(?:\.\d+)?)\s*[^)]*\)", unit_name)
+        if mm:
+            basic = basic or mm.group(1).strip()
+            other = mm.group(2).strip()
+            ratio = mm.group(3)
+    ratio_txt = _fmt_ratio(ratio)
+    try:
+        ratio_num = float(ratio) if ratio not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        ratio_num = 0.0
+    if basic and other and ratio_num > 1 and ratio_txt:
+        return "单位：%s，1%s=%s%s" % (basic, other, ratio_txt, basic)
+    if unit_name and ("/" in unit_name or "=" in unit_name):
+        return "单位：%s" % unit_name
+    if basic:
+        return "单位：%s" % basic
+    return ""
+
+
+def _mat_label(m, unit_groups_by_id=None):
+    """商品写法：名字 + 型号整串（多单位商品附带 basicUnit / 换算信息，避免把型号误当单位）。"""
     if not isinstance(m, dict):
         return str(m or "").strip()
     name = str(m.get("name") or "").strip()
     model = str(m.get("model") or "").strip()
-    return f"{name} {model}" if name and model else name
+    base = f"{name} {model}" if name and model else name
+    if not base:
+        return ""
+    u_info = _unit_display(m, unit_groups_by_id=unit_groups_by_id)
+    return f"{base}（{u_info}）" if u_info else base
 
 
 def _party_names(rows):
@@ -160,7 +215,13 @@ def _master_pool(erp, perm_ctx=None):
     pool = {"商品": [], "供应商": [], "客户": [], "仓库": [], "结算账户": []}
     if erp is None:
         return pool
-    pool["商品"] = [_mat_label(m) for m in (_safe_call(erp.materials, []) or [])]
+    unit_groups_by_id = {}
+    if hasattr(erp, "units"):
+        for u in (_safe_call(erp.units, []) or []):
+            if isinstance(u, dict) and u.get("id") not in (None, ""):
+                unit_groups_by_id[str(u.get("id"))] = u
+    pool["商品"] = [_mat_label(m, unit_groups_by_id=unit_groups_by_id)
+                  for m in (_safe_call(erp.materials, []) or [])]
     pool["供应商"] = _party_names(_perm_row_filter(
         _safe_call(lambda: erp.suppliers("供应商"), []), perm_ctx, "supplier"))
     pool["客户"] = _party_names(_perm_row_filter(
@@ -192,28 +253,122 @@ def _strip_tokens(text):
     return _TOKEN_VALUE_RE.sub('"confirm_token": ""', str(text or ""))
 
 
+_BILL_NO_RE = re.compile(r"\b\d{8,14}\b|[A-Z]{2,6}\d{6,}")
+
+
+def extract_recent_bill_nos(history=None, recent_text="", max_turns=3, limit=8):
+    """从最近 max_turns 轮对话文本（或 recent_text）中提取单据编号，去重保序。"""
+    chunks = []
+    if history:
+        for m in list(history)[-(max_turns * 2):]:
+            if isinstance(m, dict) and m.get("content"):
+                chunks.append(str(m.get("content")))
+    if recent_text:
+        chunks.append(str(recent_text))
+    seen = []
+    for chunk in chunks:
+        for no in _BILL_NO_RE.findall(chunk):
+            if no not in seen:
+                seen.append(no)
+                if len(seen) >= limit:
+                    return seen
+    return seen
+
+
+_SLOT_BIZ_LABELS = {
+    "purchase_in": "新建采购入库",
+    "purchase_order": "新建采购订单",
+    "purchase_return": "新建采购退货",
+    "purchase_apply": "新建请购单",
+    "sale_out": "新建销售出库",
+    "sale_order": "新建销售订单",
+    "sale_return": "新建销售退货",
+    "retail_out": "新建零售出库",
+    "retail_return": "新建零售退货",
+    "other_in": "新建其他入库",
+    "other_out": "新建其他出库",
+    "transfer": "新建调拨单",
+    "assemble": "新建组装单",
+    "stocktake": "新建盘点单",
+}
+
+
 def summarize_active_actions(active_actions):
-    """活跃 ActionSlot 摘要：只取槽位号/类型/域/状态/标题，**绝不携带令牌**。"""
+    """活跃 ActionSlot 摘要：突出 [slot_index=K] 前缀并含完整可修订草稿上下文，**绝不携带令牌**。"""
     rows = []
-    for idx, slot in enumerate(active_actions or [], 1):
+    for idx, slot in enumerate(active_actions or []):
         if hasattr(slot, "to_dict"):
             slot = slot.to_dict()
         if not isinstance(slot, dict):
             continue
         draft = slot.get("action_draft") if isinstance(slot.get("action_draft"), dict) else {}
         clar = slot.get("clarification") if isinstance(slot.get("clarification"), dict) else {}
+        payload = draft.get("payload") if isinstance(draft.get("payload"), dict) else {}
         kind = str(slot.get("kind") or draft.get("kind") or "").strip()
         domain = str(slot.get("domain") or draft.get("domain") or "").strip()
         status = str(slot.get("status") or ("clarifying" if clar else "draft")).strip()
         title = str(draft.get("title") or draft.get("summary") or clar.get("question") or "").strip()
         slot_no = slot.get("slot_index")
-        slot_no = int(slot_no) if isinstance(slot_no, int) else idx
-        seg = "槽位#%d %s" % (slot_no, kind or "（未定类型）")
+        slot_no = int(slot_no) if isinstance(slot_no, int) and not isinstance(slot_no, bool) else idx
+        biz = str(payload.get("biz") or payload.get("sub_type") or "").strip()
+        biz_lbl = _SLOT_BIZ_LABELS.get(biz, "")
+        seg = "[slot_index=%d] 槽位#%d %s" % (slot_no, slot_no, kind or "（未定类型）")
+        if biz_lbl:
+            seg += " %s" % biz_lbl
         if domain:
             seg += "（%s）" % domain
         seg += " · %s" % status
-        if title:
-            seg += " · " + _strip_tokens(title)[:80]
+        if title and title != biz_lbl:
+            seg += " · " + _strip_tokens(title)[:60]
+        facts = []
+        party = str(payload.get("party") or payload.get("supplier") or payload.get("customer") or "").strip()
+        if party:
+            facts.append(party[:30])
+        depot = str(payload.get("depot") or payload.get("depot_name") or "").strip()
+        to_depot = str(payload.get("to_depot") or "").strip()
+        if depot and to_depot:
+            facts.append("仓库:%s->%s" % (_strip_tokens(depot)[:20], _strip_tokens(to_depot)[:20]))
+        elif depot:
+            facts.append("仓库:%s" % _strip_tokens(depot)[:24])
+        bill_no = str(payload.get("bill_no") or payload.get("number") or (draft.get("target") or {}).get("bill_no") or "").strip()
+        if bill_no:
+            facts.append("单号:%s" % _strip_tokens(bill_no)[:32])
+        oper_time = str(payload.get("oper_time") or payload.get("bill_time") or "").strip()
+        if oper_time:
+            facts.append("日期:%s" % oper_time[:10])
+        items = payload.get("items")
+        if isinstance(items, list) and items:
+            it_parts = []
+            for it in items[:8]:
+                if not isinstance(it, dict):
+                    continue
+                nm = str(it.get("name") or it.get("material") or "").strip()
+                qt = it.get("qty") if it.get("qty") is not None else it.get("oper_number")
+                unit = str(it.get("unit") or "").strip()
+                price = it.get("price") if it.get("price") is not None else it.get("unit_price")
+                desc = _strip_tokens(nm)[:24] if nm else ""
+                if qt not in (None, ""):
+                    q_txt = "x%s%s" % (qt, unit)
+                    desc = ("%s %s" % (desc, q_txt)).strip() if desc else q_txt
+                if price not in (None, ""):
+                    desc = ("%s @%s" % (desc, price)).strip() if desc else "@%s" % price
+                if desc:
+                    it_parts.append(desc)
+            if it_parts:
+                suffix = "等%d项" % len(items) if len(items) > 8 else ""
+                facts.append("、".join(it_parts) + suffix)
+        total = payload.get("total")
+        if total in (None, ""):
+            total = payload.get("total_price")
+        if total in (None, ""):
+            total = payload.get("amount")
+        if total not in (None, ""):
+            facts.append("合计%s元" % total)
+        pay_amt = payload.get("pay_amount")
+        if pay_amt not in (None, ""):
+            facts.append("实付/收%s元" % pay_amt)
+        if facts:
+            seg += " · " + " · ".join(_strip_tokens(x) for x in facts)
         rows.append(seg)
     return rows
 
@@ -257,16 +412,26 @@ def history_from_legacy_context(context_block):
 
 def build_compact_context(erp, query, history=None, active_actions=None,
                           top_k=DEFAULT_TOP_K, max_master_chars=DEFAULT_MAX_MASTER_CHARS,
-                          history_turns=DEFAULT_HISTORY_TURNS, now=None, perm_ctx=None):
+                          history_turns=DEFAULT_HISTORY_TURNS, now=None, perm_ctx=None,
+                          recent_text="", bill_history=None):
     """构建 messages[1]（user）用的精简动态上下文。
 
     硬约束：
     - 默认 **0 字节 SQL DDL**（本模块永不 import dbread）；
-    - 主数据只注入 2-gram 预筛命中的 Top-K，总长 ~300 字；
+    - 主数据只注入 2-gram 预筛命中的 Top-K，总长封顶 `max_master_chars`（默认 900 字）；
     - 活跃 ActionSlot 摘要**不含令牌**；
     - 任何 ERP 异常都降级为「日期 + 默认设置」的最小上下文，绝不抛错。
     """
     q = str(query or "")
+    match_parts = [q]
+    if recent_text:
+        match_parts.append(str(recent_text)[:600])
+    elif history:
+        for m in (history or [])[-4:]:
+            if isinstance(m, dict) and m.get("content"):
+                match_parts.append(str(m.get("content"))[:200])
+    match_q = " ".join(p for p in match_parts if p)
+
     t = now if now is not None else time.localtime()
     today = time.strftime("%Y-%m-%d", t)
     month = time.strftime("%Y-%m", t)
@@ -284,14 +449,17 @@ def build_compact_context(erp, query, history=None, active_actions=None,
         if dep_in or dep_out:
             parts[0] += "\n默认入库仓：%s；默认出库仓：%s" % (dep_in or "（未配置）", dep_out or "（未配置）")
 
-    parts.append(_master_section(q, _master_pool(erp, perm_ctx=perm_ctx),
+    parts.append(_master_section(match_q, _master_pool(erp, perm_ctx=perm_ctx),
                                  top_k=top_k, max_chars=max_master_chars))
 
     conv = _history_rows(history, turns=history_turns)
     slots = summarize_active_actions(active_actions)
-    if conv or slots:
+    bill_nos = extract_recent_bill_nos(bill_history if bill_history is not None else history, recent_text=recent_text)
+    if conv or slots or bill_nos:
         seg = ["# 当前会话与活跃草稿（供代词、追问和草稿修正使用）"]
         seg.extend(conv)
+        if bill_nos:
+            seg.append("最近提及单号：" + "、".join(bill_nos))
         if slots:
             seg.append("未提交草稿槽位（修订时按槽位号指代）：")
             seg.extend("- " + s for s in slots)

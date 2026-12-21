@@ -58,6 +58,7 @@ class TestServerV2(unittest.TestCase):
         st = srvmod.api_v2_omni_status({}, {})
         self.assertTrue(st["ok"])
         self.assertGreaterEqual(st["tool_count"], 40)
+        self.assertEqual(st["facade_tool_count"], 18)
 
         tl = srvmod.api_v2_tools({"domain": ["finance"]}, {})
         self.assertTrue(tl["ok"])

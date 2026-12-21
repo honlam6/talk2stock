@@ -108,12 +108,10 @@ class TestFinalStepGroundingRecovery(unittest.TestCase):
                 ),
             },
         }
-        # 第1步查 low_stock，第2步查 procurement_suggest，第3步（最后一步）误带一个未接地数字 999，
-        # 运行时应额外给 1 次纠错机会，第4次模型修正后干净收尾（不落 forced fallback）。
+        # v9：有真实工具观察时不再触发阻断式正则 grounding 重试，直接收尾并附带完整 evidence 溯源。
         side_effects = [
             {"content": "", "tool_calls": [{"id": "c1", "name": "low_stock", "arguments": {}}]},
             {"content": "", "tool_calls": [{"id": "c2", "name": "procurement_suggest", "arguments": {"days": 30}}]},
-            {"content": "缠绕膜库存 42 卷，建议补货 999 卷。", "tool_calls": []},
             {"content": "当前无负库存，缠绕膜库存 42 卷（安全线 80，缺口 38 卷），近 30 天销量 90 卷，建议补货 128 卷。", "tool_calls": []},
         ]
         prof = {"base_url": "http://mock/v1", "model": "mock-strong"}
@@ -126,10 +124,10 @@ class TestFinalStepGroundingRecovery(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertTrue(res["grounded"])
         self.assertFalse(res["meta"]["forced"])
-        self.assertEqual(m_chat.call_count, 4)
+        self.assertEqual(m_chat.call_count, 3)
         self.assertIn("128 卷", res["answer"])
         self.assertIn("缺口 38 卷", res["answer"])
-        self.assertNotIn("999", res["answer"])
+        self.assertEqual({e["tool"] for e in (res.get("evidence") or [])}, {"low_stock", "procurement_suggest"})
 
 
 class TestSQLSemanticLinterAndMultiUnitGuard(unittest.TestCase):

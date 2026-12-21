@@ -4,7 +4,9 @@
 K0 契约冻结后，14 类 kind、风险等级与澄清协议常量统一从 `core.contracts` 导入
 （本模块继续按原名再导出，保证 v5 消费者零改动）。
 """
+import math
 import uuid
+from datetime import datetime, timedelta
 
 from .. import gate as gatemod
 from ..contracts import (  # noqa: F401  （按原名再导出，向后兼容）
@@ -133,6 +135,77 @@ def compute_diff(before, after, fields=None):
         if bv != av:
             out.append({"field": str(k), "before": bv, "after": av})
     return out
+
+
+def _normalize_oper_time(raw):
+    """规范化业务日期时间为 'YYYY-MM-DD HH:MM:SS'。
+
+    - 空值/None：当前时间；
+    - '今天'/'昨天'/'前天'：换算为对应日期（今天保留当前时分秒，过去日期取 12:00:00）；
+    - 'YYYY-MM-DD'（合法 10 位日期）：今天保留当前时分秒，否则补 ' 12:00:00'；
+    - 'YYYY-MM-DD HH:MM'：补 ':00'；
+    - 'YYYY-MM-DD HH:MM:SS'：原样返回（支持 'T' 分隔）；
+    - 其它无法识别的字符串：去除首尾空白后原样返回。
+    """
+    now = datetime.now()
+    now_hms = now.strftime("%H:%M:%S")
+    today_s = now.strftime("%Y-%m-%d")
+    if raw is None:
+        return now.strftime("%Y-%m-%d %H:%M:%S")
+    s = str(raw).strip()
+    if not s:
+        return now.strftime("%Y-%m-%d %H:%M:%S")
+    rel_map = {"今天": 0, "今日": 0, "昨天": -1, "昨日": -1, "前天": -2}
+    if s in rel_map:
+        d = (now.date() + timedelta(days=rel_map[s])).strftime("%Y-%m-%d")
+        return f"{d} {now_hms}" if d == today_s else f"{d} 12:00:00"
+    s_norm = s.replace("T", " ").replace("/", "-")
+    if len(s_norm) == 10 and s_norm[4] == "-" and s_norm[7] == "-":
+        try:
+            dt = datetime.strptime(s_norm, "%Y-%m-%d")
+            d = dt.strftime("%Y-%m-%d")
+            return f"{d} {now_hms}" if d == today_s else f"{d} 12:00:00"
+        except ValueError:
+            return s
+    if len(s_norm) == 16 and s_norm[10] == " " and s_norm[13] == ":":
+        try:
+            dt = datetime.strptime(s_norm, "%Y-%m-%d %H:%M")
+            return dt.strftime("%Y-%m-%d %H:%M:00")
+        except ValueError:
+            return s
+    if len(s_norm) == 19 and s_norm[10] == " " and s_norm[13] == ":" and s_norm[16] == ":":
+        try:
+            dt = datetime.strptime(s_norm, "%Y-%m-%d %H:%M:%S")
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return s
+    return s
+
+
+def attach_replace_slot(act, payload):
+    """把可选 payload.replace_slot（非 bool 非负整数）透传到 act['meta']['replace_slot']。"""
+    if not isinstance(act, dict) or not isinstance(payload, dict):
+        return act
+    rs = payload.get("replace_slot")
+    if rs is None or isinstance(rs, bool) or rs == "":
+        return act
+    slot_idx = None
+    if isinstance(rs, int):
+        slot_idx = rs
+    elif isinstance(rs, float):
+        if math.isfinite(rs) and rs.is_integer():
+            slot_idx = int(rs)
+    elif isinstance(rs, str):
+        s = rs.strip()
+        if s.isdigit():
+            slot_idx = int(s)
+    if slot_idx is not None and slot_idx >= 0:
+        meta = act.get("meta")
+        if not isinstance(meta, dict):
+            meta = {}
+            act["meta"] = meta
+        meta["replace_slot"] = slot_idx
+    return act
 
 
 def _num(v, default=0.0):
@@ -377,8 +450,12 @@ def missing_hard_fields(kind, payload):
             out.extend(_items_missing(p.get("items"), biz))
         return out
     if k == "finance.create":
-        ftype = str(p.get("ftype") or "money_in").strip()
-        need = spec.get(ftype, spec.get("money_in"))
+        from .finance import normalize_ftype
+        raw_ftype = p.get("ftype")
+        ftype = normalize_ftype(raw_ftype)
+        if not ftype or ftype not in spec:
+            return [_missing("ftype", f"未知财务单类型：{raw_ftype}")]
+        need = spec[ftype]
         rows = p.get("rows") if isinstance(p.get("rows"), (list, tuple)) else []
         total = sum(abs(_to_num(r.get("eachAmount") or r.get("amount"))) for r in rows if isinstance(r, dict))
         amount = _to_num(p.get("amount")) + total
@@ -495,26 +572,98 @@ def clarify_if_missing(kind, payload):
 # K3 · patch_action（零信任补丁：ADR-27 / R16）
 # --------------------------------------------------------------------------
 def _merge_item_edits(old_items, new_items, id_key="material_id"):
-    """行级补丁合并（按行号对齐，部分字段补丁友好）。
+    """行级补丁合并（支持 id / _index 定位、_delete 删行、_new 新增、保留全部未触及行）。
 
-    - E03 只改数量/单价/备注 → 保留原行 `material_id` 锁定；
-    - E04 改商品名 → 立即清除原 `material_id`，触发重新三级匹配（防张冠李戴）。
+    - 按稳定 id（或 _index / 唯一 id_key）匹配原行，未提及的原行按原顺序保留；
+    - `_delete: true` 显式删行；`_new: true` 或未匹配行追加到末尾；
+    - 只改数量/单价/备注 → 保留原行 `material_id` 锁定；
+    - 改商品名 → 立即清除原 `material_id`，触发重新三级匹配（防张冠李戴）。
     """
-    out = []
     olds = [dict(x) for x in (old_items or []) if isinstance(x, dict)]
-    for i, new in enumerate(new_items or []):
-        if not isinstance(new, dict):
-            out.append(new)
-            continue
-        old = olds[i] if i < len(olds) else {}
+    incoming = list(new_items or [])
+    if not incoming:
+        return olds
+
+    def _clean_flags(d):
+        out_d = dict(d)
+        out_d.pop("_delete", None)
+        out_d.pop("_new", None)
+        out_d.pop("_index", None)
+        return out_d
+
+    def _apply_merge(old, new):
         row = dict(old)
-        row.update(new)
+        clean_new = _clean_flags(new)
+        row.update(clean_new)
         new_name = str(row.get("name") or "").strip()
         old_name = str(old.get("name") or "").strip()
         if new_name and old_name and new_name != old_name:
             row.pop(id_key, None)          # 改名 → 解锁，触发重新三级匹配
-        out.append(row)
-    return out
+        return row
+
+    old_by_id = {
+        str(o.get("id")): i for i, o in enumerate(olds) if o.get("id") not in (None, "")
+    }
+    has_targeted = any(
+        isinstance(n, dict) and (
+            n.get("_delete") or n.get("_new") or n.get("_index") is not None
+            or (n.get("id") not in (None, "") and str(n.get("id")) in old_by_id)
+        )
+        for n in incoming
+    )
+    if not has_targeted:
+        # 无显式定位键：按位置合并并保留未被提及的后续原行
+        res = list(olds)
+        for i, new in enumerate(incoming):
+            if not isinstance(new, dict):
+                if i < len(res):
+                    res[i] = new
+                else:
+                    res.append(new)
+                continue
+            if i < len(res):
+                res[i] = _apply_merge(res[i], new)
+            else:
+                res.append(_clean_flags(new))
+        return res
+
+    res = [dict(o) for o in olds]
+    deleted = set()
+    appended = []
+    for i, new in enumerate(incoming):
+        if not isinstance(new, dict):
+            appended.append(new)
+            continue
+        is_del = bool(new.get("_delete"))
+        is_new = bool(new.get("_new"))
+        if is_new:
+            if not is_del:
+                appended.append(_clean_flags(new))
+            continue
+        tidx = None
+        if new.get("id") not in (None, "") and str(new.get("id")) in old_by_id:
+            tidx = old_by_id[str(new.get("id"))]
+        elif new.get("_index") is not None:
+            try:
+                cand_i = int(new.get("_index"))
+                if 0 <= cand_i < len(res):
+                    tidx = cand_i
+            except (TypeError, ValueError):
+                tidx = None
+        elif new.get(id_key) not in (None, ""):
+            kv = str(new.get(id_key))
+            matches = [j for j, o in enumerate(res) if str(o.get(id_key) or "") == kv]
+            if len(matches) == 1:
+                tidx = matches[0]
+        if tidx is None:
+            if not is_del:
+                appended.append(_clean_flags(new))
+            continue
+        if is_del:
+            deleted.add(tidx)
+        else:
+            res[tidx] = _apply_merge(res[tidx], new)
+    return [res[j] for j in range(len(res)) if j not in deleted] + appended
 
 
 _PATCH_LOCATOR_KEYS = (

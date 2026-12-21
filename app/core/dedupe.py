@@ -29,7 +29,9 @@ _lock = threading.Lock()
 _SQL = """
 SELECT h.number AS number, h.create_time AS create_time, h.oper_time AS oper_time,
        h.organ_id AS organ_id,
+       i.material_id AS material_id,
        m.name AS material_name,
+       IFNULL(m.model, '') AS material_model,
        i.basic_number AS basic_number, i.oper_number AS oper_number
 FROM jsh_depot_head h
 JOIN jsh_depot_item i ON i.header_id = h.id
@@ -165,7 +167,9 @@ ORDER BY ah.bill_time DESC
 _BILL_SQL_NO_ORGAN = """
 SELECT h.number AS number, h.create_time AS create_time, h.oper_time AS oper_time,
        h.organ_id AS organ_id,
+       i.material_id AS material_id,
        m.name AS material_name,
+       IFNULL(m.model, '') AS material_model,
        i.basic_number AS basic_number, i.oper_number AS oper_number
 FROM jsh_depot_head h
 JOIN jsh_depot_item i ON i.header_id = h.id
@@ -265,38 +269,88 @@ def _recent_fin_rows(ftype, window, organ_id, account_id):
     return rows
 
 
+def _to_id(v):
+    if isinstance(v, bool) or v in (None, ""):
+        return None
+    if isinstance(v, int):
+        return v if v > 0 else None
+    if isinstance(v, float):
+        return int(v) if v.is_integer() and v > 0 else None
+    s = str(v).strip()
+    if s.isdigit():
+        iv = int(s)
+        return iv if iv > 0 else None
+    return None
+
+
+def _row_qty_match(dq, ri):
+    oper_q = ri.get("oper_qty")
+    basic_q = ri.get("basic_qty")
+    if oper_q is not None and _qty_close(dq, oper_q):
+        return True
+    if basic_q is not None and _qty_close(dq, basic_q):
+        return True
+    return False
+
+
 def _check_bill_create(action, window):
     p = (action or {}).get("payload") or {}
     t = (action or {}).get("target") or {}
     biz = str(p.get("biz") or "")
     if biz not in BILL_TYPES_EXTENDED:
         return {"hit": False, "skipped": True, "reason": "未知单据类型"}
-    items = [(_norm_text(it.get("name") or ""), round(_num(it.get("qty")), 4))
-             for it in (p.get("items") or []) if isinstance(it, dict)]
-    items = [(n, q) for n, q in items if n]
+    items = []
+    for it in (p.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        dmid = _to_id(it.get("material_id") or it.get("materialId"))
+        dn = _norm_text(it.get("name") or "")
+        if dmid is None and not dn:
+            continue
+        items.append((dmid, dn, round(_num(it.get("qty")), 4)))
     if not items:
         return {"hit": False, "skipped": True, "reason": "草稿缺少商品"}
     spec = BILL_TYPES_EXTENDED[biz]
     rows = _recent_bill_rows_v2(spec[0], spec[1], window, t.get("organ_id"))
     groups = {}
     for r in rows:
+        raw_basic = r.get("basic_number")
+        raw_oper = r.get("oper_number")
         groups.setdefault(str(r.get("number") or ""), {
             "number": r.get("number") or "",
             "time": str(r.get("create_time") or r.get("oper_time") or "")[:19],
             "party": str(p.get("party") or ""),
             "items": [],
         })["items"].append({
+            "material_id": _to_id(r.get("material_id")),
             "name": r.get("material_name") or "",
-            "qty": round(_num(r.get("basic_number") or r.get("oper_number")), 4),
+            "model": r.get("material_model") or "",
+            "qty": round(_num(raw_basic or raw_oper), 4),
+            "basic_qty": round(_num(raw_basic), 4) if raw_basic not in (None, "") else None,
+            "oper_qty": round(_num(raw_oper), 4) if raw_oper not in (None, "") else None,
         })
     matches = []
     for g in groups.values():
         hits = []
         for ri in g["items"]:
-            rn, rq = _norm_text(ri["name"]), ri["qty"]
-            for dn, dq in items:
-                if rn and rn == dn and _qty_close(rq, dq):
-                    hits.append({"name": ri["name"], "qty": rq})
+            db_mid = ri["material_id"]
+            rn_norm = _norm_text(ri["name"])
+            rmodel = str(ri.get("model") or "")
+            rn_full = _norm_text(f"{ri['name']} {rmodel}") if rmodel else rn_norm
+            for dmid, dn_norm, dq in items:
+                if not _row_qty_match(dq, ri):
+                    continue
+                id_match = (dmid is not None and db_mid is not None and dmid == db_mid)
+                name_match = False
+                if not id_match and dn_norm:
+                    if rn_norm and dn_norm == rn_norm:
+                        name_match = True
+                    elif rn_full and dn_norm == rn_full:
+                        name_match = True
+                    elif rn_norm and dn_norm.startswith(rn_norm):
+                        name_match = True
+                if id_match or name_match:
+                    hits.append({"name": ri["name"], "qty": ri["qty"]})
                     break
         if hits:
             g["hits"] = hits

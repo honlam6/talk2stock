@@ -58,7 +58,7 @@ def main():
         tables = dbread.table_names()
         if not tables:
             raise RuntimeError("读不到表结构（erp-mysql 容器在吗？）")
-        data, _ = dbread.sql_query({"sql": "SELECT COUNT(*) AS c FROM jsh_supplier"})
+        data, _ = dbread.sql_query({"sql": "SELECT COUNT(*) AS c FROM jsh_supplier WHERE delete_flag='0'"})
         if data.get("error"):
             raise RuntimeError(data["error"])
         return f"{len(tables)} 张表，SELECT 只读通道正常"

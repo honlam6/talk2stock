@@ -23,19 +23,28 @@ PROMPT_VERSION = "unified-v1-20261119"
 # --------------------------------------------------------------------------
 def _compound_hints(text):
     """复合问题：把子问题显式列成清单注入 goal——实测仅靠规则约束模型仍会
-    只查一半就作答（"库存总值未取到"式偷懒），显式清单是最可靠的干预。"""
+    只查一半或漏起草第二张单，显式清单是最可靠的干预。"""
     raw = text or ""
-    if re.search(r"(生成草稿|起草|开一?张?单|录单|入库单|出库单)", raw) and not re.search(
-            r"(今天卖了|本月|欠款|余额|排行|体检)", raw):
+    is_multi_draft = bool(
+        re.search(r"(两张|2张|三张|3张|多张|分别.*(?:开|起草|录)|先.{1,25}再|采购.{1,40}(?:同时|并|以及|然后|顺便).{0,20}(?:卖给|销售|出库))", raw)
+    )
+    if (re.search(r"(生成草稿|起草|开一?张?单|录单|入库单|出库单)", raw)
+            and not is_multi_draft
+            and not re.search(r"(今天卖了|本月|欠款|余额|排行|体检)", raw)):
         return ""
     parts = re.split(r"另外|以及|顺便|然后|同时|还有(?!(?:多少|几|吗|没有|剩))", raw)
-    parts = [p.strip(" ？?，。,") for p in parts if p.strip(" ？?，。,")]
+    parts = [p.strip(" ？?，。,；;") for p in parts if p.strip(" ？?，。,；;")]
     # 非 ERP 子问题（天气/闲聊/写诗）不进清单：v8 规则是「半句话带过，立即执行 ERP 部分」
     non_erp = re.compile(r"天气|下雨|温度|笑话|诗|唱歌|星座|算命|你好|你是谁|在吗|谢谢")
     parts = [p for p in parts if not non_erp.search(p)]
     if len(parts) > 1:
+        if is_multi_draft:
+            return ("\n\n# 该请求包含 %d 个独立子任务，请逐一完成（若涉及多张单据/草稿，必须全部起草，不得漏单）：\n"
+                    % len(parts)) + "\n".join("- %s" % p for p in parts)
         return ("\n\n# 该问题包含 %d 个 ERP 子问题，每个都必须先用工具取证、全部查完才能作答：\n"
                 % len(parts)) + "\n".join("- %s" % p for p in parts)
+    if is_multi_draft:
+        return "\n\n# 该请求要求起草多张单据，请确认每一笔业务都生成对应草稿，不得合并遗漏。"
     return ""
 
 
@@ -125,9 +134,164 @@ def _query_specified(erp, name, variants):
     return hits[0] if len(hits) == 1 else None
 
 
+_STATUS_LABELS = {"0": "草稿", "1": "已审核", "2": "已完成", "3": "部分完成"}
+
+
+def _status_label(raw):
+    s = str(raw or "").strip()
+    return _STATUS_LABELS.get(s, s or "未知")
+
+
+def _stock_query_list(args, erp):
+    """按仓库和/或库存阈值查全部在库 SKU（跨仓聚合 + by_depot 明细）。"""
+    depot_filter = str(args.get("depot") or "").strip()
+    raw_min = args.get("min_stock")
+    min_stock = None
+    if raw_min not in (None, ""):
+        try:
+            min_stock = float(raw_min)
+        except (TypeError, ValueError):
+            return {"error": f"min_stock 必须是数字（收到：{raw_min}）"}, f"min_stock 参数格式错误：{raw_min}"
+    try:
+        top = min(max(int(args.get("top") or 10), 1), 50)
+    except (TypeError, ValueError):
+        top = 10
+
+    depot_id = None
+    depot_label = ""
+    if depot_filter:
+        drow, _dkind = erp.find_depot(depot_filter)
+        if not drow:
+            cands = erp._ranked_candidates(erp.depots(), "name", depot_filter, n=3)
+            data = {"mode": "list", "depot": depot_filter, "found_depot": False, "candidates": cands}
+            note = (f"系统里没有叫「{depot_filter}」的仓库"
+                    + (f"，最接近的仓库：{'、'.join(cands)}" if cands else "。")
+                    + "。请用正确的仓库名，或不指定仓库查全仓合计。")
+            return data, note
+        depot_id = drow.get("id")
+        depot_label = str(drow.get("name") or depot_filter)
+
+    grouped = {}
+    used_sql = False
+    try:
+        from . import ledger as ledgermod
+        t = ledgermod.tenant_subquery()
+        conds = ["IFNULL(cs.delete_flag,'0')!='1'", f"cs.tenant_id={t}"]
+        if depot_id is not None:
+            conds.append(f"cs.depot_id={int(depot_id)}")
+        sql = (
+            "SELECT m.id, m.name, IFNULL(m.model,'') AS model, IFNULL(m.unit,'') AS unit, "
+            "d.name AS depot_name, IFNULL(cs.current_number,0) AS qty "
+            "FROM jsh_material_current_stock cs "
+            "JOIN jsh_material m ON m.id=cs.material_id AND IFNULL(m.delete_flag,'0')!='1' "
+            "JOIN jsh_depot d ON d.id=cs.depot_id AND IFNULL(d.delete_Flag,'0')!='1' "
+            f"WHERE {' AND '.join(conds)}"
+        )
+        rows_sql = dbmod._run(sql, limit=10000)["rows"]
+        for r in rows_sql:
+            mid = int(float(r["id"]))
+            qty = float(r.get("qty") or 0)
+            entry = grouped.setdefault(mid, {
+                "id": mid,
+                "name": str(r.get("name") or ""),
+                "model": str(r.get("model") or ""),
+                "unit": str(r.get("unit") or ""),
+                "by_depot": [],
+                "total": 0.0,
+            })
+            entry["by_depot"].append({"depot": str(r.get("depot_name") or ""), "stock": round(qty, 2)})
+            entry["total"] += qty
+        used_sql = True
+    except Exception:
+        used_sql = False
+
+    if not used_sql:
+        deps = [d for d in (erp.depots() or []) if depot_id is None or str(d.get("id")) == str(depot_id)]
+        for m in (erp.materials() or []):
+            mid = m.get("id")
+            if mid is None:
+                continue
+            by_dep, total = [], 0.0
+            for d in deps:
+                st = erp.stock(mid, d["id"])
+                if st is None:
+                    continue
+                by_dep.append({"depot": str(d.get("name") or ""), "stock": round(float(st), 2)})
+                total += float(st)
+            if by_dep:
+                grouped[int(mid)] = {
+                    "id": int(mid),
+                    "name": str(m.get("name") or ""),
+                    "model": str(m.get("model") or ""),
+                    "unit": str(m.get("unit") or ""),
+                    "by_depot": by_dep,
+                    "total": total,
+                }
+
+    all_items = []
+    exact_boundary = 0
+    for entry in grouped.values():
+        entry["total"] = round(entry["total"], 2)
+        entry["by_depot"].sort(key=lambda x: -x["stock"])
+        if min_stock is not None:
+            if abs(entry["total"] - min_stock) < 1e-6:
+                exact_boundary += 1
+            if entry["total"] <= min_stock:
+                continue
+        elif entry["total"] == 0 and not depot_label:
+            continue
+        all_items.append(entry)
+
+    all_items.sort(key=lambda r: (-r["total"], r["id"]))
+    shown = all_items[:top]
+    truncated = len(all_items) > len(shown)
+
+    scope_desc = depot_label if depot_label else "全仓合计"
+    filter_desc = f"库存 > {min_stock:g}" if min_stock is not None else "按库存降序"
+    data = {
+        "mode": "list",
+        "depot": depot_label,
+        "min_stock": min_stock,
+        "filter": "gt" if min_stock is not None else "",
+        "top": top,
+        "count": len(shown),
+        "total_count": len(all_items),
+        "truncated": truncated,
+        "items": shown,
+    }
+    if exact_boundary:
+        data["exact_boundary_count"] = exact_boundary
+    if not shown:
+        note = f"{scope_desc}中没有满足「{filter_desc}」的商品。"
+        if exact_boundary:
+            note += f"（另有 {exact_boundary} 种商品库存恰好等于 {min_stock:g}。）"
+        return data, note
+    def _fmt_item(it):
+        nm = f"{it['name']}（{it['model']}）" if it.get("model") else it["name"]
+        deps_s = "/".join(f"{b['depot']}{b['stock']:g}" for b in it["by_depot"] if b["stock"] != 0 or depot_label)
+        return f"{nm} {it['total']:g}{it['unit']}" + (f"[{deps_s}]" if deps_s else "")
+    head = f"{scope_desc}（{filter_desc}）共 {len(all_items)} 种商品"
+    if truncated:
+        head += f"，显示前 {len(shown)} 种"
+    body = "；".join(_fmt_item(it) for it in shown[:15])
+    if len(shown) > 15:
+        body += f" 等共 {len(shown)} 种"
+    extra_b = f"（另有 {exact_boundary} 种恰好等于 {min_stock:g}）" if exact_boundary else ""
+    return data, f"{head}：{body}。{extra_b}"
+
+
 def _stock_query(args, erp):
+    args = args or {}
     name = str(args.get("material") or "").strip()
     mid = args.get("material_id")
+    depot_filter = str(args.get("depot") or "").strip()
+    min_stock = args.get("min_stock")
+    raw_top = args.get("top")
+    if not name and mid in (None, ""):
+        if depot_filter or min_stock not in (None, "") or raw_top not in (None, ""):
+            return _stock_query_list(args, erp)
+        msg = "action=stock 需传 material（商品名）或 depot（按仓查库存Top）或 min_stock（按库存阈值筛选）"
+        return {"error": msg}, msg
     if mid not in (None, "") or (name.isdigit() and name):
         # 显式按 ID 查（多规格消歧用）
         try:
@@ -143,14 +307,32 @@ def _stock_query(args, erp):
         return _stock_query_single({"material": name, "depot": args.get("depot")}, erp, mrow, kind)
     mrow, kind = erp.find_material(name)
     if not mrow:
-        # 问句带型号但 find_material 没命中（例如「螺丝（M8×20）」）：按「同名 + 型号」再解析一次
+        # 优先检测同名或前缀多规格商品（如「农夫山泉」「螺丝」匹配多个规格）
         try:
-            base_hits = [m for m in (erp.materials() or [])
+            mats = erp.materials() or []
+            ql = name.lower()
+            exact_hits = [m for m in mats if str(m.get("name") or "").strip().lower() == ql]
+            if len(exact_hits) > 1:
+                picked = _query_specified(erp, name, exact_hits)
+                if picked is not None:
+                    return _stock_query_single(args, erp, picked, "spec")
+                return _stock_query_variants(args, erp, exact_hits)
+            # 问句带型号但 find_material 没命中（例如「螺丝（M8×20）」）
+            base_hits = [m for m in mats
                          if str(m.get("name") or "").strip().lower()
-                         and str(m.get("name") or "").strip().lower() in name.lower()]
+                         and str(m.get("name") or "").strip().lower() in ql]
             picked = _query_specified(erp, name, base_hits)
             if picked is not None:
                 return _stock_query_single(args, erp, picked, "spec")
+            sub_hits = [m for m in mats
+                        if ql and ql in str(m.get("name") or "").strip().lower()]
+            if len(sub_hits) > 1 and (kind == "ambiguous" or len(sub_hits) <= 10):
+                picked_sub = _query_specified(erp, name, sub_hits)
+                if picked_sub is not None:
+                    return _stock_query_single(args, erp, picked_sub, "spec")
+                return _stock_query_variants(args, erp, sub_hits)
+            if len(sub_hits) == 1:
+                return _stock_query_single(args, erp, sub_hits[0], "fuzzy")
         except Exception:
             pass
         cands = erp.material_candidates(name)
@@ -187,13 +369,34 @@ def _stock_query_variants(args, erp, variants):
         out.append({"id": v.get("id"), "name": v.get("name"),
                     "model": v.get("model") or "", "standard": v.get("standard") or "",
                     "unit": v.get("unit") or "", "by_depot": rows, "total": round(total, 2)})
-    labels = "、".join(
-        f"{(r['model'] or r['standard'] or '默认规格')}（ID {r['id']}）{r['total']:g}{r['unit']}"
-        for r in out)
-    data = {"material": out[0]["name"] if out else "", "ambiguous": True,
-            "variants": out, "total": round(grand, 2), "found": True}
-    note = (f"「{data['material']}」有 {len(out)} 个规格，请注意区分：{labels}；"
+    def _vlabel(r):
+        spec = r["model"] or r["standard"] or r["name"] or "默认规格"
+        deps_s = "/".join(f"{b['depot']}{b['stock']:g}" for b in r["by_depot"])
+        dep_part = f"[{deps_s}]" if deps_s else ""
+        return f"{spec}（ID {r['id']}）{r['total']:g}{r['unit']}{dep_part}"
+
+    labels = "、".join(_vlabel(r) for r in out)
+    data = {"material": str(args.get("material") or (out[0]["name"] if out else "")).strip(),
+            "ambiguous": True, "variants": out, "total": round(grand, 2), "found": True}
+    note = (f"「{data['material']}」匹配到 {len(out)} 个规格，各仓明细如下：{labels}；"
             f"合计 {round(grand, 2):g}。要查单个规格请带型号，或用 material_id 指定。")
+    options = [
+        {
+            "label": f"{r['name']}" + (f"（{r['model'] or r['standard']}）" if (r.get("model") or r.get("standard")) else ""),
+            "value": str(r.get("id")),
+            "hint": f"库存 {r['total']:g}{r['unit']} · ID {r['id']}",
+        }
+        for r in out
+    ]
+    clar = {
+        "question": f"「{data['material']}」有 {len(out)} 个规格，请问你要查看哪一个？",
+        "field": "material",
+        "options": options,
+        "allow_custom": True,
+        "multi_select": False,
+        "source": "stock_query",
+    }
+    data["clarification"] = clar
     return data, note
 
 
@@ -285,20 +488,68 @@ def _today_stats(_args, erp):
                   f"现金流差额 {scope.get('profit'):,.2f} 元（销售-采购，非毛利）。")
 
 
-def _month_stats(_args, erp):
-    st = official_stats(erp)
-    scope = st.get("month") or {}
-    data = {"scope": "本月", "buy": scope.get("buy"), "buy_n": scope.get("buy_n"),
-            "sell": scope.get("sell"), "sell_n": scope.get("sell_n"),
+def _month_stats(args, erp):
+    month = str((args or {}).get("month") or "").strip()
+    if month:
+        if not re.match(r"^\d{4}-\d{2}$", month):
+            return {"error": "month 要用 YYYY-MM", "got": month}, f"month 参数格式错误：{month}"
+        scope = None
+        try:
+            from . import ledger as ledgermod
+            ps = ledgermod.period_stats(month=month)
+            if isinstance(ps, dict) and isinstance(ps.get("month_stat"), dict):
+                scope = ps["month_stat"]
+        except Exception:
+            scope = None
+        if scope is None:
+            # REST 回退：按指定月份统计已过账单据
+            buy = sell = ret_buy = ret_sell = 0.0
+            buy_n = sell_n = ret_buy_n = ret_sell_n = 0
+            try:
+                for b in (erp.all_bills() or []):
+                    if str(b.get("deleteFlag")) == "1" or str(b.get("status")) != "1":
+                        continue
+                    t = str(b.get("operTime") or b.get("operTimeStr") or "")[:7]
+                    if t != month:
+                        continue
+                    st_name = str(b.get("subType") or "")
+                    amt = float(b.get("totalPrice") or 0)
+                    if st_name == "采购":
+                        buy += amt; buy_n += 1
+                    elif st_name == "采购退货":
+                        buy -= amt; ret_buy += amt; ret_buy_n += 1
+                    elif st_name in ("销售", "零售"):
+                        sell += amt; sell_n += 1
+                    elif st_name in ("销售退货", "零售退货"):
+                        sell -= amt; ret_sell += amt; ret_sell_n += 1
+            except Exception:
+                pass
+            scope = {
+                "buy": round(buy, 2), "buy_n": buy_n,
+                "sell": round(sell, 2), "sell_n": sell_n,
+                "buy_return_n": ret_buy_n, "buy_return_amt": round(ret_buy, 2),
+                "sell_return_n": ret_sell_n, "sell_return_amt": round(ret_sell, 2),
+                "return_n": ret_buy_n + ret_sell_n, "return_amt": round(ret_buy + ret_sell, 2),
+                "profit": round(sell - buy, 2),
+            }
+        label = month
+    else:
+        st = official_stats(erp)
+        scope = st.get("month") or {}
+        label = "本月"
+    data = {"scope": label, "buy": scope.get("buy", 0.0), "buy_n": scope.get("buy_n", 0),
+            "sell": scope.get("sell", 0.0), "sell_n": scope.get("sell_n", 0),
             "return_n": scope.get("return_n", 0), "return_amt": scope.get("return_amt", 0.0),
             "sell_return_n": scope.get("sell_return_n", 0), "sell_return_amt": scope.get("sell_return_amt", 0.0),
             "buy_return_n": scope.get("buy_return_n", 0), "buy_return_amt": scope.get("buy_return_amt", 0.0),
-            "profit_cash": scope.get("profit")}
+            "profit_cash": scope.get("profit", 0.0)}
+    if month:
+        data["month"] = month
     ret = (f"（含退货 {data['return_n']} 笔 {data['return_amt']:,.2f} 元）"
            if data["return_n"] else "")
-    return data, (f"本月采购 {scope.get('buy'):,.2f} 元（{scope.get('buy_n')} 笔），"
-                  f"销售 {scope.get('sell'):,.2f} 元（{scope.get('sell_n')} 笔）{ret}，"
-                  f"现金流差额 {scope.get('profit'):,.2f} 元（销售-采购，非毛利）。")
+    return data, (f"{label}采购 {data['buy']:,.2f} 元（{data['buy_n']} 笔），"
+                  f"销售 {data['sell']:,.2f} 元（{data['sell_n']} 笔）{ret}，"
+                  f"现金流差额 {data['profit_cash']:,.2f} 元（销售-采购，非毛利）。")
 
 
 def _debts(_args, erp):
@@ -401,6 +652,19 @@ def _ops_summary(_args, erp):
     return data, tpl
 
 
+def _compact_bill_row(b):
+    """压平单据行：只保留 7 个核心字段，避免工具观察被大字典截断成 _preview。"""
+    return {
+        "number": str(b.get("number") or ""),
+        "date": str(b.get("date") or b.get("time") or b.get("d") or "")[:10],
+        "type": str(b.get("type") or ""),
+        "party": str(b.get("party") or "—"),
+        "goods": str(b.get("goods") or "").strip()[:40],
+        "total": round(float(b.get("total") or 0), 2),
+        "status": _status_label(b.get("status")),
+    }
+
+
 def _recent_bills(args, erp):
     a = args or {}
     try:
@@ -409,20 +673,31 @@ def _recent_bills(args, erp):
         lim = 10
     status = str(a.get("status") or "").strip()
     sub_type = str(a.get("sub_type") or "").strip()
-    bills = _rb(erp, limit=lim, status=status, sub_type=sub_type) if (status or sub_type) else _rb(erp, limit=lim)
+    raw = _rb(erp, limit=lim, status=status, sub_type=sub_type) if (status or sub_type) else _rb(erp, limit=lim)
+    bills = [_compact_bill_row(b) for b in (raw or [])]
     data = {"bills": bills, "count": len(bills)}
+    if status:
+        data["status"] = status
+    if sub_type:
+        data["sub_type"] = sub_type
     if not bills:
         return data, "系统里没有符合条件的单据。"
-    lines = "；".join(f"{b['time']} {b['type']} {b['party']} {b['total']:,.2f}元({b.get('status','')})" for b in bills[:5])
+    lines = "；".join(f"{b['date']} {b['number']} {b['type']} {b['party']} {b['total']:,.2f}元({b['status']})" for b in bills[:5])
     return data, f"最近 {len(bills)} 张单：{lines}。"
 
 
 def _stock_value(_args, erp):
     st = official_stats(erp)
     sm = st.get("stock_money") or {}
-    data = {"total_stock": sm.get("total_stock"), "total_value": sm.get("total_value")}
-    return data, (f"库存货值约 {sm.get('total_value'):,.2f} 元"
-                  f"（{sm.get('total_stock'):g} 件，按当前成本价估算）。")
+    val = float(sm.get("total_value") or 0)
+    qty = float(sm.get("total_stock") or 0)
+    data = {
+        "total_stock": sm.get("total_stock"),
+        "total_value": sm.get("total_value"),
+        "authoritative": True,
+        "source": "ERP官方进销存货值口径",
+    }
+    return data, f"ERP 官方权威口径库存货值合计 {val:,.2f} 元（共 {qty:g} 件）。请直接采信此官方权威值，无需再用 SQL 按单价重算。"
 
 
 def _procurement_suggest(args, erp):
@@ -462,23 +737,211 @@ def _master_count(args, erp):
 
 
 def _query_bills(args, erp):
-    """按往来单位/日期/商品查单据明细（优先 DB 全量计数后截断，绕开 REST 翻页上限）。"""
+    """按往来单位/日期/区间/月份/单据类型/商品查单据明细（优先 DB 全量计数后截断，绕开 REST 翻页上限）。"""
+    import calendar
     party = str(args.get("party") or "").strip()
     date_s = str(args.get("date") or "").strip()   # YYYY-MM-DD / 今天 / 昨天
+    begin_date = str(args.get("begin_date") or "").strip()
+    end_date = str(args.get("end_date") or "").strip()
+    month = str(args.get("month") or "").strip()
+    sub_type = str(args.get("sub_type") or "").strip()
+    status = str(args.get("status") or "").strip()
     material = str(args.get("material") or "").strip()
+    try:
+        limit = min(max(int(args.get("limit") or 30), 1), 100)
+    except (TypeError, ValueError):
+        limit = 30
     today = time.strftime("%Y-%m-%d")
     alias = {"今天": today, "昨天": time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))}
     day = alias.get(date_s, date_s)
     if day and not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
         return {"error": "date 要用 YYYY-MM-DD（或「今天」「昨天」）", "got": date_s}, \
             "date 参数没认出来（%s），请用 YYYY-MM-DD" % date_s
+    if month and not begin_date and not end_date and not day:
+        if re.match(r"^\d{4}-\d{2}$", month):
+            y, m = int(month[:4]), int(month[5:7])
+            last_day = calendar.monthrange(y, m)[1]
+            begin_date = f"{month}-01"
+            end_date = f"{month}-{last_day:02d}"
+        else:
+            return {"error": "month 要用 YYYY-MM", "got": month}, "month 参数格式错误：%s" % month
+    if begin_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", begin_date):
+        return {"error": "begin_date 要用 YYYY-MM-DD", "got": begin_date}, "begin_date 参数格式错误：%s" % begin_date
+    if end_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", end_date):
+        return {"error": "end_date 要用 YYYY-MM-DD", "got": end_date}, "end_date 参数格式错误：%s" % end_date
 
     data = None
-    try:
-        from . import ledger as ledgermod
-        data = ledgermod.query_bills(party=party, date=day, material=material, limit=20)
-    except Exception:
-        data = None
+    # status="0" 等非已过账过滤直接走带 status 过滤的 SQL，避免 ledger.query_bills 硬编码 posted_where
+    if status in ("0", "1", "2", "3"):
+        try:
+            from . import ledger as ledgermod
+            t = ledgermod.tenant_subquery()
+            wheres = ["IFNULL(h.delete_flag,'0')!='1'", f"h.tenant_id={t}", f"h.status='{status}'"]
+            if party:
+                wheres.append(f"IFNULL(s.supplier,'') LIKE '%{ledgermod._like_esc(party)}%'")
+            if day:
+                wheres.append(f"DATE_FORMAT(h.oper_time,'%Y-%m-%d')='{ledgermod._esc(day)}'")
+            else:
+                if begin_date:
+                    wheres.append(f"h.oper_time >= '{ledgermod._esc(begin_date)} 00:00:00'")
+                if end_date:
+                    wheres.append(f"h.oper_time <= '{ledgermod._esc(end_date)} 23:59:59'")
+            if sub_type:
+                wheres.append(f"h.sub_type='{ledgermod._esc(sub_type)}'")
+            if material:
+                mat_like = ledgermod._like_esc(material)
+                wheres.append(
+                    "EXISTS (SELECT 1 FROM jsh_depot_item di JOIN jsh_material m ON m.id=di.material_id "
+                    f"WHERE di.header_id=h.id AND IFNULL(di.delete_flag,'0')!='1' AND m.name LIKE '%{mat_like}%')"
+                )
+            wsql = " AND ".join(wheres)
+            cnt_rows = dbmod._run(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(" + ledgermod._gross_expr("h") + "), 0) AS s "
+                "FROM jsh_depot_head h LEFT JOIN jsh_supplier s ON s.id=h.organ_id "
+                f"WHERE {wsql}",
+                limit=1,
+            )["rows"]
+            real_count = int(float(cnt_rows[0]["n"])) if cnt_rows else 0
+            real_sum = round(float(cnt_rows[0]["s"] or 0), 2) if cnt_rows else 0.0
+            rows_raw = dbmod._run(
+                "SELECT h.id, h.number, DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
+                "h.type, h.sub_type, h.status, IFNULL(s.supplier,'—') AS party, "
+                f"{ledgermod._gross_expr('h')} AS total "
+                "FROM jsh_depot_head h LEFT JOIN jsh_supplier s ON s.id=h.organ_id "
+                f"WHERE {wsql} ORDER BY h.oper_time DESC, h.id DESC LIMIT {limit}",
+                limit=limit,
+            )["rows"]
+            id_list = [str(int(float(r["id"]))) for r in rows_raw if r.get("id") not in (None, "")]
+            goods_map = {}
+            if id_list:
+                try:
+                    grows = dbmod._run(
+                        "SELECT di.header_id, IFNULL(m.name,'') AS name "
+                        "FROM jsh_depot_item di LEFT JOIN jsh_material m ON m.id=di.material_id "
+                        f"WHERE di.header_id IN ({','.join(id_list)}) AND IFNULL(di.delete_flag,'0')!='1' "
+                        "ORDER BY di.id ASC",
+                        limit=max(len(id_list) * 10, 100),
+                    )["rows"]
+                    for gr in grows:
+                        hid = str(int(float(gr["header_id"])))
+                        nm = str(gr.get("name") or "").strip()
+                        if nm:
+                            goods_map.setdefault(hid, []).append(nm)
+                except Exception:
+                    pass
+            bills = [{
+                "number": str(r.get("number") or ""),
+                "date": str(r.get("d") or ""),
+                "type": f"{r.get('type') or ''}·{r.get('sub_type') or ''}",
+                "party": str(r.get("party") or "—"),
+                "goods": ",".join(goods_map.get(str(int(float(r["id"]))), []))[:40] if r.get("id") not in (None, "") else "",
+                "total": round(float(r.get("total") or 0), 2),
+                "status": _status_label(r.get("status")),
+            } for r in rows_raw]
+            max_bill = None
+            try:
+                mb_rows = dbmod._run(
+                    "SELECT h.number, DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
+                    "h.type, h.sub_type, h.status, IFNULL(s.supplier,'—') AS party, "
+                    f"{ledgermod._gross_expr('h')} AS total "
+                    "FROM jsh_depot_head h LEFT JOIN jsh_supplier s ON s.id=h.organ_id "
+                    f"WHERE {wsql} ORDER BY ({ledgermod._gross_expr('h')}) DESC, h.id DESC LIMIT 1",
+                    limit=1,
+                )["rows"]
+                if mb_rows:
+                    mr = mb_rows[0]
+                    max_bill = {
+                        "number": str(mr.get("number") or ""),
+                        "date": str(mr.get("d") or ""),
+                        "type": f"{mr.get('type') or ''}·{mr.get('sub_type') or ''}",
+                        "party": str(mr.get("party") or "—"),
+                        "total": round(float(mr.get("total") or 0), 2),
+                        "status": _status_label(mr.get("status")),
+                    }
+            except Exception:
+                max_bill = None
+            tot = real_sum if cnt_rows else round(sum(b["total"] for b in bills), 2)
+            total_n = real_count if cnt_rows else len(bills)
+            data = {
+                "filters": {"party": party, "date": day, "begin_date": begin_date, "end_date": end_date,
+                            "sub_type": sub_type, "status": status, "material": material},
+                "count": len(bills), "total_count": total_n, "total_amount": tot,
+                "return_amount": 0.0, "net_amount": tot, "truncated": total_n > len(bills), "bills": bills,
+            }
+            if max_bill:
+                data["max_bill"] = max_bill
+        except Exception:
+            data = None
+    else:
+        try:
+            from . import ledger as ledgermod
+            data = ledgermod.query_bills(
+                party=party, date=day, date_from=begin_date, date_to=end_date,
+                material=material, sub_type=sub_type, limit=limit,
+            )
+            if isinstance(data, dict):
+                # 补齐每条单据的人类可读状态标签，并计算全量筛选集内的最大单笔（ABS 口径）
+                t = ledgermod.tenant_subquery()
+                nums = [str(r.get("number") or "").strip() for r in (data.get("bills") or []) if r.get("number")]
+                st_map = {}
+                if nums:
+                    try:
+                        in_sql = ",".join("'" + ledgermod._esc(n) + "'" for n in nums)
+                        st_rows = dbmod._run(
+                            f"SELECT number, status FROM jsh_depot_head WHERE tenant_id={t} "
+                            f"AND IFNULL(delete_flag,'0')!='1' AND number IN ({in_sql})",
+                            limit=len(nums),
+                        )["rows"]
+                        st_map = {str(sr.get("number") or ""): sr.get("status") for sr in st_rows}
+                    except Exception:
+                        st_map = {}
+                for r in (data.get("bills") or []):
+                    raw_st = r.get("status") if r.get("status") not in (None, "") else st_map.get(str(r.get("number") or ""), "")
+                    r["status"] = _status_label(raw_st)
+                try:
+                    wheres_mb = [ledgermod._posted_where("h")]
+                    if party:
+                        wheres_mb.append(f"IFNULL(s.supplier,'') LIKE '%{ledgermod._like_esc(party)}%'")
+                    if day:
+                        wheres_mb.append(f"DATE_FORMAT(h.oper_time,'%Y-%m-%d')='{ledgermod._esc(day)}'")
+                    else:
+                        if begin_date:
+                            wheres_mb.append(f"h.oper_time >= '{ledgermod._esc(begin_date)} 00:00:00'")
+                        if end_date:
+                            wheres_mb.append(f"h.oper_time <= '{ledgermod._esc(end_date)} 23:59:59'")
+                    if sub_type:
+                        wheres_mb.append(f"h.sub_type='{ledgermod._esc(sub_type)}'")
+                    if material:
+                        mat_like = ledgermod._like_esc(material)
+                        wheres_mb.append(
+                            "EXISTS (SELECT 1 FROM jsh_depot_item di JOIN jsh_material m ON m.id=di.material_id "
+                            "LEFT JOIN jsh_material_extend me ON me.id=di.material_extend_id "
+                            "WHERE di.header_id=h.id AND IFNULL(di.delete_flag,'0')!='1' "
+                            f"AND (m.name LIKE '%{mat_like}%' OR IFNULL(m.model,'') LIKE '%{mat_like}%' "
+                            f"OR IFNULL(me.bar_code,'') LIKE '%{mat_like}%'))"
+                        )
+                    mb_rows = dbmod._run(
+                        "SELECT h.number, DATE_FORMAT(h.oper_time,'%Y-%m-%d') AS d, "
+                        "h.type, h.sub_type, h.status, IFNULL(s.supplier,'—') AS party, "
+                        f"{ledgermod._gross_expr('h')} AS total "
+                        "FROM jsh_depot_head h LEFT JOIN jsh_supplier s ON s.id=h.organ_id "
+                        f"WHERE {' AND '.join(wheres_mb)} ORDER BY ({ledgermod._gross_expr('h')}) DESC, h.id DESC LIMIT 1",
+                        limit=1,
+                    )["rows"]
+                    if mb_rows:
+                        mr = mb_rows[0]
+                        data["max_bill"] = {
+                            "number": str(mr.get("number") or ""),
+                            "date": str(mr.get("d") or ""),
+                            "type": f"{mr.get('type') or ''}·{mr.get('sub_type') or ''}",
+                            "party": str(mr.get("party") or "—"),
+                            "total": round(float(mr.get("total") or 0), 2),
+                            "status": _status_label(mr.get("status")),
+                        }
+                except Exception:
+                    pass
+        except Exception:
+            data = None
 
     if data is None:
         bills = erp.bills(page_size=500)
@@ -488,6 +951,15 @@ def _query_bills(args, erp):
                 continue
             t = str(b.get("operTime") or "")[:10]
             if day and t != day:
+                continue
+            if not day:
+                if begin_date and t < begin_date:
+                    continue
+                if end_date and t > end_date:
+                    continue
+            if sub_type and str(b.get("subType") or "") != sub_type:
+                continue
+            if status in ("0", "1", "2", "3") and str(b.get("status") or "") != status:
                 continue
             if party and erp._norm(party) not in erp._norm(b.get("organName") or ""):
                 continue
@@ -499,53 +971,95 @@ def _query_bills(args, erp):
                          "sub_type": b.get("subType") or "",
                          "party": b.get("organName") or "—",
                          "goods": goods.strip()[:60], "total": float(b.get("totalPrice") or 0),
-                         "debt": float(b.get("debt") or 0)})
+                         "debt": float(b.get("debt") or 0),
+                         "status": _status_label(b.get("status"))})
             matched_ids.append(b.get("id"))
         total_count = len(hits)
         total_amount = round(sum(h["total"] for h in hits), 2)
-        rows = hits[:20]
-        matched_ids = matched_ids[:20]
-        if rows:
-            bc2name = {}
-            for m in erp.materials():
-                bc = str(m.get("mBarCode") or m.get("barCode") or "")
-                if bc:
-                    bc2name[bc] = (str(m.get("name") or ""), str(m.get("unit") or ""))
-            details = parallel([lambda i=i: erp._bill_details(i) for i in matched_ids], workers=6)
-            for row, drows in zip(rows, details):
-                items = []
-                for dr in (drows or [])[:10]:
-                    name, unit = bc2name.get(str(dr.get("barCode") or ""), ("?", ""))
-                    try:
-                        qty = float(dr.get("operNumber") or 0)
-                    except (TypeError, ValueError):
-                        qty = 0.0
-                    items.append({"name": name, "qty": qty, "unit": unit})
-                row["items"] = items
-        sale_amt = round(sum(h["total"] for h in hits if h["sub_type"] in ("销售", "零售")), 2)
-        sale_ret = round(sum(h["total"] for h in hits if h["sub_type"] in ("销售退货", "零售退货")), 2)
-        buy_amt = round(sum(h["total"] for h in hits if h["sub_type"] == "采购"), 2)
-        buy_ret = round(sum(h["total"] for h in hits if h["sub_type"] == "采购退货"), 2)
-        for r in rows:
-            r.pop("sub_type", None)
-        return_amount = round(sale_ret + buy_ret, 2)
-        net_amount = round((sale_amt - sale_ret) + (buy_amt - buy_ret), 2)
-        data = {"filters": {"party": party, "date": day, "material": material},
-                "count": len(rows), "total_count": total_count,
-                "total_amount": total_amount,
-                "sale_amount": sale_amt, "sale_return_amount": sale_ret,
-                "sale_net_amount": round(sale_amt - sale_ret, 2),
-                "buy_amount": buy_amt, "buy_return_amount": buy_ret,
-                "buy_net_amount": round(buy_amt - buy_ret, 2),
-                "return_amount": return_amount, "net_amount": net_amount,
-                "truncated": total_count > len(rows), "bills": rows}
+        max_bill = None
+        if hits:
+            mh = max(hits, key=lambda h: abs(float(h.get("total") or 0)))
+            max_bill = {
+                "number": str(mh.get("number") or ""),
+                "date": str(mh.get("time") or "")[:10],
+                "type": str(mh.get("type") or ""),
+                "party": str(mh.get("party") or "—"),
+                "total": round(abs(float(mh.get("total") or 0)), 2),
+                "status": _status_label(mh.get("status")),
+            }
+        rows = hits[:limit]
+        matched_ids = matched_ids[:limit]
+        if status in ("0", "1", "2", "3"):
+            rows = [{
+                "number": str(h.get("number") or ""),
+                "date": str(h.get("time") or "")[:10],
+                "type": str(h.get("type") or ""),
+                "party": str(h.get("party") or "—"),
+                "goods": str(h.get("goods") or "").strip()[:40],
+                "total": round(float(h.get("total") or 0), 2),
+                "status": _status_label(status),
+            } for h in hits[:limit]]
+            data = {"filters": {"party": party, "date": day, "status": status, "material": material},
+                    "count": len(rows), "total_count": total_count,
+                    "total_amount": total_amount,
+                    "return_amount": 0.0, "net_amount": total_amount,
+                    "truncated": total_count > len(rows), "bills": rows}
+            if max_bill:
+                data["max_bill"] = max_bill
+        else:
+            if rows:
+                bc2name = {}
+                for m in erp.materials():
+                    bc = str(m.get("mBarCode") or m.get("barCode") or "")
+                    if bc:
+                        bc2name[bc] = (str(m.get("name") or ""), str(m.get("unit") or ""))
+                details = parallel([lambda i=i: erp._bill_details(i) for i in matched_ids], workers=6)
+                for row, drows in zip(rows, details):
+                    items = []
+                    for dr in (drows or [])[:10]:
+                        name, unit = bc2name.get(str(dr.get("barCode") or ""), ("?", ""))
+                        try:
+                            qty = float(dr.get("operNumber") or 0)
+                        except (TypeError, ValueError):
+                            qty = 0.0
+                        items.append({"name": name, "qty": qty, "unit": unit})
+                    row["items"] = items
+            sale_amt = round(sum(h["total"] for h in hits if h["sub_type"] in ("销售", "零售")), 2)
+            sale_ret = round(sum(h["total"] for h in hits if h["sub_type"] in ("销售退货", "零售退货")), 2)
+            buy_amt = round(sum(h["total"] for h in hits if h["sub_type"] == "采购"), 2)
+            buy_ret = round(sum(h["total"] for h in hits if h["sub_type"] == "采购退货"), 2)
+            for r in rows:
+                r.pop("sub_type", None)
+            return_amount = round(sale_ret + buy_ret, 2)
+            net_amount = round((sale_amt - sale_ret) + (buy_amt - buy_ret), 2)
+            data = {"filters": {"party": party, "date": day, "material": material},
+                    "count": len(rows), "total_count": total_count,
+                    "total_amount": total_amount,
+                    "sale_amount": sale_amt, "sale_return_amount": sale_ret,
+                    "sale_net_amount": round(sale_amt - sale_ret, 2),
+                    "buy_amount": buy_amt, "buy_return_amount": buy_ret,
+                    "buy_net_amount": round(buy_amt - buy_ret, 2),
+                    "return_amount": return_amount, "net_amount": net_amount,
+                    "truncated": total_count > len(rows), "bills": rows}
+            if max_bill:
+                data["max_bill"] = max_bill
 
     rows = data.get("bills") or []
     scope = "、".join(x for x in ((party or ""), (day or ""), ("含" + material) if material else "") if x)
     if not rows:
         return data, "没有查到符合条件（%s）的单据。" % (scope or "给定条件")
-    lines = "；".join("%s %s %s %s %g元" % (r["time"], r["party"], r["goods"][:20], r["type"], r["total"])
-                      for r in rows[:5])
+    lines = "；".join(
+        "%s %s %s %s %s %g元(%s)" % (
+            r.get("date") or r.get("time") or "",
+            r.get("number") or "",
+            r["party"],
+            str(r.get("goods") or "")[:20],
+            r["type"],
+            r["total"],
+            _status_label(r.get("status")),
+        )
+        for r in rows[:5]
+    )
     total_count = data.get("total_count", len(rows))
     head = "查到 %d 张" % total_count
     if total_count > len(rows):
@@ -557,7 +1071,15 @@ def _query_bills(args, erp):
                          ret_amt, data.get("net_amount")))
     else:
         money_note = "合计 %g 元" % (data.get("total_amount") or 0)
-    return data, "%s，%s：%s。" % (head, money_note, lines)
+    mb = data.get("max_bill")
+    mb_note = ""
+    if total_count > 1 and isinstance(mb, dict) and mb.get("number"):
+        mb_note = " 最大单笔：%s %s %s %g元(%s)。" % (
+            mb.get("date") or "", mb.get("number") or "", mb.get("party") or "",
+            mb.get("total") or 0, _status_label(mb.get("status")),
+        )
+    trunc_note = " 如需缩小范围，请加 begin_date/end_date/month 筛选。" if total_count > len(rows) else ""
+    return data, "%s，%s：%s。%s%s" % (head, money_note, lines, mb_note, trunc_note)
 
 
 # --------------------------------------------------------------------------
@@ -788,20 +1310,31 @@ def _consolidate_drafts(draft_events):
             d = (b.get("draft") or {}) if isinstance(b, dict) else {}
             biz = str(d.get("biz") or "").strip()
             party = str(d.get("party") or "").strip()
-            item_names = {str(it.get("name") or "").strip() for it in (d.get("items") or []) if isinstance(it, dict) and str(it.get("name") or "").strip()}
+            def _safe_q(v):
+                try:
+                    return float(v or 0)
+                except (TypeError, ValueError):
+                    return 0.0
+
+            item_sig = tuple(sorted(
+                (str(it.get("name") or "").strip(), _safe_q(it.get("qty")))
+                for it in (d.get("items") or []) if isinstance(it, dict) and str(it.get("name") or "").strip()
+            ))
+            oper_day = str(d.get("oper_time") or "")[:10]
             entry = {
                 "bill": b,
                 "biz": biz,
                 "party": party,
-                "item_names": item_names,
+                "item_sig": item_sig,
+                "oper_day": oper_day,
                 "sug": sug_by_i.get(bi, []),
                 "app": app_by_i.get(bi, []),
             }
             hit = None
             for idx, ex in enumerate(entries):
-                if ex["biz"] == biz and ex["party"] == party and (
-                    not item_names or not ex["item_names"] or (item_names & ex["item_names"])
-                ):
+                if (ex["biz"] == biz and ex["party"] == party
+                        and ex["item_sig"] == item_sig
+                        and (not ex["oper_day"] or not oper_day or ex["oper_day"] == oper_day)):
                     hit = idx
                     break
             if hit is not None:

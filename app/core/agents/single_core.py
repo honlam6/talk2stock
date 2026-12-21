@@ -21,6 +21,7 @@ from .. import agent as agentmod
 from .. import ask as askmod
 from .. import dbread as dbmod
 from .. import memory as memmod
+from .. import skills as skillmod
 from .. import tools as toolsmod
 from ..runtime import FSMState, verify_final_response
 from ..tools import v8_facade as facademod
@@ -28,16 +29,8 @@ from . import router as routermode
 
 SINGLE_CORE_MAX_STEPS = 10
 
-# v8 单核高管简报式行为准则（精简、无冲突、零多 Agent 套话）
-_SINGLE_CORE_BASE_RULES = [
-    "你是统一的全能 ERP 业务助手，所有进销存、仓储、采销、财务、主数据、报表、记忆与历史检索能力均已通过常驻领域工具就绪。",
-    "混合输入容错：若用户既包含闲聊/非 ERP 问题（如天气、百科）又包含真实 ERP 业务需求，用不超过半句话礼貌说明不查外部天气/非 ERP 事项，并立即执行其中的 ERP 业务；若纯属非 ERP 闲聊，简短礼貌告知专注范围即可。",
-    "并行取证：面对复合查询（如同时查低库存、补货建议与总货值），优先在同一轮并行调用多个只读工具一次性取齐数据。",
-    "高管简报式表达：第一句直接给核心结论与带单位的精确数字；禁止「好的」「根据查询」「我为您查询了」「如有需要请随时告诉我」等废话前后缀；禁止向用户报内部工具名或数据库字段名；≥3 条明细用紧凑 Markdown 表格（≤5 列，汇总行加粗）且不重复复述表格内容。",
-    "严格事实接地：所有业务数字必须来自工具结果（允许确定的计数、差值与合计），严禁编造；同名多规格商品（variants/candidates）必须完整列出供用户选择。",
-    "写操作安全边界：所有 draft_* 仅生成待人工确认草稿，绝不直接写库；缺失必填要素时由工具返回澄清提示，并用 1 行话精准追问缺失项。",
-    "持久记忆维护：上下文已全量注入用户与企业持久记忆快照；仅当用户明确声明长期规则/偏好或纠正习惯时调用 memory(add/replace/remove)，单次流水不写入记忆。",
-]
+# 核心规则已收敛至 core.prompts.V8_SYSTEM_BASE（单一事实来源），此处不再重复灌入矛盾指令。
+_SINGLE_CORE_BASE_RULES = []
 
 
 def assemble_single_core_tools(text="", perm_ctx=None, omni_cfg=None,
@@ -54,28 +47,38 @@ def split_single_core_tools(specs, lazy=False):
 
 
 def assemble_single_core_rules(text="", want_write=True, write_domains=None):
-    """v8 精简统一规则（字节稳定，利于 Prefix Cache 命中）。"""
-    return "# 业务执行与表达准则\n" + "\n".join(f"- {r}" for r in _SINGLE_CORE_BASE_RULES)
+    """v8 核心规则已合并至 V8_SYSTEM_BASE；此处按需返回命中 SOP 技能清单。"""
+    try:
+        _sk, skill_block = skillmod.match_skill_for_prompt(text)
+    except Exception:
+        skill_block = ""
+    return skill_block or ""
 
 
 def _single_core_sticky(specs, text):
-    """SQL 参考材料按需注入：只有分析型问句才带速查（其余问句靠 erp_sql(schema) 现取）。
-
-    工具可见性不受影响——erp_sql 始终挂载；这里只是把 ~740 tok 的参考材料从「每轮必带」
-    改成「要用才取」。
-    """
+    """v9：动态注入 sql_cheatsheet（与 ledger.force_approval 口径对齐）+ L3 权限可见性提示。"""
     names = {s.name for s in specs}
-    if "erp_sql" not in names and "sql_query" not in names:
-        return ""
-    if not routermode._ANALYTICS_RE.search(str(text or "")):
-        return ""
-    return dbmod.CORE_SQL_CHEATSHEET
+    parts = []
+    if "erp_sql" in names or "sql_query" in names:
+        cs = ""
+        fn = getattr(dbmod, "sql_cheatsheet", None)
+        if callable(fn):
+            try:
+                cs = str(fn() or "").strip()
+            except Exception:
+                cs = ""
+        if not cs:
+            cs = str(getattr(dbmod, "CORE_SQL_CHEATSHEET", "") or "").strip()
+        if cs:
+            parts.append(cs)
+    if "draft_void" not in names:
+        parts.append("当前写权限：L1/L2；L3 作废/删除未审单据需管理员登录后启用，遇作废请求直接说明原因，不要反复查文档。")
+    return "\n\n".join(parts)
 
 
 def _single_core_effort(text, omni_cfg):
+    """v9：移除 _ANALYTICS_RE 正则门控，直接采用配置/档案推理档位。"""
     oc = omni_cfg if isinstance(omni_cfg, dict) else {}
-    if routermode._ANALYTICS_RE.search(str(text or "")):
-        return str(oc.get("analytics_reasoning_effort") or "medium").strip() or "medium"
     return str(oc.get("agent_reasoning_effort") or "minimal").strip() or "minimal"
 
 
@@ -83,7 +86,7 @@ def run_single_core_ask(
     text, prof, erp, history, prev_slots, eff_perm, omni_cfg, native_mode,
     emit, base_context, images, previous_draft, attachments,
     draft_events, action_events, fsm=None, trace=None, budget=None,
-    dedup_fn=None, build_slots_fn=None,
+    dedup_fn=None, build_slots_fn=None, discard_events=None,
 ):
     """执行 v8 单核 ERP Agent 主循环并返回完整响应契约。"""
     t0 = time.time()
@@ -226,6 +229,37 @@ def run_single_core_ask(
         if dedup_fn else (list(_dt), list(_at), [])
     )
 
+    def _call_build_slots(actions_in, clars_in):
+        if not build_slots_fn:
+            return copy.deepcopy(prev_slots)
+        try:
+            return build_slots_fn(
+                prev_slots, actions_in, clars_in,
+                discard_events=discard_events, user_text=text,
+            )
+        except TypeError:
+            return build_slots_fn(prev_slots, actions_in, clars_in)
+
+    def _filter_discarded_actions(actions_in, slots_out):
+        if not discard_events:
+            return list(actions_in or [])
+        live_keys = set()
+        for s in slots_out or []:
+            if isinstance(s, dict) and s.get("status") in ("draft", "clarifying"):
+                ad = s.get("action_draft") if isinstance(s.get("action_draft"), dict) else {}
+                sk = str(ad.get("semantic_key") or "").strip()
+                if sk:
+                    live_keys.add(sk)
+        if not live_keys:
+            return []
+        kept = []
+        for evt in actions_in or []:
+            ad = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
+            sk = str((ad or {}).get("semantic_key") or "").strip() if isinstance(ad, dict) else ""
+            if not sk or sk in live_keys:
+                kept.append(evt)
+        return kept
+
     if not out.get("ok"):
         res = dict(out)
         if dedup_actions or not res.get("actions"):
@@ -233,6 +267,7 @@ def run_single_core_ask(
         if dedup_drafts or not res.get("drafts"):
             res["drafts"] = list(dedup_drafts)
         res.setdefault("clarifications", total_clars)
+        res.setdefault("evidence", list(out.get("evidence") or agentmod._build_evidence(total_steps)))
         res.setdefault("partial_failures", [])
         if not res["partial_failures"]:
             res["partial_failures"].append({
@@ -242,11 +277,10 @@ def run_single_core_ask(
             })
         if dedup_warns:
             res.setdefault("warnings", dedup_warns)
-        res["partial"] = bool(dedup_drafts or dedup_actions)
-        res["action_slots"] = (
-            build_slots_fn(prev_slots, res["actions"], res["clarifications"])
-            if build_slots_fn else copy.deepcopy(prev_slots)
-        )
+        res["action_slots"] = _call_build_slots(res["actions"], res["clarifications"])
+        if discard_events:
+            res["actions"] = _filter_discarded_actions(res["actions"], res["action_slots"])
+        res["partial"] = bool(dedup_drafts or res["actions"])
         if fsm is not None:
             fsm.force_terminal(
                 FSMState.DEGRADED if (budget is not None and budget.exhausted()) else FSMState.FAILED,
@@ -260,6 +294,7 @@ def run_single_core_ask(
         fsm.transition(FSMState.VERIFYING, "single_core_verify")
 
     grounding = agentmod._grounding_pool(total_obs, total_steps)
+    ctx_nums = agentmod._today_numbers() | agentmod._history_context_numbers(history)
     answer = str(out.get("answer") or "")
     safe_answer, vinfo = verify_final_response(
         answer,
@@ -278,6 +313,7 @@ def run_single_core_ask(
         allow_numbers_fn=agentmod._allow_numbers,
         fallback_answer_fn=agentmod._fallback_answer,
         fallback_notes=[s.get("note") for s in total_steps if s.get("note")],
+        context_numbers=ctx_nums,
     )
     answer = safe_answer
     grounded = bool(vinfo.get("grounded", True))
@@ -338,6 +374,8 @@ def run_single_core_ask(
     if fsm is not None and not fsm.is_terminal:
         fsm.transition(FSMState.DEGRADED if degraded else FSMState.COMPLETED, "single_core_finished")
 
+    action_slots = _call_build_slots(dedup_actions, total_clars)
+    final_actions = _filter_discarded_actions(dedup_actions, action_slots) if discard_events else dedup_actions
     res = {
         "ok": True,
         "tool": used[0] if len(used) == 1 else "omni_agent",
@@ -349,9 +387,10 @@ def run_single_core_ask(
         "tokens": dict(out.get("tokens") or {}),
         "meta": out_meta,
         "drafts": dedup_drafts,
-        "actions": dedup_actions,
-        "action_slots": build_slots_fn(prev_slots, dedup_actions, total_clars) if build_slots_fn else copy.deepcopy(prev_slots),
+        "actions": final_actions,
+        "action_slots": action_slots,
         "clarifications": total_clars,
+        "evidence": list(out.get("evidence") or agentmod._build_evidence(total_steps)),
         "partial_failures": [],
         "plan": None,
     }

@@ -4,7 +4,13 @@ import time
 
 from .. import draft as draftmod
 from ..erp import BILL_TYPES_EXTENDED, get_client
-from .base import bill_before_snapshot, compute_diff, make_action_draft
+from .base import (
+    _normalize_oper_time,
+    attach_replace_slot,
+    bill_before_snapshot,
+    compute_diff,
+    make_action_draft,
+)
 from .resolver import resolve_bill_target
 
 BIZ_LABEL_EXTENDED = dict(draftmod.BIZ_LABEL, **{
@@ -27,15 +33,292 @@ def _num(v, default=0.0):
         return default
 
 
+def _fmt_num(v):
+    n = round(_num(v), 4)
+    return str(int(n)) if n == int(n) else f"{n:g}"
+
+
+_PURCHASE_BIZ = ("purchase_in", "purchase_order", "purchase_apply", "purchase_return")
+_SALE_RETAIL_BIZ = ("sale_out", "sale_order", "sale_return", "retail_out", "retail_back")
+_OUTBOUND_STOCK_CHECK_BIZ = ("sale_out", "retail_out", "allocation_out", "other_out")
+
+
+def _norm_unit(u, erp=None):
+    if erp is not None and hasattr(erp, "_norm"):
+        try:
+            return erp._norm(u)
+        except Exception:
+            pass
+    return str(u or "").strip().lower()
+
+
+def _unit_group_of(mrow, erp):
+    """获取商品的单位组（优先 erp.unit_group_by_id，其次 mrow 内联字段）。"""
+    if not mrow:
+        return None
+    if erp is not None and hasattr(erp, "unit_group_by_id"):
+        try:
+            grp = erp.unit_group_by_id(mrow.get("unitId") or mrow.get("unit_id"))
+            if grp:
+                return grp
+        except Exception:
+            pass
+    basic = str(mrow.get("basicUnit") or mrow.get("unit") or "").strip()
+    other = str(mrow.get("otherUnit") or mrow.get("other_unit") or mrow.get("sub_unit") or "").strip()
+    ratio = _num(mrow.get("ratio"))
+    if basic and other and ratio > 1:
+        return {"basicUnit": basic, "otherUnit": other, "ratio": ratio}
+    return None
+
+
+def _group_ratio(grp, unit_name, erp=None):
+    """返回 unit_name 在单位组中相对 basicUnit 的换算系数；不属于单位组则返回 None。"""
+    if not grp or not unit_name:
+        return None
+    n = _norm_unit(unit_name, erp)
+    basic = grp.get("basicUnit")
+    if basic and _norm_unit(basic, erp) == n:
+        return 1.0
+    for key, rkey in (("otherUnit", "ratio"), ("otherUnitTwo", "ratioTwo"), ("otherUnitThree", "ratioThree")):
+        u = grp.get(key)
+        if u and _norm_unit(u, erp) == n:
+            r = _num(grp.get(rkey))
+            return r if r > 0 else None
+    return None
+
+
+def _first_pos(row, keys):
+    if not isinstance(row, dict):
+        return 0.0
+    for k in keys:
+        val = _num(row.get(k))
+        if val > 0:
+            return val
+    return 0.0
+
+
+def _pick_multi_unit_pair(grp):
+    """返回单位组的 (basic_unit, other_unit, ratio)（仅当 ratio > 1 时）。"""
+    if not grp:
+        return None
+    basic = str(grp.get("basicUnit") or "").strip()
+    for key, rkey in (("otherUnit", "ratio"), ("otherUnitTwo", "ratioTwo"), ("otherUnitThree", "ratioThree")):
+        other = str(grp.get(key) or "").strip()
+        ratio = _num(grp.get(rkey))
+        if basic and other and ratio > 1:
+            return (basic, other, ratio)
+    return None
+
+
+def _resolve_unit_price(val, src_unit, req_unit, sale_ref, is_purchase, mrow, grp, erp):
+    """校验/换算单价与目标单位是否一致；返回 _lookup_ref_price_detail 结构。"""
+    name = str((mrow or {}).get("name") or "").strip()
+    norm_src = _norm_unit(src_unit, erp)
+    norm_req = _norm_unit(req_unit, erp)
+    pair = _pick_multi_unit_pair(grp)
+
+    # 防呆：多单位商品的 basicUnit 采购参考价若显著高于同单位售价且按箱折算后合理，
+    # 极可能是将「箱」价错录在「瓶」行（例如 24元/箱 错录为 24元/瓶、售价 3元/瓶）。
+    if is_purchase and pair and sale_ref > 0:
+        basic, other, ratio = pair
+        if (not norm_src or norm_src == _norm_unit(basic, erp)) and val >= sale_ref * 2 and (val / ratio) <= sale_ref:
+            per_basic = round(val / ratio, 4)
+            if not norm_req or norm_req == _norm_unit(basic, erp):
+                warn = (
+                    f"「{name}」主数据「{basic}」采购参考价 {_fmt_num(val)} 元高于售价 {_fmt_num(sale_ref)} 元，"
+                    f"疑似按「{other}」（1{other}={_fmt_num(ratio)}{basic}，折合 {_fmt_num(per_basic)} 元/{basic}）录入；"
+                    "未自动带入，请在草稿卡确认填写"
+                )
+            elif norm_req == _norm_unit(other, erp):
+                warn = (
+                    f"「{name}」主数据「{basic}」采购参考价 {_fmt_num(val)} 元高于售价 {_fmt_num(sale_ref)} 元，"
+                    f"疑似即为「{other}」价（未按 {_fmt_num(round(val * ratio, 4))} 元/{other} 换算）；"
+                    "请核对后在草稿卡填写"
+                )
+            else:
+                warn = (
+                    f"「{name}」主数据「{basic}」采购参考价 {_fmt_num(val)} 元疑似多单位错录，"
+                    "未自动带入，请在草稿卡确认填写"
+                )
+            return {"price": 0.0, "warning": warn, "source_unit": src_unit, "converted": False, "suspicious": True}
+
+    # 单位完全一致（或任一未标注）
+    if not norm_req or not norm_src or norm_src == norm_req:
+        return {"price": val, "warning": "", "source_unit": src_unit or req_unit, "converted": False, "suspicious": False}
+
+    # 单位不一致：仅在单位组存在明确换算比例时折算，否则拒用并警告
+    r_src = _group_ratio(grp, src_unit, erp)
+    r_req = _group_ratio(grp, req_unit, erp)
+    if r_src is not None and r_req is not None and r_src > 0 and r_req > 0:
+        converted = round(val * r_req / r_src, 4)
+        if r_src > r_req:
+            rel = f"1{src_unit}={_fmt_num(r_src / r_req)}{req_unit}"
+        else:
+            rel = f"1{req_unit}={_fmt_num(r_req / r_src)}{src_unit}"
+        warn = (
+            f"「{name}」主数据仅有「{src_unit}」参考价 {_fmt_num(val)} 元，"
+            f"已按单位换算（{rel}）折算为 {_fmt_num(converted)} 元/{req_unit} 带入，确认前可修改"
+        )
+        return {"price": converted, "warning": warn, "source_unit": src_unit, "converted": True, "suspicious": False}
+
+    warn = (
+        f"「{name}」主数据参考价 {_fmt_num(val)} 元对应单位「{src_unit}」，"
+        f"与当前单位「{req_unit}」不一致且无换算关系；未自动带入，请在草稿卡填写"
+    )
+    return {"price": 0.0, "warning": warn, "source_unit": src_unit, "converted": False, "suspicious": True}
+
+
+def _lookup_ref_price_detail(biz, mrow, unit, erp):
+    """查找并校验主数据参考单价，返回 {price, warning, source_unit, converted, suspicious}。
+
+    优先级：erp.material_price -> materialsExtend 精确单位匹配 -> materialsExtend 可换算单位
+    -> mrow 主表字段（严格校验单位一致或可换算，绝不静默套用错单位单价）。
+    """
+    empty = {"price": 0.0, "warning": "", "source_unit": "", "converted": False, "suspicious": False}
+    if not mrow:
+        return empty
+    is_purchase = biz in _PURCHASE_BIZ
+    is_retail = biz in ("retail_out", "retail_back")
+    sale_keys = ("wholesaleDecimal", "wholesale_decimal", "commodityDecimal", "commodity_decimal")
+    if is_purchase:
+        keys = ("purchaseDecimal", "purchase_decimal")
+    elif is_retail:
+        keys = ("commodityDecimal", "commodity_decimal", "wholesaleDecimal", "wholesale_decimal")
+    else:
+        keys = sale_keys
+
+    req_unit = str(unit or mrow.get("unit") or "").strip()
+    norm_req = _norm_unit(req_unit, erp)
+    grp = _unit_group_of(mrow, erp)
+    mrow_sale_ref = _first_pos(mrow, sale_keys)
+    mid = mrow.get("id")
+
+    # 1. 可选 erp.material_price hook（便于扩展或单测注入）
+    if mid is not None and erp is not None and hasattr(erp, "material_price"):
+        try:
+            val = _num(erp.material_price(mid, biz=biz, unit=req_unit))
+            if val > 0:
+                return {"price": val, "warning": "", "source_unit": req_unit, "converted": False, "suspicious": False}
+        except Exception:
+            pass
+
+    # 2. 优先检查 materialsExtend 的精确 commodityUnit 匹配，再考虑可换算单位
+    ext_rows = []
+    if mid is not None and erp is not None and hasattr(erp, "_req"):
+        try:
+            j = erp._req(f"/materialsExtend/getDetailList?materialId={mid}")
+            ext_rows = ((j.get("data") or {}).get("rows") or []) if isinstance(j, dict) else []
+        except Exception:
+            ext_rows = []
+
+    if ext_rows:
+        exact_rows = [
+            r for r in ext_rows
+            if norm_req and _norm_unit(r.get("commodityUnit"), erp) == norm_req
+        ]
+        for r in exact_rows:
+            val = _first_pos(r, keys)
+            if val > 0:
+                s_ref = _first_pos(r, sale_keys) or mrow_sale_ref
+                return _resolve_unit_price(val, str(r.get("commodityUnit") or "").strip(), req_unit, s_ref, is_purchase, mrow, grp, erp)
+
+        # 无精确匹配行时，优先找可换算单位的参考价，最后才报告不匹配
+        mismatch_res = None
+        ordered_other = sorted(ext_rows, key=lambda r: 0 if str(r.get("defaultFlag") or "") == "1" else 1)
+        for r in ordered_other:
+            val = _first_pos(r, keys)
+            if val <= 0:
+                continue
+            r_unit = str(r.get("commodityUnit") or "").strip()
+            s_ref = _first_pos(r, sale_keys) or mrow_sale_ref
+            res = _resolve_unit_price(val, r_unit, req_unit, s_ref, is_purchase, mrow, grp, erp)
+            if res["price"] > 0:
+                return res
+            if mismatch_res is None:
+                mismatch_res = res
+        if mismatch_res is not None:
+            return mismatch_res
+
+    # 3. 回退到 mrow 主表字段，同样严格校验单位匹配/换算与异常错录
+    mrow_val = _first_pos(mrow, keys)
+    if mrow_val > 0:
+        src_unit = str(mrow.get("commodityUnit") or mrow.get("unit") or "").strip()
+        return _resolve_unit_price(mrow_val, src_unit, req_unit, mrow_sale_ref, is_purchase, mrow, grp, erp)
+
+    return empty
+
+
+def _lookup_ref_price(biz, mrow, unit, erp):
+    """从主数据档案（及可选 erp helper / materialsExtend）查找校验后的参考单价。"""
+    return _lookup_ref_price_detail(biz, mrow, unit, erp)["price"]
+
+
+def _lookup_available_stock(mrow, drow, erp):
+    """安全查询可用库存（指定仓库优先，否则回退商品总库存）。"""
+    if not mrow or erp is None:
+        return None
+    mid = mrow.get("id")
+    did = drow.get("id") if drow else None
+    try:
+        if mid is not None and did is not None and hasattr(erp, "stock"):
+            st = erp.stock(mid, did)
+            if st is not None:
+                return _num(st)
+        if mid is not None and hasattr(erp, "stock_by_depot"):
+            smap = erp.stock_by_depot(mid)
+            if isinstance(smap, dict):
+                if did is not None and str(did) in smap:
+                    return _num(smap[str(did)])
+                if smap:
+                    return sum(_num(v) for v in smap.values())
+        if mid is not None and hasattr(erp, "stock_of"):
+            st = erp.stock_of(mid, did) if did is not None else erp.stock_of(mid)
+            if st is not None:
+                return _num(st)
+        if mid is not None and hasattr(erp, "material_stock"):
+            st = erp.material_stock(mid, did) if did is not None else erp.material_stock(mid)
+            if st is not None:
+                return _num(st)
+        if mid is not None and hasattr(erp, "stock"):
+            st = erp.stock(mid)
+            if st is not None:
+                return _num(st)
+    except Exception:
+        pass
+    if mrow.get("stock") is not None:
+        return _num(mrow.get("stock"))
+    return None
+
+
+def _parse_tax_rate(raw):
+    """解析税率百分比（0~100）。返回 (rate_or_None, error_msg)。"""
+    if raw is None or raw == "":
+        return None, ""
+    if isinstance(raw, bool):
+        return None, f"非法税率：{raw!r}"
+    s = str(raw).strip()
+    if not s:
+        return None, ""
+    if s.endswith("%"):
+        s = s[:-1].strip()
+    try:
+        rate = float(s)
+    except (TypeError, ValueError):
+        return None, f"非法税率：{raw!r}"
+    if rate < 0 or rate > 100:
+        return None, f"税率必须在 0~100 之间（当前 {rate:g}）"
+    return rate, ""
+
+
 def resolve_bill_create(payload, erp=None):
     erp = erp or get_client()
     p = dict(payload or {})
     biz = str(p.get("biz") or "purchase_in").strip()
     if biz not in BILL_TYPES_EXTENDED:
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "bill.create", "purchase", "L1", "未知单据类型", p,
             errors=[f"未知单据类型：{biz}"],
-        )
+        ), p)
     btype, sub_type, party_type, direction, _, _, has_acc = BILL_TYPES_EXTENDED[biz]
     errors, warnings = [], []
     party_name = str(p.get("party") or "").strip()
@@ -49,7 +332,7 @@ def resolve_bill_create(payload, erp=None):
                 warnings.append(f"{party_type}「{party_name}」存在多个同名档案，请核对")
             else:
                 warnings.append(f"将新建{party_type}：{party_name}")
-        elif biz not in ("retail_out", "retail_back"):
+        elif biz not in ("retail_out", "retail_back", "other_in", "other_out"):
             errors.append(f"缺少{party_type}名称")
 
     raw_depot = str(p.get("depot") or "").strip()
@@ -62,17 +345,27 @@ def resolve_bill_create(payload, erp=None):
     if biz == "allocation_out":
         if not to_depot_name:
             errors.append("调拨单必须指定调入仓库（to_depot）")
-        elif to_depot_name == depot_name:
-            errors.append("调拨单调出仓与调入仓不能相同")
         else:
             to_drow, _ = erp.find_depot(to_depot_name)
-            if not to_drow:
+            if drow and to_drow and str(drow.get("id")) == str(to_drow.get("id")):
+                errors.append("调拨单调出仓与调入仓不能相同")
+            elif not drow and not to_drow and to_depot_name == depot_name:
+                errors.append("调拨单调出仓与调入仓不能相同")
+            elif not to_drow:
                 warnings.append(f"将新建调入仓库：{to_depot_name}")
 
     raw_items = list(p.get("items") or [])
     if not raw_items:
         errors.append("至少需要一项商品明细")
+    raw_bill_tax = p.get("tax_rate") if p.get("tax_rate") not in (None, "") else p.get("taxRate")
+    bill_tax_rate, bill_tax_err = _parse_tax_rate(raw_bill_tax)
+    if bill_tax_err:
+        errors.append(f"表头{bill_tax_err}")
+        bill_tax_rate = 0.0
+    tax_inclusive = None
     resolved_items = []
+    untaxed_total = 0.0
+    tax_total = 0.0
     total = 0.0
     mtypes = set()
     for idx, raw_it in enumerate(raw_items, 1):
@@ -97,7 +390,8 @@ def resolve_bill_create(payload, erp=None):
                 raw_price = it.get(pk)
                 break
         price = _num(raw_price)
-        unit = str(it.get("unit") or it.get("commodity_unit") or "个").strip() or "个"
+        raw_unit = str(it.get("unit") or it.get("commodity_unit") or "").strip()
+        unit = raw_unit or "个"
         m_type = str(it.get("m_type") or "").strip()
         if not name:
             errors.append(f"第{idx}行缺少商品名称")
@@ -112,11 +406,32 @@ def resolve_bill_create(payload, erp=None):
             if m_type not in ("组合件", "普通子件"):
                 m_type = "组合件" if idx == 1 else "普通子件"
             mtypes.add(m_type)
-        mrow, mkind = erp.find_material(name) if name else (None, "none")
+        mrow, mkind = None, "none"
+        locked_mid = it.get("material_id") or it.get("materialId")
+        if locked_mid not in (None, "") and hasattr(erp, "material_by_id"):
+            try:
+                mrow = erp.material_by_id(int(locked_mid))
+                mkind = "exact" if mrow else "none"
+            except (TypeError, ValueError):
+                mrow, mkind = None, "none"
+        if mrow is None and name:
+            mrow, mkind = erp.find_material(name)
+        if not raw_unit and mrow and str(mrow.get("unit") or "").strip():
+            unit = str(mrow.get("unit")).strip()
         if mkind == "ambiguous":
             warnings.append(f"商品「{name}」有多个同名规格，请确认")
         elif not mrow and name:
             warnings.append(f"将新建商品：{name}（{unit}）")
+        # 商业单据缺单价时自动从主数据参考价带入（严格校验单位一致性与异常错录）
+        if biz in (_PURCHASE_BIZ + _SALE_RETAIL_BIZ) and (raw_price is None or price == 0.0) and qty > 0:
+            ref_info = _lookup_ref_price_detail(biz, mrow, unit, erp) if mrow else {"price": 0.0, "warning": ""}
+            ref_price = ref_info["price"]
+            if ref_price > 0:
+                price = ref_price
+                warnings.append(ref_info["warning"] or f"「{name}」未指定单价，已按主数据参考价 {_fmt_num(price)} 元带入，确认前可修改")
+            else:
+                price = 0.0
+                warnings.append(ref_info["warning"] or f"「{name}」未填单价且主数据无参考价，请在草稿卡补填")
         book_qty = None
         if biz == "stocktake" and mrow and drow and qty >= 0:
             st = erp.stock(mrow["id"], drow["id"])
@@ -128,17 +443,48 @@ def resolve_bill_create(payload, erp=None):
                 warnings.append(f"「{name}」账面 {book_qty}，实盘 {qty}，盘亏 {diff_qty}")
             else:
                 warnings.append(f"「{name}」账面 {book_qty}，实盘 {qty}，账实相符（差异 0）")
-        elif direction == "out" and mrow and drow:
-            st = erp.stock(mrow["id"], drow["id"])
+        elif (biz in _OUTBOUND_STOCK_CHECK_BIZ or direction == "out") and mrow:
+            cur_stock = _lookup_available_stock(mrow, drow, erp)
             row_cmp_qty = qty
             if hasattr(erp, "unit_group_by_id") and hasattr(erp, "unit_allowed"):
                 grp = erp.unit_group_by_id(mrow.get("unitId") or mrow.get("unit_id"))
                 if grp and erp.unit_allowed(grp, unit):
                     row_cmp_qty = round(qty * erp.unit_ratio(grp, unit), 6)
-            if st is not None and _num(st) < row_cmp_qty:
-                warnings.append(f"「{name}」当前库存 {st}，本次出 {row_cmp_qty}，将产生负库存")
+            if cur_stock is not None and row_cmp_qty > cur_stock:
+                warnings.append(f"「{name}」当前库存 {_fmt_num(cur_stock)}{unit}，低于本次出库 {_fmt_num(row_cmp_qty)}{unit}")
         amt = round(max(qty, 0.0) * price, 2)
-        total += amt
+        raw_it_tax = it.get("tax_rate") if it.get("tax_rate") not in (None, "") else it.get("taxRate")
+        it_tax_rate, it_tax_err = _parse_tax_rate(raw_it_tax)
+        if it_tax_err:
+            errors.append(f"第{idx}行{it_tax_err}")
+            rate = 0.0
+        elif it_tax_rate is not None:
+            rate = it_tax_rate
+        else:
+            rate = bill_tax_rate or 0.0
+        tax_money = 0.0
+        tax_last = amt
+        untaxed_amt = amt
+        if rate > 0 and biz not in ("assemble", "disassemble"):
+            if tax_inclusive is None:
+                tax_inclusive = False
+                if erp is not None and hasattr(erp, "price_tax_flag"):
+                    try:
+                        tax_inclusive = bool(erp.price_tax_flag())
+                    except Exception:
+                        tax_inclusive = False
+            if tax_inclusive:
+                real = round(amt / (1 + rate / 100.0), 2)
+                tax_money = round(real * rate / 100.0, 2)
+                tax_last = amt
+                untaxed_amt = round(amt - tax_money, 2)
+            else:
+                tax_money = round(amt * rate / 100.0, 2)
+                tax_last = round(amt + tax_money, 2)
+                untaxed_amt = amt
+        untaxed_total += untaxed_amt
+        tax_total += tax_money
+        total += tax_last
         item_obj = {
             "name": name, "qty": qty, "unit": unit, "price": price, "amount": amt,
             "material_id": mrow.get("id") if mrow else None,
@@ -146,6 +492,10 @@ def resolve_bill_create(payload, erp=None):
             "sn_list": str(it.get("sn_list") or ""),
             "batch_number": str(it.get("batch_number") or ""),
         }
+        if rate > 0 and biz not in ("assemble", "disassemble"):
+            item_obj["taxRate"] = rate
+            item_obj["taxMoney"] = tax_money
+            item_obj["taxLastMoney"] = tax_last
         if biz == "stocktake":
             item_obj["actual_qty"] = qty
             item_obj["book_qty"] = book_qty
@@ -173,15 +523,18 @@ def resolve_bill_create(payload, erp=None):
 
     normalized = {
         "biz": biz, "party": party_name, "depot": depot_name, "to_depot": to_depot_name,
-        "oper_time": p.get("oper_time") or time.strftime("%Y-%m-%d %H:%M:%S"),
+        "oper_time": _normalize_oper_time(p.get("oper_time")),
         "pay_type": p.get("pay_type") or ("现付" if direction == "in" else "现收"),
         "pay_amount": p.get("pay_amount"),
         "deposit": _num(p.get("deposit")),
+        "account": acc_name,
         "account_id": acc_id,
         "link_number": str(p.get("link_number") or ""),
         "link_apply": str(p.get("link_apply") or ""),
         "remark": str(p.get("remark") or ""),
-        "status": str(p.get("status") or ("0" if biz == "stocktake" else "1")),
+        "status": str(p.get("status") if p.get("status") not in (None, "") else "0"),
+        "untaxed_total": round(untaxed_total, 2),
+        "tax_total": round(tax_total, 2),
         "items": resolved_items,
     }
     # E06：实付/实收金额大于单据合计会让应收/应付出现异常负数，必须强警告（人工确认前可见）
@@ -197,16 +550,22 @@ def resolve_bill_create(payload, erp=None):
         )
 
     label = BIZ_LABEL_EXTENDED.get(biz, biz)
-    summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · {len(resolved_items)}行 · 合计 {round(total, 2)} 元"
+    if round(tax_total, 2) > 0:
+        summary = (
+            f"新建{label}" + (f" · {party_name}" if party_name else "")
+            + f" · {len(resolved_items)}行 · 含税合计 {round(total, 2)} 元（税额 {round(tax_total, 2)} 元）"
+        )
+    else:
+        summary = f"新建{label}" + (f" · {party_name}" if party_name else "") + f" · {len(resolved_items)}行 · 合计 {round(total, 2)} 元"
     rev_hint = ""
     if biz == "stocktake":
         warnings.append("jshERP 盘点为两段式流程：本单为「盘点录入」草稿（不能直接修改库存），确认后请到 jshERP 页面完成「盘点复盘」生效")
         rev_hint = "盘点录入为两段式第一阶段，不直接扣减库存；提交后请到 jshERP 页面完成「盘点复盘」，未审核单可直接作废删除"
-    return make_action_draft(
+    return attach_replace_slot(make_action_draft(
         "bill.create", domain, "L1", f"起草{label}", normalized,
         target={"biz": biz, "organ_id": organ_id, "depot_id": drow.get("id") if drow else None},
         summary=summary, warnings=warnings, errors=errors, reverse_hint=rev_hint,
-    )
+    ), p)
 
 
 # --------------------------------------------------------------------------
@@ -501,17 +860,17 @@ def resolve_bill_update(payload, erp=None):
     number = str(p.get("number") or "").strip()
     reason = str(p.get("reason") or "修改未审核单据").strip()
     if not number:
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "bill.update", "workflow", "L2", "修改单据", p, reason=reason,
             errors=["缺少原单据编号 number"],
-        )
+        ), p)
     res = resolve_bill_target("bill", number, erp=erp)
     detail = res.get("detail") if res.get("status") == "ok" else None
     if not detail or not detail.get("head"):
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "bill.update", "workflow", "L2", f"修改单据 {number}", p, reason=reason,
             errors=[res.get("message") or f"未找到单据 {number}"],
-        )
+        ), p)
     head = detail["head"]
     base_items = [dict(r) for r in (detail.get("items") or []) if isinstance(r, dict)]
     status = str(head.get("status") or "")
@@ -524,7 +883,9 @@ def resolve_bill_update(payload, erp=None):
             {"path": "B", "action": "reverse",
              "desc": "生成红冲冲销单 + 重开正确新单"},
         ]
-        if status == "2":
+        if status == "1":
+            msg = f"单据 {number} 已审核（status='1'），不能直接修改；请先反审核（bill.audit，to_status='0'）后再修改，或改用红冲重开"
+        elif status == "2":
             msg = f"单据 {number} 已完成（status=2），禁止直接改单，请用红冲冲销后重开"
         elif status == "3":
             msg = f"单据 {number} 部分履约（status=3），不能直接修改，请先反审核或改用红冲"
@@ -545,7 +906,7 @@ def resolve_bill_update(payload, erp=None):
             errors=errors,
         )
         act["alternatives"] = alternatives
-        return act
+        return attach_replace_slot(act, p)
 
     header_ops = p.get("header_ops")
     item_ops = p.get("item_ops")
@@ -569,17 +930,17 @@ def resolve_bill_update(payload, erp=None):
         )
         act["ops"] = {"header_ops": st["header_ops"], "item_ops": st["item_ops"],
                       "base_head": dict(head), "base_items": base_items}
-        return act
+        return attach_replace_slot(act, p)
 
     # —— 兼容旧路径：changes + 整表 items 透传（行为与 v5 完全一致）——
     changes = dict(p.get("changes") or {})
     after = dict(head, **changes)
     diff = compute_diff(head, after, fields=list(changes.keys()))
     if not diff and not p.get("items"):
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "bill.update", "workflow", "L2", f"修改单据 {number}", p, before=head, reason=reason,
             errors=["未检测到任何变更字段"],
-        )
+        ), p)
     new_payload = {
         "head_id": head.get("id"),
         "number": number,
@@ -595,7 +956,7 @@ def resolve_bill_update(payload, erp=None):
     )
     act["ops"] = {"header_ops": _normalize_header_ops(changes), "item_ops": [],
                   "base_head": dict(head), "base_items": base_items}
-    return act
+    return attach_replace_slot(act, p)
 
 
 def execute_bill_action(action, erp):
@@ -647,11 +1008,20 @@ def execute_bill_action(action, erp):
                 row["snList"] = it["sn_list"]
             if it.get("batch_number"):
                 row["batchNumber"] = it["batch_number"]
+            raw_tr = it.get("taxRate") if it.get("taxRate") not in (None, "") else it.get("tax_rate")
+            if raw_tr not in (None, ""):
+                _tr = _num(raw_tr)
+                if _tr > 0:
+                    row["taxRate"] = _tr
+                    if it.get("taxMoney") is not None:
+                        row["taxMoney"] = _num(it.get("taxMoney"))
+                    if it.get("taxLastMoney") is not None:
+                        row["taxLastMoney"] = _num(it.get("taxLastMoney"))
             rows.append(row)
         return erp.create_bill_v2(
             biz, organ_id, rows, oper_time=p.get("oper_time"),
             account_id=p.get("account_id"), pay_type=p.get("pay_type") or "现付",
-            remark=p.get("remark") or "", status=p.get("status") or "1",
+            remark=p.get("remark") or "", status=p.get("status") if p.get("status") not in (None, "") else "0",
             another_depot_id=to_depot_id, pay_amount=p.get("pay_amount"),
             link_number=p.get("link_number") or "", link_apply=p.get("link_apply") or "",
             deposit=_num(p.get("deposit")),

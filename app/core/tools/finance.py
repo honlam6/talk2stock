@@ -48,6 +48,9 @@ def _unpaid_rows_scoped(ctx):
         "properties": {
             "ftype": {"type": "string", "description": "收款|付款|收入|支出|转账|收预付款，可空"},
             "party": {"type": "string", "description": "往来单位，可空"},
+            "begin_date": {"type": "string", "description": "开始日期 YYYY-MM-DD，可空"},
+            "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD，可空"},
+            "status": {"type": "string", "description": "0=草稿；1=已审核；空=全部"},
             "limit": {"type": "integer", "description": "默认20"},
         },
     },
@@ -55,15 +58,25 @@ def _unpaid_rows_scoped(ctx):
     domains=["finance", "workflow"],
 )
 def _financial_bills(args, ctx):
-    ftype = str((args or {}).get("ftype") or "").strip()
-    party = str((args or {}).get("party") or "").strip()
-    limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
+    a = args or {}
+    ftype = str(a.get("ftype") or "").strip()
+    party = str(a.get("party") or "").strip()
+    bdate = str(a.get("begin_date") or "").strip()
+    edate = str(a.get("end_date") or "").strip()
+    status = str(a.get("status") or "").strip()
+    limit = min(max(int(a.get("limit") or 20), 1), 100)
     t = ledgermod.tenant_subquery()
     conds = ["IFNULL(ah.delete_flag,'0')!='1'", f"ah.tenant_id={t}"]
     if ftype in ("收款", "付款", "收入", "支出", "转账", "收预付款"):
         conds.append(f"ah.type='{_esc(ftype)}'")
     if party:
         conds.append(f"s.supplier LIKE '%{_esc(party)}%'")
+    if bdate:
+        conds.append(f"ah.bill_time >= '{_esc(bdate)} 00:00:00'")
+    if edate:
+        conds.append(f"ah.bill_time <= '{_esc(edate)} 23:59:59'")
+    if status in ("0", "1"):
+        conds.append(f"ah.status='{status}'")
     fin_clause = permsmod.sql_customer_clause(ctx.perm_ctx, "ah.organ_id", "ah.type", mode="account_head")
     if fin_clause:
         conds.append(fin_clause[5:] if fin_clause.startswith(" AND ") else fin_clause)
@@ -117,6 +130,33 @@ def _party_statement(args, ctx):
         )["rows"]
         if not sup_rows:
             return {"error": f"未找到往来单位：{party}"}, None
+        if len(sup_rows) > 1:
+            options = [
+                {
+                    "label": f"{r.get('supplier')}（{r.get('type')}）",
+                    "value": str(r.get("supplier") or ""),
+                    "hint": f"类型：{r.get('type')} · ID {r.get('id')}",
+                }
+                for r in sup_rows
+            ]
+            q = f"「{party}」匹配到 {len(sup_rows)} 个往来单位，请问你要对账哪一个？"
+            clar = {
+                "question": q,
+                "field": "party",
+                "options": options,
+                "allow_custom": True,
+                "multi_select": False,
+                "source": "party_statement",
+            }
+            return (
+                {
+                    "status": "needs_clarification",
+                    "clarification": clar,
+                    "candidates": options,
+                },
+                q,
+                {"clarification": clar},
+            )
         sp = sup_rows[0]
         oid = int(sp["id"])
         date_cond = ""
@@ -152,36 +192,58 @@ def _party_statement(args, ctx):
 
 @register_tool(
     name="unpaid_bills", domain="finance", risk="L0", read_only=True,
-    desc="查未结清的应收或应付明细单（按单号列出欠款金额，可用于收付款核销参考）",
+    desc="查未结清的应收或应付明细单（按欠款金额降序列出单号与汇总，可用于收付款核销参考）",
     args_schema={
         "type": "object",
         "properties": {
             "party": {"type": "string", "description": "往来单位，可空"},
+            "type": {"type": "string", "description": "应收|应付，可空查全部"},
+            "limit": {"type": "integer", "description": "返回明细上限，默认50，最大200"},
         },
     },
     examples=["永辉超市哪几张单没付清", "有哪些待核销的采购欠款单", "查看未结清的应收应付单据明细"],
     domains=["finance", "sales", "purchase"],
 )
 def _unpaid_bills(args, ctx):
-    party = str((args or {}).get("party") or "").strip()
+    a = args or {}
+    party = str(a.get("party") or "").strip()
+    type_raw = str(a.get("type") or "").strip()
+    try:
+        limit = min(max(int(a.get("limit") or 50), 1), 200)
+    except (TypeError, ValueError):
+        limit = 50
     try:
         rows = _unpaid_rows_scoped(ctx)
         if party:
             rows = [r for r in rows if party in str(r.get("organ_name") or "")]
+        if type_raw in ("应收", "receivable", "销售"):
+            rows = [r for r in rows if str(r.get("sub_type") or "") in ("销售", "零售")]
+        elif type_raw in ("应付", "payable", "采购"):
+            rows = [r for r in rows if str(r.get("sub_type") or "") == "采购"]
         recv_rows = [r for r in rows if str(r.get("sub_type") or "") in ("销售", "零售")]
         pay_rows = [r for r in rows if str(r.get("sub_type") or "") == "采购"]
         recv_tot = round(sum(float(r.get("unpaid") or 0) for r in recv_rows), 2)
         pay_tot = round(sum(float(r.get("unpaid") or 0) for r in pay_rows), 2)
         tot = round(sum(float(r.get("unpaid") or 0) for r in rows), 2)
+        rows.sort(key=lambda r: float(r.get("unpaid") or 0), reverse=True)
+        shown = rows[:limit]
+        truncated = len(rows) > limit
+        note = (
+            f"共 {len(rows)} 张未结清欠款单，合计 {tot} 元"
+            f"（应收 {len(recv_rows)} 张 {recv_tot} 元，应付 {len(pay_rows)} 张 {pay_tot} 元）"
+            + (f"，已按欠款金额降序返回前 {len(shown)} 张。" if truncated else "，已按欠款金额降序排列。")
+        )
         return {
-            "count": len(rows),
+            "count": len(shown),
+            "total_count": len(rows),
+            "truncated": truncated,
             "total_unpaid": tot,
             "receivable_count": len(recv_rows),
             "receivable_total": recv_tot,
             "payable_count": len(pay_rows),
             "payable_total": pay_tot,
-            "rows": rows[:30],
-        }, f"共 {len(rows)} 张未结清欠款单，合计 {tot} 元（应收 {len(recv_rows)} 张 {recv_tot} 元，应付 {len(pay_rows)} 张 {pay_tot} 元）。"
+            "rows": shown,
+        }, note
     except Exception as e:
         return {"error": f"欠款明细查询失败：{str(e)[:120]}"}, None
 
@@ -199,10 +261,13 @@ def _unpaid_bills(args, ctx):
             "amount": {"type": "number", "description": "金额（正数）"},
             "target_bill_no": {"type": "string", "description": "核销关联的出入库单号，可空"},
             "source_number": {"type": "string", "description": "核销源单号（与 target_bill_no 等价），校验不超过未结金额"},
+            "to_account": {"type": "string", "description": "转账/收预付款的转入账户名称（与 to_account_id 二选一）"},
             "to_account_id": {"type": "integer", "description": "转账/收预付款的转入账户ID"},
             "in_out_item_id": {"type": "integer", "description": "收支项目ID（与 in_out_item 二选一）"},
             "in_out_item": {"type": "string", "description": "收支项目名称，如 水电费/快递费/房租收入"},
             "discount_money": {"type": "number", "description": "优惠金额，可空"},
+            "oper_time": {"type": "string", "description": "业务日期YYYY-MM-DD"},
+            "replace_slot": {"type": "integer", "description": "原地替换槽位号"},
             "remark": {"type": "string"},
             "rows": {"type": "array", "description": "多行财务明细，可选"},
         },
@@ -214,9 +279,23 @@ def _unpaid_bills(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_finance(args, ctx):
-    from ..actions import finance as finact
-    action = finact.resolve_finance_create(args or {}, ctx.erp)
-    return draft_result(action, ctx, "财务草稿")
+    from .. import actions as actmod
+    p = dict(args or {})
+    if p.get("oper_time") and not p.get("bill_time"):
+        p["bill_time"] = p["oper_time"]
+    action = actmod.resolve_action("finance.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    res = draft_result(action, ctx, "财务草稿")
+    if p.get("replace_slot") is not None and isinstance(res, tuple) and len(res) == 3 and isinstance(res[2], dict):
+        try:
+            slot = int(p["replace_slot"])
+            res[2]["replace_slot"] = slot
+            if isinstance(res[2].get("action_draft"), dict):
+                res[2]["action_draft"]["replace_slot"] = slot
+                if isinstance(res[2]["action_draft"].get("payload"), dict):
+                    res[2]["action_draft"]["payload"]["replace_slot"] = slot
+        except (TypeError, ValueError):
+            pass
+    return res
 
 
 @register_tool(
@@ -228,6 +307,8 @@ def _draft_finance(args, ctx):
             "number": {"type": "string", "description": "财务单编号，如 SK001（也可用 bill_no）"},
             "bill_no": {"type": "string", "description": "财务单编号别名，与 number 等价"},
             "changes": {"type": "object", "description": "要修改的表头字段，如 remark"},
+            "header_ops": {"type": "array", "description": "结构化表头变更，可选"},
+            "item_ops": {"type": "array", "description": "结构化行级变更（绑定 account_item.id），可选"},
             "reason": {"type": "string", "description": "修改原因（必填，WP-1 已升为 HARD_REQUIRED）"},
         },
         "required": ["number", "changes", "reason"],
@@ -238,7 +319,7 @@ def _draft_finance(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_finance_update(args, ctx):
-    from ..actions import finance as finact
-    action = finact.resolve_finance_update(args or {}, ctx.erp)
+    from .. import actions as actmod
+    action = actmod.resolve_action("finance.update", args or {}, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "财务改单草稿", obs_extra={"diff": action.get("diff") or []})
 

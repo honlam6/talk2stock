@@ -150,7 +150,8 @@ def _draft_action_ret(action, ctx, desc_word):
     args_schema={
         "type": "object",
         "properties": {
-            "biz": {"type": "string", "description": "purchase_apply（请购单）或 purchase_order（采购订单）"},
+            "biz": {"type": "string", "enum": ["purchase_apply", "purchase_order"],
+                    "description": "purchase_apply（请购单）或 purchase_order（采购订单）"},
             "party": {"type": "string", "description": "供应商名称（采购订单必填，请购单可空）"},
             "depot": {"type": "string", "description": "仓库名，可空"},
             "deposit": {"type": "number", "description": "订金金额，可空"},
@@ -179,12 +180,12 @@ def _draft_action_ret(action, ctx, desc_word):
     terminal_on_draft=True,
 )
 def _draft_purchase_order(args, ctx):
-    from ..actions import bill as billact
+    from .. import actions as actmod
     p = dict(args or {})
     if p.get("biz") not in ("purchase_apply", "purchase_order"):
         p["biz"] = "purchase_order" if p.get("party") else "purchase_apply"
-    action = billact.resolve_bill_create(p, ctx.erp)
-    return _draft_action_ret(action, ctx, action["title"])
+    action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    return _draft_action_ret(action, ctx, action.get("title") or "采购订单")
 
 
 def _order_fulfilled_qty_map(order_number, down_sub, erp):
@@ -251,7 +252,7 @@ def _order_fulfilled_qty_map(order_number, down_sub, erp):
     terminal_on_draft=True,
 )
 def _draft_order_to_bill(args, ctx):
-    from ..actions import bill as billact
+    from .. import actions as actmod
     a = args or {}
     order_no = str(a.get("order_number") or "").strip()
     if not order_no:
@@ -383,7 +384,7 @@ def _draft_order_to_bill(args, ctx):
         "remark": str(a.get("remark") or f"由订单 {order_no} 转单生成"),
         "items": final_items,
     }
-    action = billact.resolve_bill_create(payload, erp)
-    return _draft_action_ret(action, ctx, f"订单转{action['title']}")
+    action = actmod.resolve_action("bill.create", payload, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    return _draft_action_ret(action, ctx, f"订单转{action.get('title') or '单据'}")
 
 

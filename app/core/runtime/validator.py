@@ -113,7 +113,12 @@ def _validate_value(val, sch, path, errs, coerce=True, strict=False):
         req = sch.get("required") or []
         req_set = set(req)
         cleaned_obj = copy.deepcopy(val)
-        if strict:
+        has_props = bool(props)
+        allow_extra = (
+            sch.get("additionalProperties") is True
+            or (not has_props and sch.get("additionalProperties") is not False)
+        )
+        if strict and not allow_extra:
             unknown = sorted(k for k in cleaned_obj if k not in props)
             if unknown:
                 errs.append(f"{path} 含未声明参数：{', '.join(unknown)}"

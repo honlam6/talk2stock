@@ -104,12 +104,12 @@ class TestWpCCoverage(unittest.TestCase):
         sp = toolsmod.REGISTRY.get("draft_stocktake")
         self.assertIsNotNone(sp)
         with mock.patch.object(cfgmod, "omni_config", lambda cfg=None: self.omni_cfg):
-            # 缺少仓库报错
+            # 缺少仓库返回结构化澄清（不偷猜仓库）
             bad_d = sp.handler({"depot": "", "items": [{"name": "可乐", "actual_qty": 70}]}, self.tctx)
-            self.assertIn("error", bad_d[0])
-            # 缺少实盘数量报错
+            self.assertTrue(bad_d[0].get("needs_clarification") or "error" in bad_d[0], bad_d[0])
+            # 缺少实盘数量报错或返回结构化澄清
             bad_q = sp.handler({"depot": "总仓", "items": [{"name": "可乐"}]}, self.tctx)
-            self.assertIn("error", bad_q[0])
+            self.assertTrue(bad_q[0].get("needs_clarification") or "error" in bad_q[0], bad_q[0])
             # 正常盘点（账面 72，实盘 70 -> 盘亏 -2，且带两段式复盘提示）
             obs, note, extra = sp.handler({"depot": "总仓", "items": [{"name": "可乐", "actual_qty": 70, "unit": "瓶"}]}, self.tctx)
             self.assertTrue(obs["drafted"])

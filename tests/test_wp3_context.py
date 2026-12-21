@@ -295,8 +295,8 @@ class TestJsonLoopAppendOnly(unittest.TestCase):
         self.assertTrue(out["ok"])
         self.assertEqual(snapshots[0][0]["role"], "system")
         self.assertEqual(snapshots[0][1]["role"], "user")
-        # v8 起 JSON 循环与 native 共用同一份系统提示（core.prompts.V8_JSON_SYSTEM）
-        self.assertIn("铁律", snapshots[0][0]["content"])
+        # v9 JSON 循环与 native 共用同一份系统提示（core.prompts.V8_JSON_SYSTEM）
+        self.assertIn("硬边界", snapshots[0][0]["content"])
         self.assertIn("# 工具目录", snapshots[0][1]["content"])
         self.assertEqual(snapshots[0][0]["content"], agentmod._STATIC_LOOP_SYSTEM)
         for i in range(1, len(snapshots)):

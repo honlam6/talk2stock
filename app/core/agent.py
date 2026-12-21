@@ -296,7 +296,7 @@ def _collect_derived_numbers(obj, allow, depth=0):
 
 
 def _today_numbers():
-    """系统上下文事实：今天的年/月/日（回答里引用「今天 2026-12-16」不是编造）。"""
+    """系统上下文事实：今天的年/月/日与年月组合（回答里引用「今天 2026-12-16」不是编造）。"""
     import time as _t
     d = _t.strftime("%Y-%m-%d")
     out = set()
@@ -305,17 +305,169 @@ def _today_numbers():
             out.add(round(float(part), 2))
         except ValueError:
             pass
+    for n in _numbers_in(d) | _numbers_in(d[:7]):
+        out.add(round(float(n), 2))
     return out
+
+
+def _action_context_numbers(active_actions):
+    """从当前活跃草稿槽位中提取已存在数字（数量/单价/合计/槽位号等），避免零观察复述误判为编造。"""
+    out = set()
+    if not active_actions:
+        return out
+    _SKIP_KEYS = {"confirm_token", "before_hash", "semantic_key", "id", "token"}
+
+    def _walk(obj, depth=0):
+        if depth > 6 or obj is None:
+            return
+        if isinstance(obj, bool):
+            return
+        if isinstance(obj, (int, float)):
+            _add_display_variants(out, float(obj))
+        elif isinstance(obj, str):
+            for n in _numbers_in(obj):
+                _add_display_variants(out, n)
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k) in _SKIP_KEYS or "token" in str(k).lower():
+                    continue
+                _walk(v, depth + 1)
+        elif isinstance(obj, list):
+            for item in obj[:40]:
+                _walk(item, depth + 1)
+
+    for idx, slot in enumerate(active_actions or []):
+        if hasattr(slot, "to_dict"):
+            slot = slot.to_dict()
+        if not isinstance(slot, dict):
+            continue
+        si = slot.get("slot_index")
+        if isinstance(si, int) and not isinstance(si, bool):
+            out.add(round(float(si), 2))
+        else:
+            out.add(round(float(idx), 2))
+        draft = slot.get("action_draft") if isinstance(slot.get("action_draft"), dict) else {}
+        if draft:
+            _walk(draft.get("payload"))
+            for k in ("amount", "total", "title", "summary"):
+                if draft.get(k) not in (None, ""):
+                    _walk(draft.get(k))
+    return out
+
+
+def _format_failed_note(data, tmeta=None):
+    """失败步骤统一生成可读 note（截断至 160 字），避免 trace 与步骤摘要为空。"""
+    msg = ""
+    if isinstance(data, dict):
+        msg = str(data.get("error") or data.get("message") or "").strip()
+        if not msg:
+            errs = data.get("validation_errors") or data.get("errors")
+            if isinstance(errs, list) and errs:
+                msg = "; ".join(str(x) for x in errs if x)
+    if not msg and isinstance(tmeta, dict):
+        verrs = tmeta.get("validation_errors") or []
+        if isinstance(verrs, list) and verrs:
+            msg = "; ".join(str(x) for x in verrs if x)
+        elif tmeta.get("error_code"):
+            msg = str(tmeta.get("error_code"))
+    if not msg and isinstance(data, str):
+        msg = data.strip()
+    msg = re.sub(r"\s+", " ", msg).strip()
+    return msg[:160] if msg else ""
+
+
+def _history_context_numbers(history, max_turns=4):
+    """从最近 max_turns 轮的助手回复中提取已核实数字（供追问/复述时不误判为编造）。"""
+    out = set()
+    if not history:
+        return out
+    seen_asst = 0
+    for m in reversed(list(history)[-(max_turns * 2):]):
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("role") or "") != "assistant":
+            continue
+        content = str(m.get("content") or "")
+        if content:
+            out |= _numbers_in(content)
+        seen_asst += 1
+        if seen_asst >= max_turns:
+            break
+    return out
+
+
+def _collect_top_scalars(obj, out, depth=0, cap=24):
+    """收集观察中的关键数值标量与列汇总值，用于跨观察 1 步/2 步确定性加减推导。"""
+    if depth > 4 or obj is None or len(out) >= cap:
+        return
+    if isinstance(obj, dict):
+        failed_step = bool(obj.get("__failed_step__"))
+        for k, v in obj.items():
+            if len(out) >= cap:
+                return
+            if k in _NON_FACT_KEYS and not (failed_step and k in ("error", "message")):
+                continue
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                fv = float(v)
+                if fv not in out:
+                    out.append(fv)
+            elif isinstance(v, dict):
+                _collect_top_scalars(v, out, depth + 1, cap=cap)
+            elif isinstance(v, list):
+                _collect_top_scalars(v, out, depth + 1, cap=cap)
+    elif isinstance(obj, list):
+        col_sums = {}
+        col_counts = {}
+        for item in obj[:200]:
+            if isinstance(item, dict):
+                for k, v in item.items():
+                    if k in _NON_FACT_KEYS:
+                        continue
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        col_sums[k] = col_sums.get(k, 0.0) + float(v)
+                        col_counts[k] = col_counts.get(k, 0) + 1
+        for k, total in list(col_sums.items())[:8]:
+            if len(out) >= cap:
+                return
+            if col_counts.get(k, 0) >= 2 and total not in out:
+                out.append(total)
 
 
 def _allow_numbers(observations, context_numbers=None):
     allow = set(_today_numbers())
     for n in (context_numbers or ()):
         _add_display_variants(allow, n)
+    top_nums = []
     for obs in observations or []:
         if obs is None:
             continue
         _collect_derived_numbers(obs, allow)
+        _collect_top_scalars(obs, top_nums, cap=24)
+    # 跨观察 1 步加减（如 obs1=1443 与 obs2=30 推导 1413；590 + 15 = 605）
+    n_top = len(top_nums)
+    for i in range(n_top):
+        a = top_nums[i]
+        for j in range(i + 1, n_top):
+            b = top_nums[j]
+            _add_display_variants(allow, a + b)
+            _add_display_variants(allow, a - b)
+    # 2 步加减组合（三项合计/净额，如 in1 + in2 - out），限定前 10 项防止组合爆炸
+    core_nums = top_nums[:10]
+    n_core = len(core_nums)
+    for i in range(n_core):
+        a = core_nums[i]
+        for j in range(i + 1, n_core):
+            b = core_nums[j]
+            ab_sum = a + b
+            ab_diff = a - b
+            ba_diff = b - a
+            for k in range(j + 1, n_core):
+                c = core_nums[k]
+                _add_display_variants(allow, ab_sum + c)
+                _add_display_variants(allow, ab_sum - c)
+                _add_display_variants(allow, ab_diff + c)
+                _add_display_variants(allow, ab_diff - c)
+                _add_display_variants(allow, ba_diff - c)
     return allow
 
 
@@ -758,7 +910,15 @@ def _compact_context_block(goal, context_block, erp, history, active_actions, cf
     # 只用调用方显式传入的 erp：agent 绝不自行新建/复用 ERP 连接（离线零网络、
     # 也避免把别的请求的单例客户端误当成当前会话的数据源）。未传时退化为
     # 「日期 + 默认设置」的最小上下文，主数据由 master_search/stock_query 等工具按需取。
-    ctx = ctxmod.build_compact_context(erp, goal, None, active_actions, perm_ctx=perm_ctx)
+    recent_parts = []
+    for m in (history or [])[-4:]:
+        if isinstance(m, dict) and m.get("content"):
+            recent_parts.append(str(m.get("content"))[:200])
+    recent_text = " ".join(recent_parts)
+    ctx = ctxmod.build_compact_context(
+        erp, goal, None, active_actions, perm_ctx=perm_ctx, recent_text=recent_text,
+        bill_history=history,
+    )
     # 保留 context_block 里的附件/图片说明（精简上下文只重建日期/主数据/会话，不能丢附件目录）
     extra = _extract_attachment_context(context_block)
     if extra:
@@ -794,30 +954,181 @@ def _is_clarification_obj(obj):
         return isinstance(obj, dict) and str(obj.get("status") or "") == "needs_clarification"
 
 
-def _is_draft_terminal(tool, ok, data, extra, clar):
-    """terminal_on_draft 写工具成功产出草稿且无澄清时，直接终结循环（省去冗余总结 LLM 调用）。"""
-    if not (ok and tool.get("terminal_on_draft") and clar is None):
-        return False
-    if isinstance(data, dict) and data.get("clarify"):
-        return False
-    if not isinstance(extra, dict):
-        return False
-    if isinstance(extra.get("action_draft"), dict):
-        return True
-    if isinstance(extra.get("bills"), list) and extra.get("bills") and not extra.get("clarify"):
-        return True
+def _is_draft_terminal(tool, ok, data, extra, clar, goal=None):
+    """v9：移除正则多单判断与草稿截断，始终交由模型在全部草稿完成后统一汇总。"""
     return False
 
 
-def _clarification_of(data, extra):
-    """从工具返回里取出澄清对象：data 本身 / extra.clarification / extra.action_draft。"""
-    if _is_clarification_obj(data):
-        return data
+_SYNTH_ASK_USER_HINT = (
+    "交互选择卡片已附在下方。请立刻用简洁专业的中文给出最终回答："
+    "先完整汇报你本轮已经查到的所有真实业务数据与结论（如有草稿也一并总结），"
+    "再用一句话引导用户点击下方选项继续，不要编造未选择的字段。"
+)
+_SYNTH_NO_TOOL_HINT = (
+    "不要再调用任何工具。请基于本轮已经获取的全部真实观察结果，"
+    "用简洁清晰的中文商业汇报格式直接回答用户；若仍有未查到或结果被截断的部分，如实说明并给出具体建议。"
+)
+_TOOL_LABELS = {
+    "erp_stock": "库存查询",
+    "erp_bill": "单据查询",
+    "erp_bills": "单据查询",
+    "erp_finance": "财务查询",
+    "erp_master": "主数据查询",
+    "erp_report": "经营报表",
+    "erp_sql": "统计分析",
+    "erp_system": "系统信息",
+    "draft_bill": "起草单据",
+    "draft_finance": "起草财务单",
+    "draft_master": "起草主数据",
+    "draft_workflow": "起草流转单",
+    "ask_user": "待确认选择",
+    "memory": "持久记忆",
+    "session_search": "历史会话检索",
+}
+
+
+def _build_evidence(steps):
+    """从已执行工具步骤生成结构化来源证明列表（provenance）。"""
+    ev = []
+    seen = set()
+    for st in steps or []:
+        if not isinstance(st, dict):
+            continue
+        tool = str(st.get("tool") or "").strip()
+        if not tool or st.get("reused") or st.get("deduped") or st.get("internal"):
+            continue
+        if tool in ("load_tools", ESCALATE_TOOL_NAME):
+            continue
+        summary = str(st.get("note") or "").strip()
+        if not summary:
+            obs = st.get("observation")
+            if isinstance(obs, dict):
+                if obs.get("error"):
+                    summary = str(obs.get("error"))[:120]
+                elif obs.get("count") is not None:
+                    summary = "返回 %s 条记录" % obs.get("count")
+                elif obs.get("hint"):
+                    summary = str(obs.get("hint"))[:120]
+        summary = summary[:160]
+        ok = bool(st.get("ok"))
+        key = (tool, summary, ok)
+        if key in seen:
+            continue
+        seen.add(key)
+        ev.append({
+            "tool": tool,
+            "label": _TOOL_LABELS.get(tool, tool),
+            "summary": summary,
+            "ok": ok,
+        })
+    return ev
+
+
+def _call_chat_with_tools(*args, on_delta=None, tool_choice=None, **kwargs):
+    """兼容调用 llmmod._chat_with_tools（透传 on_delta / tool_choice，容忍老 mock 签名）。"""
+    if on_delta is not None:
+        kwargs["on_delta"] = on_delta
+    if tool_choice is not None:
+        kwargs["tool_choice"] = tool_choice
+    try:
+        return llmmod._chat_with_tools(*args, **kwargs)
+    except TypeError as e:
+        msg = str(e)
+        if "on_delta" in msg or "tool_choice" in msg:
+            kwargs.pop("on_delta", None)
+            kwargs.pop("tool_choice", None)
+            return llmmod._chat_with_tools(*args, **kwargs)
+        raise
+
+
+def _call_chat(*args, on_delta=None, **kwargs):
+    """兼容调用 llmmod._chat（透传 on_delta，容忍老 mock 签名）。"""
+    if on_delta is not None:
+        kwargs["on_delta"] = on_delta
+    try:
+        return llmmod._chat(*args, **kwargs)
+    except TypeError as e:
+        if "on_delta" in str(e):
+            kwargs.pop("on_delta", None)
+            return llmmod._chat(*args, **kwargs)
+        raise
+
+
+def _clar_dedup_key(c):
+    try:
+        return json.dumps(c, ensure_ascii=False, sort_keys=True, default=str)
+    except Exception:
+        return repr(c)
+
+
+def _append_unique_clar(target, c):
+    if not isinstance(c, dict):
+        return False
+    ck = _clar_dedup_key(c)
+    for ex in target:
+        if _clar_dedup_key(ex) == ck:
+            return False
+    target.append(c)
+    return True
+
+
+def _ask_user_clarification(name, ok, data, extra, clar):
+    """识别结构化澄清工具 ask_user 成功返回，触发无工具合成收尾并透传全部选项。"""
+    if not ok:
+        return None
     if isinstance(extra, dict):
+        ex_list = extra.get("clarifications")
+        if isinstance(ex_list, list):
+            for item in ex_list:
+                if isinstance(item, dict) and (name == "ask_user" or str(item.get("source") or "") == "ask_user"):
+                    return item
+        ex_c = extra.get("clarification") if isinstance(extra.get("clarification"), dict) else None
+        if ex_c and (name == "ask_user" or str(ex_c.get("source") or "") == "ask_user"):
+            return ex_c
+    if isinstance(data, dict) and str(data.get("status") or "") == "needs_clarification" and name == "ask_user":
+        inner = data.get("clarification")
+        return inner if isinstance(inner, dict) else data
+    if isinstance(clar, dict) and (name == "ask_user" or str(clar.get("source") or "") == "ask_user"):
+        return clar
+    return None
+
+
+def _clarifications_of(data, extra):
+    """从工具返回里提取全部澄清对象（支持 extra.clarifications 多题数组 + 去重）。"""
+    out = []
+    if isinstance(extra, dict):
+        ex_list = extra.get("clarifications")
+        if isinstance(ex_list, list):
+            for item in ex_list:
+                if isinstance(item, dict) and (
+                    str(item.get("source") or "") == "ask_user"
+                    or _is_clarification_obj(item)
+                    or item.get("question")
+                ):
+                    _append_unique_clar(out, item)
+        ec = extra.get("clarification")
+        if isinstance(ec, dict) and (
+            str(ec.get("source") or "") == "ask_user"
+            or _is_clarification_obj(ec)
+            or ec.get("question")
+        ):
+            _append_unique_clar(out, ec)
+    if not out and _is_clarification_obj(data):
+        if isinstance(data, dict) and isinstance(data.get("clarification"), dict) and str(data["clarification"].get("source") or "") == "ask_user":
+            _append_unique_clar(out, data["clarification"])
+        else:
+            _append_unique_clar(out, data)
+    if not out and isinstance(extra, dict):
         for key in ("clarification", "action_draft"):
             if _is_clarification_obj(extra.get(key)):
-                return extra.get(key)
-    return None
+                _append_unique_clar(out, extra.get(key))
+    return out
+
+
+def _clarification_of(data, extra):
+    """从工具返回里取出首个澄清对象（兼容单题调用方）。"""
+    items = _clarifications_of(data, extra)
+    return items[0] if items else None
 
 
 def _semantic_key_of(data, extra):
@@ -1268,8 +1579,13 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     draft_cache = state.draft_cache  # R4③：同子步 semantic_key → 首次草稿
     deduped_count = state.deduped_count
     clarifications = state.clarifications  # R4②：ClarificationRequest 透传
+    zero_obs_nudged = False
+    dead_loop_hits = 0
+    force_final_synthesis = False
+    synth_hint = _SYNTH_NO_TOOL_HINT
     circuit_scope = _circuit_scope(prof, perm_ctx)
     llm_deadline = _thenv_deadline(guard_budget)
+    ctx_nums = _today_numbers() | _history_context_numbers(history) | _action_context_numbers(active_actions)
 
     ledger = current_usage_ledger()
 
@@ -1450,76 +1766,39 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         final = act.get("final")
         if final:
             final_text = str(final).strip()
-            z_ok, z_missing = check_zero_obs_fabrication(
-                final_text, steps, observations, goal, _numbers_in, _answer_numbers_in,
-                context_numbers=_today_numbers(),
-            )
-            if not z_ok and i >= max_steps:
-                # 最后一轮仍编造：绝不返回编造数字，直接确定性兜底
-                answer = _fallback_answer(notes, steps)
-                _add_step(steps, {"step": len(steps) + 1, "tool": None,
-                                  "fallback": True, "final": answer,
-                                  "correction": "zero_obs_fabrication"})
-                return _finish_run(goal, answer, steps, tokens, started,
-                                   observations, notes, prof, forced=True, llm_calls=llm_calls)
-            if not z_ok:
-                obs = {"error": "未调用工具却输出业务数字，已拦截",
-                       "ungrounded_numbers": z_missing,
-                       "correction": "请先调用工具查证事实，再依据工具返回作答，禁止凭记忆编数字"}
-                rec = {"step": i, "thought": thought, "tool": None,
-                       "final": final_text, "ok": False, "observation": obs,
-                       "correction": "zero_obs_fabrication"}
-                _add_step(steps, rec)
-                _emit_step(on_event, rec)
-                line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
-                history_lines.append(line)
-                _append_turn(act, line)
-                continue
-            # 先校验再收尾：未接地答案不是必然降级，而是给模型一次根据
-            # 工具观察修正自己的机会（即便已在最后一轮也给 1 次专用纠错，防直接落粗暴兜底）。
-            g_pool = _grounding_pool(observations, steps)
-            if not numeric_grounded(final_text, g_pool, goal=goal):
-                missing = sorted(_answer_numbers_in(final_text) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
-                obs = {"error": "最终回答含观察之外的数据，已拦截",
-                       "ungrounded_numbers": missing,
-                       "correction": "请核对并修正不在工具观察中的数字，仅引用观察数据或直接可推导的计数/差值/汇总，保持完整清晰的中文回答",
-                       "ungrounded_answer": final_text[:500]}
-                rec = {"step": i, "thought": thought, "tool": None,
-                       "final": final_text, "ok": False, "observation": obs,
-                       "correction": "grounding"}
-                _add_step(steps, rec)
-                _emit_step(on_event, rec)
-                line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
-                history_lines.append(line)
-                _append_turn(act, line)
-                if i < max_steps:
-                    grounding_retries += 1
+            if not observations:
+                z_ok, z_missing = check_zero_obs_fabrication(
+                    final_text, steps, observations, goal, _numbers_in, _answer_numbers_in,
+                    context_numbers=ctx_nums,
+                )
+                if not z_ok and not zero_obs_nudged and i < max_steps:
+                    zero_obs_nudged = True
+                    obs = {"error": "未调用工具却输出业务数字，已拦截",
+                           "ungrounded_numbers": z_missing,
+                           "correction": "请先调用对应 ERP 工具查询真实数据后再回答，禁止凭记忆编数字"}
+                    rec = {"step": i, "thought": thought, "tool": None,
+                           "final": final_text, "ok": False, "observation": obs,
+                           "correction": "zero_obs_fabrication"}
+                    _add_step(steps, rec)
+                    _emit_step(on_event, rec)
+                    line = _hist(i, thought, "response_review", {}, obs, ingest_fn)
+                    history_lines.append(line)
+                    _append_turn(act, line)
                     continue
-                if max_steps >= 3 and grounding_retries < 1 and not _budget_exhausted():
-                    grounding_retries += 1
-                    try:
-                        fix_act = decide(
-                            "\n\n# 数字核对提示：上条回答中数字 %s 不在工具观察中。"
-                            '请修正这些数字并只输出最终回答：{"thought":"修正数字","final":"..."}' % missing
-                        )
-                        fix_final = str((fix_act or {}).get("final") or "").strip()
-                        if fix_final and numeric_grounded(fix_final, g_pool, goal=goal):
-                            _add_step(steps, {"step": len(steps) + 1, "thought": str((fix_act or {}).get("thought") or "")[:200],
-                                              "tool": None, "final": fix_final, "ok": True})
-                            return _finish_run(goal, fix_final, steps, tokens, started,
-                                               observations, notes, prof, llm_calls=llm_calls)
-                    except Exception:
-                        pass
-                # 纠错仍不可信：落确定性模板。
-                answer = _fallback_answer(notes, steps)
-                _add_step(steps, {"step": len(steps) + 1, "tool": None,
-                              "fallback": True, "final": answer})
-                return _finish_run(goal, answer, steps, tokens, started,
-                               observations, notes, prof, forced=True, llm_calls=llm_calls)
+                if not z_ok:
+                    answer = _fallback_answer(notes, steps)
+                    _add_step(steps, {"step": len(steps) + 1, "tool": None,
+                                      "fallback": True, "final": answer,
+                                      "correction": "zero_obs_fabrication"})
+                    return _finish_run(goal, answer, steps, tokens, started,
+                                       observations, notes, prof, forced=True, llm_calls=llm_calls,
+                                       context_numbers=ctx_nums)
+            # v9：有工具观察支撑时绝不用正则数字池拦截或回退模型答案
             _add_step(steps, {"step": i, "thought": thought, "tool": None,
-                          "final": final_text, "ok": True})
+                              "final": final_text, "ok": True})
             return _finish_run(goal, final_text, steps, tokens, started,
-                           observations, notes, prof, llm_calls=llm_calls)
+                               observations, notes, prof, llm_calls=llm_calls,
+                               context_numbers=ctx_nums)
 
         name = str(act.get("tool") or "").strip()
         args, arg_err = _coerce_action_args(act.get("args"))
@@ -1606,24 +1885,39 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 notes.append(str(note))
             if sk:
                 draft_cache[sk] = (data, note, extra, ok, obs_index)
-        clar = _clarification_of(data, extra)
-        if clar is not None:
-            clarifications.append(clar)
+        clar_list = _clarifications_of(data, extra)
+        clar = clar_list[0] if clar_list else None
+        for _cl in clar_list:
+            _append_unique_clar(clarifications, _cl)
+        _emitted_clar_extra = (
+            isinstance(extra, dict) and not deduped and not is_loop
+            and (
+                (isinstance(extra.get("clarifications"), list) and bool(extra.get("clarifications")))
+                or isinstance(extra.get("clarification"), dict)
+            )
+        )
         if isinstance(extra, dict) and not deduped and not is_loop:
             _emit_extra(on_event, name, extra)
-        if clar is not None and not is_loop:
-            _emit(on_event, {"type": "clarification", "tool": name, "payload": clar})
+        if clar_list and not is_loop and not _emitted_clar_extra:
+            for _cl in clar_list:
+                _emit(on_event, {"type": "clarification", "tool": name, "payload": {"clarification": _cl}})
 
         rec = {"step": i, "thought": thought, "tool": name, "args": args,
                "ok": ok, "latency_ms": lat, "observation": data}
+        if tool.get("internal"):
+            rec["internal"] = True
         if is_loop:
             rec["reused"] = True
             rec["loop_detected"] = True
+            dead_loop_hits += 1
         if deduped:
             rec["deduped"] = True
         if clar is not None:
             rec["clarification"] = clar
-        _add_step(steps, rec, note=None if is_loop else note, obs_index=obs_index)
+        eff_note = None if is_loop else note
+        if not ok and not is_loop and not eff_note:
+            eff_note = _format_failed_note(data, tmeta)
+        _add_step(steps, rec, note=eff_note, obs_index=obs_index)
         _emit_step(on_event, rec)
         if is_cancelled():
             return _cancelled_failure()
@@ -1634,46 +1928,81 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             line += " 【重复草稿，已复用首次草稿，请直接给出结论】"
         history_lines.append(line)
         _append_turn(act, line)
-        # 终结型工具（submit_verdict / submit_diagnosis 等）：成功提交结构化结论后
-        # 立即结束循环，不再多浪费一轮 LLM 调用（或触发无意义的预算耗尽 forced_final）
-        if ok and (tool.get("terminal") or _is_draft_terminal(tool, ok, data, extra, clar)):
+        # v9：ask_user 不再提前短路丢弃已查数据，改为触发无工具最终合成（保留所有已获取事实 + 引导点击选项）
+        ask_clar = _ask_user_clarification(name, ok, data, extra, clar)
+        if ask_clar is not None:
+            force_final_synthesis = True
+            synth_hint = _SYNTH_ASK_USER_HINT
+            break
+        if ok and tool.get("terminal"):
             return _finish_run(goal, str(note or "草稿已生成，请核对确认。"), steps, tokens, started,
-                           observations, notes, prof, terminal=True, llm_calls=llm_calls)
+                               observations, notes, prof, terminal=True, llm_calls=llm_calls,
+                               context_numbers=ctx_nums)
+        if dead_loop_hits >= 2:
+            force_final_synthesis = True
+            synth_hint = _SYNTH_NO_TOOL_HINT
+            break
         if wall_out or loop_detector.loop_breaks >= 4:
             if wall_out:
                 budget_out = True
             break
 
-    # ---- 预算耗尽（步数 / token）：若预算仍允许则给一次只准作答的收尾机会 ----
-    if not _budget_exhausted():
+    # ---- 无工具最终合成（ask_user / 死循环保护 / 步数耗尽），实时流式推送 delta ----
+    if not is_cancelled() and (force_final_synthesis or not _budget_exhausted()):
         try:
-            tail = ("\n\n# 预算已用完（%d 步 / token %d）。不许再调用工具，"
-                    "只能输出：{{\"thought\":\"...\",\"final\":\"基于以上观察的回答\"}}"
-                    % (max_steps, tokens["prompt"] + tokens["completion"]))
-            act = decide(tail)
-            final = act.get("final")
-            if final:
-                final_text = str(final).strip()
-                g_pool = _grounding_pool(observations, steps)
-                if numeric_grounded(final_text, g_pool, goal=goal):
-                    _add_step(steps, {"step": len(steps) + 1,
-                                      "thought": str(act.get("thought") or "")[:200],
-                                      "tool": None, "forced_final": True, "final": final_text})
-                    return _finish_run(goal, final_text, steps, tokens, started,
-                                       observations, notes, prof, llm_calls=llm_calls)
-                # 强制收尾的答案同样必须接地，否则落确定性模板
-                _add_step(steps, {"step": len(steps) + 1, "tool": None,
-                                  "forced_final": True, "final": final_text,
-                                  "ok": False, "correction": "grounding"})
+            u = {}
+            llm_calls += 1
+            if append_only:
+                messages.append({"role": "user", "content": synth_hint})
+                synth_msgs = messages
+            else:
+                synth_msgs = [
+                    {"role": "system", "content": V8_NATIVE_SYSTEM},
+                    {"role": "user", "content": (
+                        "\n".join(history_lines) + "\n\n# 用户需求\n" + str(goal) + "\n\n" + synth_hint
+                    ).strip()},
+                ]
+            last_call_msgs = synth_msgs
+            delta_cb = (lambda ch: _emit(on_event, {"type": "delta", "text": ch})) if on_event else None
+            synth_text = _call_chat(
+                prof, synth_msgs, force_json=False, purpose="agent", collect=u,
+                reasoning_effort=eff_reasoning, decision_max_tokens=decision_max_tokens,
+                deadline_at=llm_deadline, on_delta=delta_cb,
+            )
+            if u.get("ttfb_ms") is not None:
+                ttfb_list.append(int(u["ttfb_ms"]))
+            _account_usage(u, ledger, token_budget, tokens, purpose="agent")
+            synth_text = str(synth_text or "").strip()
+            # 防止 JSON 循环无工具合成时模型仍输出 {"thought":...,"tool":...} 泄露原始 JSON 给用户
+            if synth_text.startswith("{"):
+                try:
+                    parsed_synth = llmmod._extract_json(synth_text)
+                except Exception:
+                    parsed_synth = None
+                if isinstance(parsed_synth, dict):
+                    if isinstance(parsed_synth.get("final"), str) and parsed_synth["final"].strip():
+                        synth_text = parsed_synth["final"].strip()
+                    elif parsed_synth.get("tool"):
+                        synth_text = ""
+            if synth_text:
+                _add_step(steps, {"step": len(steps) + 1, "thought": "无工具合成最终答复",
+                                  "tool": None, "forced_final": True, "final": synth_text, "ok": True})
+                res_s = _finish_run(goal, synth_text, steps, tokens, started,
+                                    observations, notes, prof, forced=False, llm_calls=llm_calls,
+                                    context_numbers=ctx_nums)
+                res_s.setdefault("meta", {})["synthesized"] = True
+                return res_s
         except _EmptyResponseError:
-            return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
-                                  llm_calls=llm_calls, empty_retries=empty_retries,
-                                  protocol="json_loop")
+            if not force_final_synthesis:
+                return _empty_failure(goal, steps, tokens, started, observations, notes, prof,
+                                      llm_calls=llm_calls, empty_retries=empty_retries,
+                                      protocol="json_loop")
         except llmmod.LLMFastFailError as e:
-            return _runtime_failure(
-                getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
-                started, observations, prof, llm_calls=llm_calls,
-                empty_retries=empty_retries, protocol="json_loop")
+            if not force_final_synthesis:
+                return _runtime_failure(
+                    getattr(e, "error_code", "LLM_UPSTREAM_ERROR"), str(e), steps, tokens,
+                    started, observations, prof, llm_calls=llm_calls,
+                    empty_retries=empty_retries, protocol="json_loop")
         except Exception:
             pass
 
@@ -1681,7 +2010,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     answer = _fallback_answer(notes, steps)
     _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
     return _finish_run(goal, answer, steps, tokens, started, observations, notes, prof,
-                   forced=True, llm_calls=llm_calls)
+                       forced=True, llm_calls=llm_calls)
 
 
 def _compact_event_observation(obs, max_chars=600):
@@ -1743,22 +2072,30 @@ def _emit(on_event, evt):
 
 
 def _finish(goal, final, steps, tokens, started, observations, notes, prof,
-            forced=False, terminal=False, llm_calls=0):
-    """数字接地校验 + 汇总。final 不可信时退回模板句拼接（保留原 final 供审计）。
+            forced=False, terminal=False, llm_calls=0, context_numbers=None):
+    """汇总结果并附加结构化来源证明 evidence。
 
-    没有任何观察（越界出口 / 只读拒绝等无工具 final）时跳过数字接地：
-    接地校验的职责是「答案数字可追溯到 ERP 数据」，零观察时无可追溯对象，
-    硬判反而误杀回绝语里复述的用户数字（v2 评测 d5 实测）。"""
-    g_pool = _grounding_pool(observations, steps)
-    grounded = numeric_grounded(final, g_pool, goal=goal)
-    answer = final
-    if not grounded and (notes or steps):
-        answer = _fallback_answer(notes, steps)
+    v9：当本轮存在工具观察（len(observations) > 0）或成功的工具步骤时，
+    不再用正则 numeric_grounded 拦截/回退最终回答，直接信任模型基于真实观察的表达并保留 evidence。
+    """
+    has_tool_backing = bool(observations) or any(
+        isinstance(s, dict) and s.get("tool") and s.get("ok") for s in (steps or [])
+    )
+    if has_tool_backing:
+        grounded = True
+        answer = final
+    else:
+        g_pool = _grounding_pool(observations, steps)
+        grounded = numeric_grounded(final, g_pool, goal=goal, context_numbers=context_numbers)
+        answer = final
+        if not grounded and (notes or steps):
+            answer = _fallback_answer(notes, steps)
     return {
         "ok": True,
         "answer": answer,
         "final_raw": final,
         "grounded": grounded,
+        "evidence": _build_evidence(steps),
         "steps": steps,
         "tokens": tokens,
         "observations": observations,
@@ -1776,9 +2113,33 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
 def _emit_extra(on_event, name, extra):
     if not isinstance(extra, dict):
         return
-    if "action_draft" in extra:
+    has_action_list = isinstance(extra.get("action_drafts"), list) and bool(extra.get("action_drafts"))
+    has_action = "action_draft" in extra
+    has_bills = "bills" in extra
+    has_clar_list = isinstance(extra.get("clarifications"), list) and bool(extra.get("clarifications"))
+    has_clar = "clarification" in extra and isinstance(extra.get("clarification"), dict)
+    has_discard = "discard_slots" in extra and isinstance(extra.get("discard_slots"), dict)
+    if has_discard:
+        _emit(on_event, {"type": "discard_slots", "tool": name, "payload": extra["discard_slots"]})
+    if has_action_list:
+        for p in extra["action_drafts"]:
+            if isinstance(p, dict):
+                _emit(on_event, {"type": "action_draft", "tool": name, "payload": p})
+    if has_action:
         _emit(on_event, {"type": "action_draft", "tool": name, "payload": extra})
-    if "bills" in extra or ("action_draft" not in extra):
+    if has_bills:
+        _emit(on_event, {"type": "draft", "tool": name, "payload": extra})
+    emitted_clars = []
+    if has_clar_list:
+        for c in extra["clarifications"]:
+            if isinstance(c, dict) and _append_unique_clar(emitted_clars, c):
+                _emit(on_event, {"type": "clarification", "tool": name, "payload": {"clarification": c}})
+    elif has_clar:
+        c = extra["clarification"]
+        _append_unique_clar(emitted_clars, c)
+        _emit(on_event, {"type": "clarification", "tool": name, "payload": {"clarification": c}})
+    if (not has_action_list and not has_action and not has_bills
+            and not has_clar_list and not has_clar and not has_discard and extra):
         _emit(on_event, {"type": "draft", "tool": name, "payload": extra})
 
 
@@ -1922,6 +2283,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     ledger = current_usage_ledger()
     circuit_scope = _circuit_scope(prof, perm_ctx)
     llm_deadline = _thenv_deadline(guard_budget)
+    ctx_nums = _today_numbers() | _history_context_numbers(history) | _action_context_numbers(active_actions)
     loop_detector = state.loop_detector or LoopDetector(max_same_sig=2, window_size=8)
     state.loop_detector = loop_detector
     round_idx = 0
@@ -1929,6 +2291,10 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     draft_cache = state.draft_cache   # R4③：同子步 semantic_key → 首次草稿
     deduped_count = state.deduped_count
     clarifications = state.clarifications  # R4②：ClarificationRequest 透传
+    zero_obs_nudged = False
+    dead_loop_hits = 0
+    force_final_synthesis = False
+    synth_hint = _SYNTH_NO_TOOL_HINT
 
     def _sync_state():
         state.llm_calls = llm_calls
@@ -2054,6 +2420,15 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         # ---- 单轮决策（R1：空输出自愈重试不消耗有效业务步）----
         resp, tcs, content = None, [], ""
         length_retried = False
+        turn_delta_emitted = False
+
+        def _delta_cb(ch):
+            nonlocal turn_delta_emitted
+            if ch:
+                turn_delta_emitted = True
+                _emit(on_event, {"type": "delta", "text": ch})
+
+        delta_cb = _delta_cb if on_event is not None else None
         while True:
             if is_cancelled():
                 return _cancelled_failure()
@@ -2062,11 +2437,12 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 break
             u = {}
             llm_calls += 1
+            turn_delta_emitted = False
             try:
-                resp = llmmod._chat_with_tools(
+                resp = _call_chat_with_tools(
                     prof, messages, openai_tools, purpose="agent", collect=u,
                     reasoning_effort=eff_reasoning, decision_max_tokens=decision_max_tokens,
-                    deadline_at=llm_deadline,
+                    deadline_at=llm_deadline, on_delta=delta_cb,
                 )
             except llmmod.NativeToolsUnsupportedError:
                 _sync_state()
@@ -2140,52 +2516,45 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     or "<function_call" in low_content
                 )
                 if looks_silent_drop:
+                    if turn_delta_emitted:
+                        _emit(on_event, {"type": "delta_reset"})
                     llmmod._add_quirk(prof, "no_native_tools")
                     state.prior_error_code = "NATIVE_TOOLS_UNSUPPORTED"
                     _sync_state()
                     raise llmmod.NativeToolsUnsupportedError("端点返回 200 但静默忽略 tools，自动回落 JSON 循环")
-            z_ok, z_missing = check_zero_obs_fabrication(
-                content, steps, observations, goal, _numbers_in, _answer_numbers_in,
-                context_numbers=_today_numbers(),
-            )
-            if not z_ok and round_idx >= max_steps:
-                answer = _fallback_answer(notes, steps)
-                _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True,
-                                  "final": answer, "correction": "zero_obs_fabrication"})
-                return _finish_run(goal, answer, steps, tokens, started, observations, notes,
-                                   prof, forced=True, llm_calls=llm_calls)
-            if not z_ok:
-                obs = {"error": "未调用工具却输出业务数字，已拦截", "ungrounded_numbers": z_missing}
-                rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
-                       "ok": False, "observation": obs, "correction": "zero_obs_fabrication"}
-                _add_step(steps, rec)
-                _emit_step(on_event, rec)
-                messages.append({"role": "assistant", "content": content})
-                messages.append({"role": "user", "content": f"拦截：未调用任何工具前不得编造数字 {z_missing}，请先调用工具查询再作答。"})
-                continue
-            g_pool = _grounding_pool(observations, steps)
-            if not numeric_grounded(content, g_pool, goal=goal):
-                missing = sorted(_answer_numbers_in(content) - _allow_numbers(g_pool) - _numbers_in(str(goal or "")))[:10]
-                obs = {"error": "最终回答含观察之外的数据，已拦截", "ungrounded_numbers": missing}
-                rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
-                       "ok": False, "observation": obs, "correction": "grounding"}
-                _add_step(steps, rec)
-                _emit_step(on_event, rec)
-                if (round_idx < max_steps or (max_steps >= 3 and grounding_retries < 1)) and not _budget_exhausted():
-                    if round_idx >= max_steps:
-                        round_idx -= 1
-                    grounding_retries += 1
+            if not observations:
+                z_ok, z_missing = check_zero_obs_fabrication(
+                    content, steps, observations, goal, _numbers_in, _answer_numbers_in,
+                    context_numbers=ctx_nums,
+                )
+                if not z_ok and not zero_obs_nudged and round_idx < max_steps:
+                    zero_obs_nudged = True
+                    if turn_delta_emitted:
+                        _emit(on_event, {"type": "delta_reset"})
+                    obs = {"error": "未调用工具却输出业务数字，已拦截", "ungrounded_numbers": z_missing}
+                    rec = {"step": len(steps) + 1, "thought": "", "tool": None, "final": content,
+                           "ok": False, "observation": obs, "correction": "zero_obs_fabrication"}
+                    _add_step(steps, rec)
+                    _emit_step(on_event, rec)
                     messages.append({"role": "assistant", "content": content})
-                    messages.append({"role": "user", "content": f"校验提示：回答中数字 {missing} 不在工具观察中。请修正这些数字，仅引用工具返回的数据或直接可推导的计数/差值/汇总，并给出完整清晰的中文回答。"})
+                    messages.append({"role": "user", "content": "请先调用对应 ERP 工具查询真实数据后再回答，禁止在未调用工具前编造业务数字。"})
                     continue
-                answer = _fallback_answer(notes, steps)
-                _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-                res_fin = _finish_run(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
-                return res_fin
+                if not z_ok:
+                    if turn_delta_emitted:
+                        _emit(on_event, {"type": "delta_reset"})
+                    answer = _fallback_answer(notes, steps)
+                    _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True,
+                                      "final": answer, "correction": "zero_obs_fabrication"})
+                    return _finish_run(goal, answer, steps, tokens, started, observations, notes,
+                                       prof, forced=True, llm_calls=llm_calls, context_numbers=ctx_nums)
+            # v9：有工具观察支撑时绝不用正则数字池拦截或回退模型答案
             _add_step(steps, {"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
             res_fin = _finish_run(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
-                              observations, notes, prof, llm_calls=llm_calls)
+                                  observations, notes, prof, llm_calls=llm_calls, context_numbers=ctx_nums)
             return res_fin
+
+        if turn_delta_emitted:
+            _emit(on_event, {"type": "delta_reset"})
 
         esc_tc = next((tc for tc in tcs if str(tc.get("name") or "") == ESCALATE_TOOL_NAME), None)
         if esc_tc is not None and can_escalate:
@@ -2298,24 +2667,40 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     notes.append(str(note))
                 if sk:
                     draft_cache[sk] = (data, note, extra, ok, obs_index)
-            clar = _clarification_of(data, extra)
-            if clar is not None:
-                clarifications.append(clar)
+            clar_list = _clarifications_of(data, extra)
+            clar = clar_list[0] if clar_list else None
+            for _cl in clar_list:
+                _append_unique_clar(clarifications, _cl)
+            _emitted_clar_extra = (
+                isinstance(extra, dict) and not deduped and not is_reused
+                and (
+                    (isinstance(extra.get("clarifications"), list) and bool(extra.get("clarifications")))
+                    or isinstance(extra.get("clarification"), dict)
+                )
+            )
             if not deduped and not is_reused:
                 _emit_extra(on_event, name, extra)
-            if clar is not None and not is_reused:
-                _emit(on_event, {"type": "clarification", "tool": name, "payload": clar})
+            if clar_list and not is_reused and not _emitted_clar_extra:
+                for _cl in clar_list:
+                    _emit(on_event, {"type": "clarification", "tool": name, "payload": {"clarification": _cl}})
             rec = {"step": len(steps) + 1, "thought": "", "tool": name, "args": tc["arguments"],
                    "ok": ok, "latency_ms": lat, "observation": data}
+            if tool.get("internal"):
+                rec["internal"] = True
             if is_reused:
                 rec["reused"] = True
             if is_loop:
                 rec["loop_detected"] = True
+            if is_loop or is_reused:
+                dead_loop_hits += 1
             if deduped:
                 rec["deduped"] = True
             if clar is not None:
                 rec["clarification"] = clar
-            _add_step(steps, rec, note=None if is_reused else note, obs_index=obs_index)
+            eff_note = None if is_reused else note
+            if not ok and not is_reused and not eff_note:
+                eff_note = _format_failed_note(data, tmeta)
+            _add_step(steps, rec, note=eff_note, obs_index=obs_index)
             _emit_step(on_event, rec)
             if is_cancelled():
                 return _cancelled_failure()
@@ -2325,10 +2710,13 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             if deduped:
                 obs_text += "\n【重复草稿，已复用首次草稿，请直接给出结论】"
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": obs_text})
-            if ok and tool.get("terminal"):
+            ask_clar = _ask_user_clarification(name, ok, data, extra, clar)
+            if ask_clar is not None:
+                # v9：不短路丢弃本轮已取到的读数据，标记强制无工具合成收尾
+                force_final_synthesis = True
+                synth_hint = _SYNTH_ASK_USER_HINT
+            elif ok and tool.get("terminal"):
                 terminal_hit = str(note or "")
-            elif _is_draft_terminal(tool, ok, data, extra, clar):
-                terminal_hit = str(note or "草稿已生成，请核对确认。") if len(tcs) == 1 else _fallback_answer(notes, steps)
 
         if is_cancelled():
             return _cancelled_failure()
@@ -2336,13 +2724,46 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             wall_out = True
             budget_out = True
 
+        if force_final_synthesis:
+            break
+        if dead_loop_hits >= 2:
+            force_final_synthesis = True
+            synth_hint = _SYNTH_NO_TOOL_HINT
+            break
         if terminal_hit is not None:
-            res_fin = _finish_run(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls)
+            res_fin = _finish_run(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls, context_numbers=ctx_nums)
             return res_fin
         if wall_out or loop_detector.loop_breaks >= 4:
             if wall_out:
                 budget_out = True
             break
+
+    # ---- v9 无工具最终合成（ask_user / 死循环保护 / 步数耗尽），实时流式推送 delta ----
+    if not is_cancelled() and (force_final_synthesis or not _budget_exhausted()):
+        try:
+            u = {}
+            llm_calls += 1
+            messages.append({"role": "user", "content": synth_hint})
+            synth_delta_cb = (lambda ch: _emit(on_event, {"type": "delta", "text": ch})) if on_event is not None else None
+            synth_resp = _call_chat_with_tools(
+                prof, messages, [], purpose="agent", collect=u,
+                reasoning_effort=eff_reasoning, decision_max_tokens=decision_max_tokens,
+                deadline_at=llm_deadline, on_delta=synth_delta_cb,
+            )
+            if isinstance(synth_resp, dict):
+                if u.get("ttfb_ms") is not None:
+                    ttfb_list.append(int(u["ttfb_ms"]))
+                _account_usage(u, ledger, token_budget, tokens, purpose="agent")
+                synth_text = str(synth_resp.get("content") or "").strip()
+                if synth_text:
+                    _add_step(steps, {"step": len(steps) + 1, "thought": "无工具合成最终答复",
+                                      "tool": None, "forced_final": True, "final": synth_text, "ok": True})
+                    res_s = _finish_run(goal, synth_text, steps, tokens, started, observations, notes, prof,
+                                        forced=False, llm_calls=llm_calls, context_numbers=ctx_nums)
+                    res_s.setdefault("meta", {})["synthesized"] = True
+                    return res_s
+        except Exception:
+            pass
 
     answer = _fallback_answer(notes, steps)
     _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})

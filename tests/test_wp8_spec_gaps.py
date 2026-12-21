@@ -169,6 +169,8 @@ class StockQueryVariantsTest(unittest.TestCase):
         self.assertEqual(len(data.get("variants") or []), 2)
         self.assertIn("M8", note)
         self.assertIn("M10", note)
+        self.assertIn("clarification", data)
+        self.assertEqual(len(data["clarification"].get("options") or []), 2)
 
     def test_spec_hint_picks_single(self):
         data, note = self.askmod._stock_query({"material": "螺丝（M8×20）"}, self.erp)

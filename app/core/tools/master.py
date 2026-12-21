@@ -48,7 +48,8 @@ def _master_search_sql(ent_norm, ent_label, kw_raw, ctx):
     def _pack_slim(row):
         out = {}
         for k in (
-            "id", "name", "supplier", "model", "unit", "mBarCode", "type", "serialNo", "enabled",
+            "id", "name", "supplier", "model", "unit", "basicUnit", "otherUnit", "ratio", "unitGroup",
+            "mBarCode", "type", "serialNo", "enabled",
             "purchaseDecimal", "commodityDecimal", "wholesaleDecimal", "lowDecimal",
             "contacts", "telephone", "phoneNum", "address",
         ):
@@ -59,7 +60,7 @@ def _master_search_sql(ent_norm, ent_label, kw_raw, ctx):
                 out[k] = _int_or_raw(v)
             elif k == "enabled":
                 out[k] = bool(_int_or_raw(v))
-            elif k in ("purchaseDecimal", "commodityDecimal", "wholesaleDecimal", "lowDecimal"):
+            elif k in ("purchaseDecimal", "commodityDecimal", "wholesaleDecimal", "lowDecimal", "ratio"):
                 nv = _num_or_none(v)
                 if nv is not None:
                     out[k] = nv
@@ -82,11 +83,33 @@ def _master_search_sql(ent_norm, ent_label, kw_raw, ctx):
         cnt_rows = dbmod._run(f"SELECT COUNT(*) AS n FROM jsh_material m WHERE {wsql}", limit=1)["rows"]
         total_n = int(float(cnt_rows[0]["n"])) if cnt_rows else 0
         mrows = dbmod._run(
-            "SELECT m.id, m.name, m.model, m.unit, CAST(m.enabled AS UNSIGNED) AS enabled "
-            f"FROM jsh_material m WHERE {wsql} ORDER BY m.id ASC LIMIT 30",
+            "SELECT m.id, m.name, m.model, m.unit, CAST(m.enabled AS UNSIGNED) AS enabled, "
+            "u.basic_unit, u.other_unit, u.ratio, u.name AS unit_group "
+            "FROM jsh_material m "
+            "LEFT JOIN jsh_unit u ON u.id = m.unit_id AND IFNULL(u.delete_flag,'0')!='1' "
+            f"WHERE {wsql} ORDER BY m.id ASC LIMIT 30",
             limit=30,
         )["rows"] if total_n else []
         if mrows:
+            for r in mrows:
+                bu = str(r.get("basic_unit") or "").strip()
+                ou = str(r.get("other_unit") or "").strip()
+                ug = str(r.get("unit_group") or "").strip()
+                ratio_val = r.get("ratio")
+                if bu:
+                    r["basicUnit"] = bu
+                if ou:
+                    r["otherUnit"] = ou
+                if ratio_val not in (None, ""):
+                    rn = _num_or_none(ratio_val)
+                    if rn is not None and rn > 0:
+                        r["ratio"] = rn
+                    else:
+                        r["ratio"] = None
+                if ug:
+                    r["unitGroup"] = ug
+                if not str(r.get("unit") or "").strip() and bu:
+                    r["unit"] = f"{bu}（{ug}）" if ug else bu
             id_csv = ",".join(str(int(float(r["id"]))) for r in mrows if r.get("id") not in (None, ""))
             ext_map = {}
             if id_csv:
@@ -276,8 +299,8 @@ def _master_search(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_master_create(args, ctx):
-    from ..actions import master as mact
-    action = mact.resolve_master_create(args or {}, ctx.erp)
+    from .. import actions as actmod
+    action = actmod.resolve_action("master.create", args or {}, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "主数据草稿")
 
 
@@ -291,6 +314,8 @@ def _draft_master_create(args, ctx):
             "id": {"type": "integer", "description": "档案 ID（与 name 二选一；不确定 ID 时直接传 name，禁止先跑 SQL 查 ID）"},
             "name": {"type": "string", "description": "档案名称（与 id 二选一，自动解析；同名多条会返回澄清候选）"},
             "changes": {"type": "object", "description": "需要修改的字段键值对"},
+            "unit": {"type": "string", "description": "多单位商品改价时指定目标单位，可选"},
+            "bar_code": {"type": "string", "description": "多单位商品改价时指定目标条码，可选"},
             "reason": {"type": "string", "description": "变更原因（必填，WP-1 已升为 HARD_REQUIRED）"},
         },
         "required": ["entity", "changes", "reason"],
@@ -301,8 +326,8 @@ def _draft_master_create(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_master_update(args, ctx):
-    from ..actions import master as mact
-    action = mact.resolve_master_update(args or {}, ctx.erp)
+    from .. import actions as actmod
+    action = actmod.resolve_action("master.update", args or {}, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "主数据修改草稿", obs_extra={"diff": action.get("diff") or []})
 
 
@@ -326,7 +351,7 @@ def _draft_master_update(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_master_toggle(args, ctx):
-    from ..actions import master as mact
-    action = mact.resolve_master_toggle(args or {}, ctx.erp)
+    from .. import actions as actmod
+    action = actmod.resolve_action("master.toggle", args or {}, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "主数据启停草稿", obs_extra={"diff": action.get("diff") or []})
 

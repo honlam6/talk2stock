@@ -261,7 +261,7 @@ class JshERP:
         url = f"{self.base}{path}"
         body = None
         headers = {"Content-Type": "application/json"}
-        if self.token:
+        if self.token and path != "/user/login":
             headers["X-Access-Token"] = self.token
         if data is not None:
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -292,7 +292,7 @@ class JshERP:
         # 并发 401 重登会互相踩踏（后者可能顶掉前者刚拿到的会话）
         with self._login_lock:
             pwd = hashlib.md5(self.password.encode()).hexdigest()
-            self.token = None
+            # 不预先清空 self.token，避免并发在途请求在重登成功/失败瞬间丢失可用令牌
             j = self._req("/user/login", "POST",
                           {"loginName": self.user, "password": pwd}, retry_login=False)
             tok = (j.get("data") or {}).get("token")
@@ -529,6 +529,8 @@ class JshERP:
         cands = [r for r in rows if n and (n in self._norm(r.get("supplier")) or self._norm(r.get("supplier")) in n)]
         if len(cands) == 1:
             return cands[0], "fuzzy"
+        if len(cands) > 1:
+            return None, "ambiguous"
         return None, "none"
 
     def find_material(self, name):
@@ -1206,7 +1208,7 @@ class JshERP:
                 if str(to_acc) == str(acc_id):
                     raise ErpError("转账单转出账户与转入账户不能相同")
             row_out = {"eachAmount": ea, "remark": str(r.get("remark") or remark or "")}
-            for k in ("accountId", "inOutItemId", "billNumber", "needDebt", "finishDebt"):
+            for k in ("accountId", "inOutItemId", "billNumber", "billId", "needDebt", "finishDebt"):
                 if r.get(k) not in (None, ""):
                     row_out[k] = r[k]
             clean_rows.append(row_out)
@@ -1504,16 +1506,51 @@ class JshERP:
 
         depot_id = ""
         if depot:
-            drow, _ = self.find_depot(depot)
+            drow, dkind = self.find_depot(depot)
             if drow and drow.get("id"):
                 depot_id = str(drow["id"])
+            else:
+                all_deps = self.depots() or []
+                cands = self._ranked_candidates(all_deps, "name", depot, n=5)
+                if dkind == "ambiguous":
+                    msg = f"仓库「{depot}」匹配到多个档案，请指定更精确的仓库名"
+                else:
+                    msg = f"未找到仓库「{depot}」，已阻止回退为全仓汇总"
+                if cands:
+                    msg += f"（候选：{'、'.join(cands)}）"
+                return {"ok": False, "error": msg, "candidates": cands}
         organ_id = ""
         if party:
+            matched_parties = []
+            ambiguous_party = False
             for pt in ("客户", "供应商", "会员"):
-                prow, _ = self.find_party(party, pt)
-                if prow and prow.get("id"):
-                    organ_id = str(prow["id"])
-                    break
+                prow, pkind = self.find_party(party, pt)
+                if pkind == "ambiguous":
+                    ambiguous_party = True
+                elif prow and prow.get("id"):
+                    matched_parties.append((prow, pt))
+            if ambiguous_party or len(matched_parties) > 1:
+                cands = []
+                for pt in ("客户", "供应商", "会员"):
+                    for c in self.party_candidates(party, pt, n=3):
+                        if c not in cands:
+                            cands.append(c)
+                msg = f"往来单位「{party}」匹配到多个档案，请指定更精确的名称"
+                if cands:
+                    msg += f"（候选：{'、'.join(cands[:5])}）"
+                return {"ok": False, "error": msg, "candidates": cands[:5]}
+            if len(matched_parties) == 1:
+                organ_id = str(matched_parties[0][0]["id"])
+            else:
+                cands = []
+                for pt in ("客户", "供应商", "会员"):
+                    for c in self.party_candidates(party, pt, n=3):
+                        if c not in cands:
+                            cands.append(c)
+                msg = f"未找到往来单位「{party}」，已阻止回退为全公司汇总"
+                if cands:
+                    msg += f"（候选：{'、'.join(cands[:5])}）"
+                return {"ok": False, "error": msg, "candidates": cands[:5]}
 
         ps = min(max(int(page_size or 50), 1), 100)
         if report_key == "account_balance_report":
@@ -1602,7 +1639,8 @@ def get_client(force=False):
     global _client
     from . import config as cfgmod
     c = cfgmod.load()["erp"]
-    if force or _client is None or _client.base != c["base"].rstrip("/") or _client.user != c["user"]:
+    if (force or _client is None or _client.base != c["base"].rstrip("/")
+            or _client.user != c["user"] or _client.password != c["pass"]):
         _client = JshERP(c["base"], c["user"], c["pass"])
         _client.login()
     return _client

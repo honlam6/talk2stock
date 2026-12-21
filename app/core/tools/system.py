@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """系统域只读工具：系统操作日志、站内消息、当前用户权限摘要（C2）。"""
+from .. import config as cfgmod
 from .. import dbread as dbmod
+from .. import export as exportmod
 from .. import ledger as ledgermod
 from .. import perms as permsmod
 from . import register_tool
@@ -113,3 +115,85 @@ def _my_permissions(args, ctx):
     info["can_edit"] = pctx.has_btn(permsmod.BTN_EDIT)
     info["summary"] = summary
     return info, summary
+
+
+@register_tool(
+    name="export_report", domain="report", risk="L1", read_only=False,
+    desc="把指定表格数据导出成 Excel (.xlsx) 或 CSV 文件并返回下载链接（会在本人导出目录写文件，rows 必须非空）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "filename": {"type": "string", "description": "文件名，如 2026-12_月底结账对账.xlsx"},
+            "format": {"type": "string", "description": "xlsx 或 csv"},
+            "headers": {"type": "array", "items": {"type": "string"}, "description": "表头列名数组"},
+            "rows": {
+                "type": "array",
+                "items": {"type": "array", "items": {"type": "string"}},
+                "description": "数据行二维数组（每行按 headers 列顺序填值，必须非空）",
+            },
+        },
+        "required": ["headers", "rows"],
+    },
+    examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载", "将数据导出为 CSV 文件"],
+    domains=["report"],
+)
+def _export_report(args, ctx):
+    norm_headers, norm_rows = exportmod.normalize_export_table(args or {})
+    if not norm_rows:
+        return (
+            {
+                "ok": False,
+                "error": (
+                    "导出失败：rows 为空（0 行），禁止生成空报表。"
+                    "请把前面已查到的明细按 headers 列顺序填入二维数组 "
+                    'rows=[["模块", ...], ...] 后重新调用 export。'
+                ),
+                "error_code": "EMPTY_EXPORT_ROWS",
+            },
+            "导出失败：缺少明细数据行（rows 为空），未生成空文件。",
+        )
+    fmt = str((args or {}).get("format") or "xlsx").strip().lower()
+    if fmt not in ("xlsx", "csv"):
+        fmt = "xlsx"
+    fname = str((args or {}).get("filename") or f"erp_report.{fmt}")
+    pctx = getattr(ctx, "perm_ctx", None)
+    owner = (getattr(pctx, "login", "") or getattr(ctx, "operator", "")
+             or cfgmod.current_request_user() or "local")
+    if fmt == "csv":
+        out = exportmod.export_csv(norm_headers, norm_rows, filename=fname, owner=owner)
+    else:
+        out = exportmod.export_xlsx(norm_headers, norm_rows, filename=fname, owner=owner)
+    out["headers"] = norm_headers
+    out["preview_rows"] = norm_rows[:5]
+    note = (
+        f"报表已导出为 {out['filename']}（共 {out['rows']} 行，{out['size_bytes']} 字节），"
+        f"下载地址：{out['download_url']}。"
+    )
+    return out, note
+
+
+@register_tool(
+    name="cancel_draft", domain="core", risk="L0", read_only=True,
+    desc="取消待确认草稿槽位（按槽位号或全部取消）",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "slot_index": {"type": "integer", "description": "要取消的槽位号，空则取消全部"},
+            "all": {"type": "boolean", "description": "是否取消全部待确认草稿"},
+        },
+    },
+    examples=["取消这个草稿", "不要第 2 张草稿了", "全部取消待确认草稿"],
+    domains=["core"],
+)
+def _cancel_draft(args, ctx):
+    a = args or {}
+    raw_idx = a.get("slot_index")
+    cancel_flag = bool(a.get("all"))
+    indices = []
+    if raw_idx not in (None, "") and not cancel_flag:
+        indices = [int(raw_idx)]
+    cancel_all = (not indices) or cancel_flag
+    obs = {"cancelled": True, "slot_indices": indices, "all": cancel_all}
+    note = "已取消全部待确认草稿。" if cancel_all else f"已取消槽位 #{indices[0]} 的待确认草稿。"
+    extra = {"discard_slots": {"slot_indices": indices, "all": cancel_all}}
+    return obs, note, extra

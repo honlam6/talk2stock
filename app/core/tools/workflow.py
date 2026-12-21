@@ -118,8 +118,17 @@ def _wrap_wf_draft(action, ctx):
     terminal_on_draft=True,
 )
 def _draft_bill_audit(args, ctx):
+    from .. import actions as actmod
     from ..actions import workflow as wfact
-    return _wrap_wf_draft(wfact.resolve_audit_action(args or {}, ctx.erp), ctx)
+    p = dict(args or {})
+    raw_status = p.get("to_status")
+    to_status = "" if raw_status is None or isinstance(raw_status, bool) else str(raw_status).strip()
+    if to_status not in ("0", "1"):
+        return _wrap_wf_draft(wfact.resolve_audit_action(p, ctx.erp), ctx)
+    target_type = "financial" if str(p.get("target_type") or "bill") == "financial" else "bill"
+    kind = f"{'finance' if target_type == 'financial' else 'bill'}.{'audit' if to_status == '1' else 'unaudit'}"
+    action = actmod.resolve_action(kind, p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    return _wrap_wf_draft(action, ctx)
 
 
 @register_tool(
@@ -142,8 +151,9 @@ def _draft_bill_audit(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_bill_update(args, ctx):
-    from ..actions import bill as billact
-    return _wrap_wf_draft(billact.resolve_bill_update(args or {}, ctx.erp), ctx)
+    from .. import actions as actmod
+    action = actmod.resolve_action("bill.update", args or {}, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    return _wrap_wf_draft(action, ctx)
 
 
 @register_tool(
@@ -167,8 +177,9 @@ def _draft_bill_update(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_order_close(args, ctx):
-    from ..actions import workflow as wfact
-    return _wrap_wf_draft(wfact.resolve_order_close_action(args or {}, ctx.erp), ctx)
+    from .. import actions as actmod
+    action = actmod.resolve_action("order.close", args or {}, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    return _wrap_wf_draft(action, ctx)
 
 
 @register_tool(
@@ -192,6 +203,10 @@ def _draft_order_close(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_bill_void(args, ctx):
-    from ..actions import workflow as wfact
-    return _wrap_wf_draft(wfact.resolve_void_action(args or {}, ctx.erp), ctx)
+    from .. import actions as actmod
+    p = dict(args or {})
+    target_type = "financial" if str(p.get("target_type") or "bill") == "financial" else "bill"
+    kind = "finance.void" if target_type == "financial" else "bill.void"
+    action = actmod.resolve_action(kind, p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
+    return _wrap_wf_draft(action, ctx)
 

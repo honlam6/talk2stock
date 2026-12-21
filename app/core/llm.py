@@ -507,7 +507,7 @@ def _insecure_context():
 
 
 def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=None,
-          stats=None, timeouts=None, deadline_at=None):
+          stats=None, timeouts=None, deadline_at=None, on_delta=None):
     """发请求，返回 (文本, usage)。usage 为 None 表示网关未返回精确用量。
     extra_headers：档案级自定义请求头（config.json 档案里配），随请求原样带上。
     stream=True 时走 R2 四段式超时（connect/首块/块间/墙钟，心跳与思考流刷新活跃计时）。
@@ -602,6 +602,11 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
             piece = delta.get("content")
             if isinstance(piece, str):
                 text += piece
+                if on_delta is not None and piece:
+                    try:
+                        on_delta(piece)
+                    except Exception:
+                        pass
             # delta.reasoning_content（思考流）只用于刷新活跃计时，不进正文
     finally:
         _close_stream(conn, resp)
@@ -610,7 +615,7 @@ def _post(url, payload, api_key, stream=False, ssl_context=None, extra_headers=N
 
 def _post_retry(url, payload, api_key, stream=False, ssl_context=None,
                 retries=MAX_FAST_RETRIES, extra_headers=None, stats=None, timeouts=None,
-                deadline_at=None):
+                deadline_at=None, on_delta=None):
     """带重试的 POST：超时 / 5xx / 429 / 网络错误最多短退避重试 1 次（R2 快速熔断）。
 
     传入 deadline_at 时：剩余墙钟不足以覆盖退避 + 一次最小尝试窗口，就不再重试。
@@ -622,9 +627,12 @@ def _post_retry(url, payload, api_key, stream=False, ssl_context=None,
             if rem <= 0.05:
                 raise LLMTimeoutError("wall", 0.0, "请求总墙钟预算已耗尽，不再重试")
         try:
-            return _post(url, payload, api_key, stream=stream, ssl_context=ssl_context,
-                         extra_headers=extra_headers, stats=stats, timeouts=timeouts,
-                         deadline_at=deadline_at)
+            _pkw = {"stream": stream, "ssl_context": ssl_context,
+                    "extra_headers": extra_headers, "stats": stats, "timeouts": timeouts,
+                    "deadline_at": deadline_at}
+            if on_delta is not None:
+                _pkw["on_delta"] = on_delta
+            return _post(url, payload, api_key, **_pkw)
         except urllib.error.HTTPError as e:
             if (e.code >= 500 or e.code == 429) and attempt < retries:
                 if not _remaining_for_retry(deadline_at, delay):
@@ -962,7 +970,7 @@ def _record_call_usage(prof, purpose, usage, latency_ms, collect, ledger, stats)
 
 
 def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_effort=None,
-          decision_max_tokens=None, deadline_at=None):
+          decision_max_tokens=None, deadline_at=None, on_delta=None):
     """单次对话调用（流式优先 + 精准降级 + 用量记录），返回模型文本。
     purpose 标记调用来源（parse/ask_select/ask_answer/agent/insight/test），进用量台账。
     collect 传入 dict 时，把本次 usage（及 ttfb_ms）写入其中。
@@ -1002,15 +1010,21 @@ def _chat(prof, messages, force_json=True, purpose="", collect=None, reasoning_e
             payload = dict(base, stream=True)
             if not _has_quirk(prof, "no_stream_options"):
                 payload["stream_options"] = {"include_usage": True}
-            return _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx,
-                               extra_headers=extra_headers, stats=stats, timeouts=to,
-                               deadline_at=deadline_at)
+            _rkw = {"stream": True, "ssl_context": ctx,
+                    "extra_headers": extra_headers, "stats": stats, "timeouts": to,
+                    "deadline_at": deadline_at}
+            if on_delta is not None and not force_json:
+                _rkw["on_delta"] = on_delta
+            return _post_retry(url, payload, prof["api_key"], **_rkw)
         if level == 2:      # 流式，去掉 response_format / stream_options
             payload = {k: v for k, v in base.items() if k != "response_format"}
             payload["stream"] = True
-            return _post_retry(url, payload, prof["api_key"], stream=True, ssl_context=ctx,
-                               extra_headers=extra_headers, stats=stats, timeouts=to,
-                               deadline_at=deadline_at)
+            _rkw = {"stream": True, "ssl_context": ctx,
+                    "extra_headers": extra_headers, "stats": stats, "timeouts": to,
+                    "deadline_at": deadline_at}
+            if on_delta is not None and not force_json:
+                _rkw["on_delta"] = on_delta
+            return _post_retry(url, payload, prof["api_key"], **_rkw)
         payload = {k: v for k, v in base.items() if k != "response_format"}
         return _post_retry(url, payload, prof["api_key"], stream=False, ssl_context=ctx,
                            extra_headers=extra_headers, deadline_at=deadline_at)
@@ -1146,11 +1160,12 @@ def _post_raw_json(url, payload, api_key, ssl_context=None, extra_headers=None,
 
 
 def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_headers=None,
-                           stats=None, timeouts=None, deadline_at=None):
+                           stats=None, timeouts=None, deadline_at=None, on_delta=None):
     """流式发送原生 tools 请求并拼装 content / tool_calls / usage（避免推理端点非流式挂起）。
 
     R2：四段式超时 + 思考流心跳刷新活跃计时；零事件返回 None（由调用方按空响应处理，
     绝不回落阻塞非流式）。
+    on_delta：非 tool_calls 响应正文到达时实时回调 token 片段；若后续同一响应出现 tool_calls，立即停止回调。
     """
     sp = dict(payload, stream=True, stream_options={"include_usage": True})
     to = dict(_DEFAULT_TIMEOUTS, **(timeouts or {}))
@@ -1177,6 +1192,7 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
     tc_acc = {}  # index -> {"id": str, "name": str, "arguments": list[str]}
     usage = None
     got_chunk = False
+    seen_tool_call = False
     try:
         for raw in _iter_sse_lines(resp, first_chunk_timeout=to["first_chunk"],
                                    inter_chunk_timeout=to["inter_chunk"],
@@ -1208,10 +1224,19 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
             if isinstance(stats, dict) and ch0.get("finish_reason") is not None:
                 stats["finish_reason"] = str(ch0.get("finish_reason") or "")
             delta = ch0.get("delta") or {}
+            tc_deltas = delta.get("tool_calls") or []
+            if tc_deltas:
+                seen_tool_call = True
             if delta.get("content"):
-                content_parts.append(str(delta["content"]))
+                piece = str(delta["content"])
+                content_parts.append(piece)
+                if on_delta is not None and not seen_tool_call:
+                    try:
+                        on_delta(piece)
+                    except Exception:
+                        pass
             # delta.reasoning_content（思考流）只刷新活跃计时，不进正文
-            for tc in (delta.get("tool_calls") or []):
+            for tc in tc_deltas:
                 idx = int(tc.get("index") or 0)
                 slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": []})
                 if tc.get("id"):
@@ -1242,10 +1267,14 @@ def _post_raw_stream_tools(url, payload, api_key, ssl_context=None, extra_header
 
 
 def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None,
-                     reasoning_effort=None, decision_max_tokens=None, deadline_at=None):
+                     reasoning_effort=None, decision_max_tokens=None, deadline_at=None,
+                     on_delta=None, tool_choice="auto"):
     """发送 OpenAI 原生 tools 请求（流式优先），返回标准化 message dict：
     {"content": str, "tool_calls": [{"id": str, "name": str, "arguments": dict}]}。
     端点不认 tools 时记录 no_native_tools quirk 并抛 NativeToolsUnsupportedError。
+
+    openai_tools 为空列表时省略 tools/tool_choice 字段（用于强制纯文本收尾合成）。
+    on_delta：流式正文片段到达时实时回调；仅在真实 SSE 流循环内触发，非流式兜底不重复触发。
 
     R2：仅 HTTP 400/404/422 且报错体含协议不兼容特征时才允许切非流式；
     超时 / 5xx / 429 快速失败；流式 200 零事件按空响应返回（交由 R1 空输出自愈）。
@@ -1259,8 +1288,10 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
         prof, msgs, force_json=False, purpose=purpose,
         extra_effort=reasoning_effort, decision_max_tokens=decision_max_tokens,
     )
-    payload["tools"] = list(openai_tools or [])
-    payload["tool_choice"] = "auto"
+    if openai_tools:
+        payload["tools"] = list(openai_tools)
+        if tool_choice:
+            payload["tool_choice"] = str(tool_choice)
     url = prof["base_url"].rstrip("/") + "/chat/completions"
     ctx = _insecure_context() if prof.get("insecure") else None
     extra_headers = prof.get("extra_headers") or None
@@ -1268,11 +1299,13 @@ def _chat_with_tools(prof, messages, openai_tools, purpose="agent", collect=None
     j = None
     protocol_fallback = False
     try:
+        _skw = {"ssl_context": ctx, "extra_headers": extra_headers, "stats": stats,
+                "timeouts": _stream_timeouts(prof, purpose, deadline_at=deadline_at),
+                "deadline_at": deadline_at}
+        if on_delta is not None:
+            _skw["on_delta"] = on_delta
         j = _retry_fast(lambda: _post_raw_stream_tools(
-            url, payload, prof["api_key"], ssl_context=ctx,
-            extra_headers=extra_headers, stats=stats,
-            timeouts=_stream_timeouts(prof, purpose, deadline_at=deadline_at),
-            deadline_at=deadline_at), deadline_at=deadline_at)
+            url, payload, prof["api_key"], **_skw), deadline_at=deadline_at)
     except urllib.error.HTTPError as e:
         detail = _http_detail(e)
         low = detail.lower()

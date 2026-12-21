@@ -114,8 +114,159 @@ def _semantic_key_for_action(act):
     return sk
 
 
+_PACK_SUFFIX_RE = re.compile(
+    r"\s+(?:\d+(?:\.\d+)?(?:ml|l|g|kg|瓶|箱|件|袋|包|盒|个|卷|根|条)?\s*[*×xX/]\s*\S+|\S*[*×/]\S*)$",
+    re.I,
+)
+_ADDITIVE_BILL_CUE_RE = re.compile(r"再开|再生成|另外|同时|再加一张|再录一张|顺便再|再来一张|新开一张")
+
+
+def _extract_replace_slot(act):
+    if not isinstance(act, dict):
+        return None
+    meta = act.get("meta")
+    if isinstance(meta, dict):
+        rs = meta.get("replace_slot")
+        if isinstance(rs, int) and not isinstance(rs, bool) and rs >= 0:
+            return rs
+    return None
+
+
+def _item_match_keys(act):
+    """提取 ActionDraft 行项目的去重比对键（material_id + 去尾规格/包装后的基础名）。"""
+    mids = set()
+    names = set()
+    p = act.get("payload") if isinstance(act, dict) and isinstance(act.get("payload"), dict) else {}
+    rows = p.get("items") or p.get("rows") or []
+    if not isinstance(rows, list):
+        return mids, names
+    for it in rows:
+        if not isinstance(it, dict):
+            continue
+        mid = it.get("material_id")
+        if mid in (None, ""):
+            mid = it.get("materialId")
+        if mid not in (None, ""):
+            mids.add(str(mid).strip())
+        raw_nm = str(it.get("name") or it.get("material") or "").strip()
+        if raw_nm:
+            norm = re.sub(r"\s+", " ", raw_nm).lower()
+            base = _PACK_SUFFIX_RE.sub("", norm).strip()
+            names.add(base or norm)
+    return mids, names
+
+
+def _action_price_sig(act):
+    """提取用于去重保护的价格/金额指纹，防止误吞不同单价或金额的合法多单。"""
+    if not isinstance(act, dict):
+        return None
+    kind = str(act.get("kind") or "").strip()
+    p = act.get("payload") if isinstance(act.get("payload"), dict) else {}
+
+    def _f(v):
+        try:
+            return round(float(v), 2)
+        except Exception:
+            return 0.0
+
+    if kind == "bill.create":
+        rows = p.get("items") or p.get("rows") or []
+        if not isinstance(rows, list):
+            return None
+        pairs = []
+        for it in rows:
+            if not isinstance(it, dict):
+                continue
+            mid = it.get("material_id")
+            if mid in (None, ""):
+                mid = it.get("materialId")
+            raw_nm = str(it.get("name") or it.get("material") or "").strip()
+            norm = re.sub(r"\s+", " ", raw_nm).lower()
+            base = _PACK_SUFFIX_RE.sub("", norm).strip() or norm
+            key = str(mid).strip() if mid not in (None, "") else base
+            pr = it.get("price")
+            if pr in (None, ""):
+                pr = it.get("unit_price")
+            pairs.append((key, _f(pr)))
+        return ("bill", tuple(sorted(pairs)))
+    if kind == "finance.create":
+        amt = p.get("amount")
+        if amt in (None, ""):
+            rows = [r for r in (p.get("rows") or []) if isinstance(r, dict)]
+            amt = sum(abs(_f(r.get("eachAmount"))) for r in rows)
+        return ("finance", round(abs(_f(amt)), 2))
+    return None
+
+
+def _has_missing_price_warning(act):
+    if not isinstance(act, dict):
+        return False
+    warns = act.get("warnings") or []
+    return any(("未填单价" in str(w)) or ("未指定单价" in str(w)) for w in warns)
+
+
+def _dedupe_same_turn_actions(action_events):
+    """同轮自我修正折叠：
+    1) 共享相同 meta.replace_slot；
+    2) 共享 (kind, biz, party, day, price_sig) 且至少一个商品重合；
+    3) 同 (kind, biz, party, day) 且商品集合完全一致，且前序草稿带「未填单价/未指定单价」告警（同轮畸形键自我修正）。
+    仅保留最新一份（保持非冲突草稿原有顺序）。不同商品、不同日期、不同明确单价/金额的多单不会被误折叠。"""
+    kept = []
+    meta_list = []
+    for evt in (action_events or []):
+        act = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
+        if not isinstance(act, dict):
+            kept.append(evt)
+            meta_list.append(None)
+            continue
+        rs = _extract_replace_slot(act)
+        kind = str(act.get("kind") or "").strip()
+        p = act.get("payload") if isinstance(act.get("payload"), dict) else {}
+        biz = str(p.get("biz") or p.get("sub_type") or p.get("ftype") or "").strip().lower()
+        party = str(p.get("party") or p.get("supplier") or p.get("customer") or "").strip().lower()
+        day = str(p.get("oper_time") or p.get("bill_time") or "")[:10]
+        psig = _action_price_sig(act)
+        mids, names = _item_match_keys(act)
+        sig = (kind, biz, party, day, psig) if kind else None
+        base_sig = (kind, biz, party, day) if kind else None
+        miss_price = _has_missing_price_warning(act)
+        cur_info = (rs, sig, base_sig, mids, names, miss_price)
+
+        hit_indices = []
+        for idx, prev_info in enumerate(meta_list):
+            if prev_info is None:
+                continue
+            p_rs, p_sig, p_base_sig, p_mids, p_names, p_miss_price = prev_info
+            if rs is not None and p_rs is not None and rs == p_rs:
+                hit_indices.append(idx)
+                continue
+            if sig is not None and p_sig == sig:
+                if (mids and p_mids and (mids & p_mids)) or (names and p_names and (names & p_names)):
+                    hit_indices.append(idx)
+                    continue
+            if (
+                base_sig is not None
+                and p_base_sig == base_sig
+                and p_miss_price
+                and ((mids and p_mids and mids == p_mids) or (names and p_names and names == p_names))
+            ):
+                hit_indices.append(idx)
+                continue
+        if hit_indices:
+            first = hit_indices[0]
+            kept[first] = evt
+            meta_list[first] = cur_info
+            for extra_i in reversed(hit_indices[1:]):
+                kept.pop(extra_i)
+                meta_list.pop(extra_i)
+        else:
+            kept.append(evt)
+            meta_list.append(cur_info)
+    return kept
+
+
 def _dedup_drafts_and_actions(draft_events, action_events):
-    """按内容哈希去重 legacy 草稿，按 semantic_key 去重 ActionDraft（保留日期/单价）。"""
+    """按内容哈希去重 legacy 草稿，按同轮修正折叠 + semantic_key 去重 ActionDraft（保留日期/单价）。"""
     warnings = []
     consolidated = askmod._consolidate_drafts(draft_events)
     dedup_drafts = []
@@ -131,10 +282,12 @@ def _dedup_drafts_and_actions(draft_events, action_events):
     if dup_d:
         warnings.append(f"检测到 {dup_d} 份重复单据草稿，已自动去重保留 1 份")
 
+    raw_actions = list(action_events or [])
+    collapsed_actions = _dedupe_same_turn_actions(raw_actions)
     dedup_actions = []
     seen_a = set()
-    dup_a = 0
-    for evt in (action_events or []):
+    dup_a = max(0, len(raw_actions) - len(collapsed_actions))
+    for evt in collapsed_actions:
         act = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
         sk = _semantic_key_for_action(act) if isinstance(act, dict) else ""
         if sk:
@@ -203,7 +356,17 @@ def _sticky_for_specs(specs, mode):
     names = {s.name for s in specs}
     parts = []
     if "sql_query" in names or mode == "analytics":
-        parts.append(dbmod.CORE_SQL_CHEATSHEET)
+        cs = ""
+        fn = getattr(dbmod, "sql_cheatsheet", None)
+        if callable(fn):
+            try:
+                cs = str(fn() or "").strip()
+            except Exception:
+                cs = ""
+        if not cs:
+            cs = str(getattr(dbmod, "CORE_SQL_CHEATSHEET", "") or "").strip()
+        if cs:
+            parts.append(cs)
     if mode == "analytics":
         try:
             idx = dbmod.schema_index()
@@ -255,9 +418,15 @@ _TokenBudget = ExecutionBudget
 
 
 def _request_token_limit(omni_cfg, is_dag=False):
-    key = "max_request_tokens_dag" if is_dag else "max_request_tokens_single"
-    default = 36000 if is_dag else 24000
-    raw = (omni_cfg or {}).get(key, default)
+    oc = omni_cfg or {}
+    if is_dag:
+        key, default = "max_request_tokens_dag", 36000
+    else:
+        if oc.get("max_request_tokens_single_core") not in (None, ""):
+            key, default = "max_request_tokens_single_core", 64000
+        else:
+            key, default = "max_request_tokens_single", 64000
+    raw = oc.get(key, default)
     try:
         return max(1000, int(raw))
     except (TypeError, ValueError):
@@ -277,6 +446,7 @@ def _request_wall_timeout(omni_cfg, is_dag=False):
 def _attach_trace(res, fsm=None, trace=None, budget=None, timeline=None):
     if not isinstance(res, dict):
         return res
+    res.setdefault("evidence", [])
     if fsm is not None:
         res["fsm_state"] = fsm.state
     if trace is not None:
@@ -536,8 +706,13 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
 
     if not last_out or not last_out.get("ok"):
         res = dict(last_out or {"ok": False, "message": "AI 执行失败"})
-        res.setdefault("actions", [])
-        res.setdefault("drafts", [])
+        _dt = [dict(x) if isinstance(x, dict) else x for x in (draft_events or [])]
+        _at = [dict(x) if isinstance(x, dict) else x for x in (action_events or [])]
+        dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(_dt, _at)
+        if dedup_actions or not res.get("actions"):
+            res["actions"] = list(dedup_actions)
+        if dedup_drafts or not res.get("drafts"):
+            res["drafts"] = list(dedup_drafts)
         res.setdefault("clarifications", total_clars)
         res.setdefault("partial_failures", [])
         if not res["partial_failures"]:
@@ -546,6 +721,9 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
                 "error_code": res.get("error_code") or "STEP_FAILED",
                 "message": res.get("message") or "执行失败",
             })
+        if dedup_warns:
+            res.setdefault("warnings", dedup_warns)
+        res["partial"] = bool(dedup_drafts or dedup_actions)
         if fsm is not None:
             fsm.force_terminal(
                 FSMState.DEGRADED if budget.exhausted() else FSMState.FAILED,
@@ -565,6 +743,7 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
     dedup_drafts, dedup_actions, dedup_warns = _dedup_drafts_and_actions(draft_events or [], action_events or [])
     if fsm is not None and not fsm.is_terminal:
         fsm.transition(FSMState.VERIFYING, "single_verify")
+    ctx_nums = agentmod._today_numbers() | agentmod._history_context_numbers(history)
     safe_answer, vinfo = verify_final_response(
         answer,
         goal=text,
@@ -581,6 +760,7 @@ def _run_single_with_escalation(decision, text, prof, erp, history, active_actio
         allow_numbers_fn=agentmod._allow_numbers,
         fallback_answer_fn=agentmod._fallback_answer,
         fallback_notes=[s.get("note") for s in total_steps if s.get("note")],
+        context_numbers=ctx_nums,
     )
     answer = safe_answer
     grounded = bool(vinfo.get("grounded", True))
@@ -899,6 +1079,7 @@ def _execute_dag_step(pstep, common):
             erp=common["erp"], on_event=step_emit, images=common.get("images"),
             previous_draft=common.get("previous_draft"),
             attachments=common.get("attachments"), perm_ctx=common["eff_perm"],
+            omni_cfg=common.get("omni_cfg"),
         )
         run_tools = toolsmod.to_agent_tools(specs, tool_ctx)
         facts_block = bb.slice_for_step(deps, max_chars=2400, include_escalations=include_esc)
@@ -1342,6 +1523,7 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
     if fsm is not None and not fsm.is_terminal:
         fsm.transition(FSMState.VERIFYING, "dag_verify")
 
+    ctx_nums = agentmod._today_numbers() | agentmod._history_context_numbers(common.get("history"))
     safe_combined, vinfo = verify_final_response(
         combined,
         goal=common.get("text"),
@@ -1358,6 +1540,7 @@ def _run_dag_plan(plan, common, base_tokens=None, base_llm_calls=0,
         allow_numbers_fn=agentmod._allow_numbers,
         fallback_answer_fn=agentmod._fallback_answer,
         fallback_notes=[s.get("note") for s in all_steps if s.get("note")],
+        context_numbers=ctx_nums,
     )
     combined = safe_combined
     grounded_all = bool(vinfo.get("grounded", True))
@@ -1529,34 +1712,105 @@ def _normalize_previous_slots(previous_actions=None, previous_action=None, previ
     return out
 
 
-def _build_action_slots(prev_slots, action_events=None, clarifications=None):
-    """把上一轮槽位与本轮新动作/澄清合并为标准化 ActionSlot 列表。"""
-    slots = copy.deepcopy(list(prev_slots or []))
+def _apply_discard_events(slots, discard_events):
+    """按 cancel_draft 发出的 discard_events 清理未提交草稿槽位。"""
+    if not discard_events:
+        return slots
+    discard_all = False
+    drop_indices = set()
+    for raw in discard_events:
+        if not isinstance(raw, dict):
+            continue
+        p = raw.get("payload") if isinstance(raw.get("payload"), dict) else raw
+        if p.get("all"):
+            discard_all = True
+        for x in (p.get("slot_indices") or []):
+            if isinstance(x, int) and not isinstance(x, bool):
+                drop_indices.add(x)
+    out = []
+    for s in slots:
+        if not isinstance(s, dict):
+            continue
+        is_active = s.get("status") in ("draft", "clarifying")
+        if is_active and discard_all:
+            continue
+        if is_active and s.get("slot_index") in drop_indices:
+            continue
+        out.append(s)
+    return out
+
+
+def _build_action_slots(prev_slots, action_events=None, clarifications=None,
+                        discard_events=None, user_text=""):
+    """把上一轮槽位与本轮取消/新动作/澄清合并为标准化 ActionSlot 列表。
+
+    合并优先级：
+    1. 先执行 discard_events（all=True 或指定 slot_indices）；
+    2. 显式 meta.replace_slot 原地替换；
+    3. 精确 semantic_key 匹配替换；
+    4. 单槽位隐式修订兜底（无 replace_slot、前后均仅 1 个同 kind 活跃草稿、且无「再开/另外/同时」等并列词）。
+    """
+    deduped_actions = _dedupe_same_turn_actions(action_events or [])
+    has_new_actions = bool(deduped_actions)
+    has_new_clars = bool(clarifications)
+    slots = _apply_discard_events(copy.deepcopy(list(prev_slots or [])), discard_events)
+    cleaned_slots = []
+    for s in slots:
+        if not isinstance(s, dict):
+            continue
+        is_empty_clar = (
+            s.get("status") == "clarifying"
+            and not (isinstance(s.get("action_draft"), dict) and s.get("action_draft"))
+        )
+        if is_empty_clar and (has_new_actions or not has_new_clars or bool(discard_events)):
+            continue
+        cleaned_slots.append(s)
+    slots = cleaned_slots
+
+    prev_active_drafts = [s for s in slots if s.get("status") in ("draft", "clarifying")]
+    has_additive_cue = bool(_ADDITIVE_BILL_CUE_RE.search(str(user_text or "")))
+    allow_single_implicit = (
+        len(prev_active_drafts) == 1
+        and len(deduped_actions) == 1
+        and not has_additive_cue
+    )
 
     def _next_index():
         nums = [int(s.get("slot_index")) for s in slots
                 if isinstance(s.get("slot_index"), int) and not isinstance(s.get("slot_index"), bool)]
         return (max(nums) + 1) if nums else 0
 
-    for evt in action_events or []:
+    for evt in deduped_actions:
         act = evt.get("action_draft") if isinstance(evt, dict) and "action_draft" in evt else evt
         if not isinstance(act, dict) or not act.get("kind"):
             continue
-        sk = _semantic_key_for_action(act)
-        matched = None
-        for s in slots:
-            if s.get("status") not in ("draft", "clarifying"):
-                continue
-            existing = s.get("action_draft") if isinstance(s.get("action_draft"), dict) else {}
-            if sk and existing and _semantic_key_for_action(existing) == sk:
-                matched = s
-                break
         kind = str(act.get("kind") or "")
         dom = str(act.get("domain") or (kind.split(".", 1)[0] if kind else ""))
+        rs = _extract_replace_slot(act)
+        sk = _semantic_key_for_action(act)
+        matched = None
+        if rs is not None:
+            for s in slots:
+                if s.get("slot_index") == rs:
+                    matched = s
+                    break
+        if matched is None and sk:
+            for s in slots:
+                if s.get("status") not in ("draft", "clarifying"):
+                    continue
+                existing = s.get("action_draft") if isinstance(s.get("action_draft"), dict) else {}
+                if existing and _semantic_key_for_action(existing) == sk:
+                    matched = s
+                    break
+        if matched is None and rs is None and allow_single_implicit:
+            cand = prev_active_drafts[0]
+            if cand.get("kind") == kind:
+                matched = cand
         if matched is not None:
             matched.update({
                 "kind": kind, "domain": dom, "status": "draft",
                 "action_draft": copy.deepcopy(act), "clarification": {},
+                "partial_failures": [],
             })
         else:
             slots.append({
@@ -1849,6 +2103,7 @@ def _run_revision(decision, text, slots, erp, prof, eff_perm, omni_cfg, tool_ctx
         erp=erp, on_event=local_emit, images=getattr(tool_ctx, "images", None),
         previous_draft=getattr(tool_ctx, "previous_draft", None),
         attachments=getattr(tool_ctx, "attachments", None), perm_ctx=eff_perm,
+        omni_cfg=omni_cfg,
     )
     sub_decision = routermode.RouteDecision(
         mode="single", domain=target_slot.get("domain") or "core",
@@ -1950,6 +2205,7 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
     )
     draft_events = []
     action_events = []
+    discard_events = []
     timeline = []
     timeline_lock = threading.Lock()
 
@@ -1963,6 +2219,8 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
                 draft_events.append(payload)
         elif et == "action_draft":
             action_events.append(evt.get("payload") or {})
+        elif et == "discard_slots":
+            discard_events.append(evt.get("payload") or {})
         # 统一写入时间轴并广播给实时舞台（R14 脱敏，永不阻塞主链路）
         try:
             stage_evt = dict(evt)
@@ -2044,53 +2302,8 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
     fsm.transition(FSMState.ROUTING, "guard_passed")
     arch = str(omni_cfg.get("architecture") or "").strip().lower()
     if plan_override is None and not omni_cfg.get("plan_confirm") and arch == "single_core":
-        # v7 Single-Core ERP Agent：保留确定性前置修订快路径与 OOS 拒答，零 LLM 规划跳数直入单核强 Agent
-        if prev_slots:
-            rev = routermode.resolve_revision_target(text, prev_slots)
-            if rev.get("is_revision"):
-                slot = rev.get("slot") or {}
-                dom = routermode._norm_domain(slot.get("domain") or "core") or "core"
-                rev_dec = routermode.RouteDecision(
-                    mode="revision", domain=dom, domains=[dom] if dom else [],
-                    active_action_revision=bool(slot),
-                    target_slot_index=rev.get("target_slot_index"),
-                    source="fast_rule", router_ms=0,
-                )
-                rev_dec.clarification = rev.get("clarification")
-                rev_dec.revision_level = rev.get("level") or 0
-                rev_dec.target_slot = slot or None
-                trace.record_route(rev_dec.to_dict())
-                _emit({
-                    "type": "route_decision", "mode": "revision", "domain": dom,
-                    "domains": [dom] if dom else [], "source": "fast_rule",
-                    "router_ms": 0, "plan_steps": 0,
-                })
-                clar = getattr(rev_dec, "clarification", None)
-                if clar:
-                    fsm.transition(FSMState.COMPLETED, "revision_clarify")
-                    return _finish(_revision_response(
-                        True, str(clar.get("question") or "请说明要修改哪一张草稿"),
-                        copy.deepcopy(prev_slots), clarifications=[clar], data=clar,
-                        target_idx=rev_dec.target_slot_index,
-                        revision_level=getattr(rev_dec, "revision_level", 4),
-                        router_ms=0, meta_extra={"model": prof.get("model", "")},
-                    ))
-                fsm.transition(FSMState.EXECUTING, "revision_fast_path")
-                base_context = ""  # 会话历史由 run_agent 以真实多轮消息传给模型，不再压成文字块
-                tool_ctx_rev = toolsmod.ToolContext(
-                    erp=erp, on_event=_emit, images=images,
-                    previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
-                )
-                rev_res = _run_revision(
-                    rev_dec, text, prev_slots, erp, prof, eff_perm, omni_cfg,
-                    tool_ctx_rev, base_context=base_context, router_ms=0,
-                )
-                fsm.transition(FSMState.VERIFYING, "revision_verify")
-                fsm.transition(FSMState.COMPLETED if rev_res.get("ok") else FSMState.FAILED, "revision_done")
-                return _finish(rev_res)
-
-        # v8：废除单核入口正则 is_out_of_scope 硬拦截，避免「今天天气怎么样，顺便查一下可乐库存」
-        # 这类混合输入被误杀；由单核模型统一礼貌忽略无关闲聊并直接执行 ERP 业务。
+        # v9 Single-Core ERP Agent：移除正则 resolve_revision_target 劫持与 is_out_of_scope 硬拦截；
+        # 仅保留 L4_DENY_RE 安全墙（上方已执行），修订、混合意图与闲聊全部由 LLM 结合完整槽位自然处理。
         trace.record_route({"mode": "single_core", "domain": "single_core", "domains": ["single_core"], "source": "single_core"})
         _emit({
             "type": "route_decision", "mode": "single_core", "domain": "single_core",
@@ -2108,6 +2321,7 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
                     _emit, base_context, images, previous_draft, attachments,
                     draft_events, action_events, fsm=fsm, trace=trace, budget=budget,
                     dedup_fn=_dedup_drafts_and_actions, build_slots_fn=_build_action_slots,
+                    discard_events=discard_events,
                 )
         except Exception as e:
             fsm.force_terminal(FSMState.FAILED, f"unhandled:{type(e).__name__}")
@@ -2287,6 +2501,7 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
         tool_ctx_rev = toolsmod.ToolContext(
             erp=erp, on_event=_emit, images=images,
             previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
+            omni_cfg=omni_cfg,
         )
         rev_res = _run_revision(
             route_decision, text, prev_slots, erp, prof, eff_perm, omni_cfg,
@@ -2339,7 +2554,7 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
                 route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
                 native_mode, _emit, base_context, images, previous_draft, attachments,
                 plan_usage, planner_ms, draft_events, action_events, plan, _emit,
-                fsm=fsm, trace=trace, budget=budget,
+                fsm=fsm, trace=trace, budget=budget, discard_events=discard_events,
             )
     except Exception as e:
         fsm.force_terminal(FSMState.FAILED, f"unhandled:{type(e).__name__}")
@@ -2358,12 +2573,13 @@ def _run_omni_ask_scoped(
     route_decision, text, prof, erp, history, prev_slots, eff_perm, omni_cfg,
     native_mode, _emit, base_context, images, previous_draft, attachments,
     plan_usage, planner_ms, draft_events, action_events, plan, on_event,
-    fsm=None, trace=None, budget=None,
+    fsm=None, trace=None, budget=None, discard_events=None,
 ):
     from .blackboard import RunBlackboard
     tool_ctx = toolsmod.ToolContext(
         erp=erp, on_event=_emit, images=images,
         previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
+        omni_cfg=omni_cfg,
     )
     blackboard = RunBlackboard()
 
@@ -2408,6 +2624,7 @@ def _run_omni_ask_scoped(
             resp.setdefault("partial_failures", [])
             resp["action_slots"] = _build_action_slots(
                 prev_slots, resp.get("actions"), resp.get("clarifications"),
+                discard_events=discard_events, user_text=text,
             )
             return resp
 
@@ -2450,5 +2667,6 @@ def _run_omni_ask_scoped(
     res.setdefault("partial_failures", [])
     res["action_slots"] = _build_action_slots(
         prev_slots, res.get("actions"), res.get("clarifications"),
+        discard_events=discard_events, user_text=text,
     )
     return res

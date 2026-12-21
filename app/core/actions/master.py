@@ -5,7 +5,12 @@ K1：所有用户字段必须先过 `schema.normalize_master_fields()`（Java ca
 只读字段硬拒、未知字段硬拒、期初字段自动升 L3、多单位改价澄清、序列号/批次/单位组护栏）。
 """
 from ..erp import get_client
-from .base import compute_diff, make_action_draft, master_before_snapshot
+from .base import (
+    attach_replace_slot,
+    compute_diff,
+    make_action_draft,
+    master_before_snapshot,
+)
 from .resolver import master_clarification, resolve_master_target
 from .schema import (
     ENTITY_LABELS,
@@ -57,11 +62,11 @@ def resolve_master_create(payload, erp=None):
             if nm:
                 raw_fields["name"] = nm
     if entity not in ENTITY_LABELS:
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "master.create", "master", "L1", "新建主数据",
             {"entity": entity, "fields": raw_fields},
             errors=[f"不支持的主数据实体：{entity}"],
-        )
+        ), p)
     norm = normalize_master_fields(entity, raw_fields, erp=erp, for_create=True)
     if norm.get("clarification"):
         return norm["clarification"]
@@ -71,14 +76,14 @@ def resolve_master_create(payload, erp=None):
     disp = fields.get("supplier") or fields.get("name") or ""
     disp_label = master_display_label(entity, fields)
     risk = "L3" if norm.get("l3") else "L1"
-    return make_action_draft(
+    return attach_replace_slot(make_action_draft(
         "master.create", "master", risk, f"新建{disp_label}「{disp}」",
         {"entity": entity, "fields": fields},
         target={"entity": entity},
         summary=f"新建{disp_label}：{disp}", errors=errors,
         warnings=list(norm.get("warnings") or []),
         confirm_code=_l3_confirm_code(norm),
-    )
+    ), p)
 
 
 def resolve_master_update(payload, erp=None):
@@ -89,19 +94,19 @@ def resolve_master_update(payload, erp=None):
     raw_changes = dict(p.get("changes") or {})
     reason = str(p.get("reason") or "修改主数据档案").strip()
     if entity not in ENTITY_LABELS:
-        return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
-                                 errors=[f"不支持的主数据实体：{entity}"])
+        return attach_replace_slot(make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
+                                  errors=[f"不支持的主数据实体：{entity}"]), p)
     rid, located, clarification, loc_errors = _locate(entity, p, erp, "master.update", reason)
     if clarification:
         return clarification
     if loc_errors:
-        return make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
-                                 errors=loc_errors)
+        return attach_replace_slot(make_action_draft("master.update", "master", "L2", "修改主数据", p, reason=reason,
+                                  errors=loc_errors), p)
     before = master_before_snapshot(located) if located else (
         master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None)
     if not before:
-        return make_action_draft("master.update", "master", "L2", f"修改{ENTITY_LABELS[entity]}", p,
-                                 reason=reason, errors=[f"未找到 {entity} ID={rid}"])
+        return attach_replace_slot(make_action_draft("master.update", "master", "L2", f"修改{ENTITY_LABELS[entity]}", p,
+                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"]), p)
     norm = normalize_master_fields(
         entity, raw_changes, erp=erp, before=before,
         unit=str(p.get("unit") or ""), bar_code=str(p.get("bar_code") or p.get("barcode") or ""),
@@ -116,21 +121,21 @@ def resolve_master_update(payload, erp=None):
     label = ENTITY_LABELS[entity]
     disp = before.get("supplier") or before.get("name") or str(rid)
     if errors:
-        return make_action_draft(
+        return attach_replace_slot(make_action_draft(
             "master.update", "master", "L2", f"修改{label}「{disp}」",
             {"entity": entity, "id": int(rid), "fields": after},
             target={"entity": entity, "id": int(rid)},
             before=before, diff=diff, reason=reason,
             summary=f"修改{label}「{disp}」（{len(diff)} 项变更）",
             warnings=list(norm.get("warnings") or []), errors=errors,
-        )
+        ), p)
     if not diff:
-        return make_action_draft("master.update", "master", "L2", f"修改{label}「{disp}」", p,
-                                 before=before, reason=reason,
-                                 warnings=list(norm.get("warnings") or []),
-                                 errors=["未检测到任何变更字段"])
+        return attach_replace_slot(make_action_draft("master.update", "master", "L2", f"修改{label}「{disp}」", p,
+                                  before=before, reason=reason,
+                                  warnings=list(norm.get("warnings") or []),
+                                  errors=["未检测到任何变更字段"]), p)
     risk = "L3" if norm.get("l3") else "L2"
-    return make_action_draft(
+    return attach_replace_slot(make_action_draft(
         "master.update", "master", risk, f"修改{label}「{disp}」",
         {"entity": entity, "id": int(rid), "fields": after},
         target={"entity": entity, "id": int(rid)},
@@ -138,7 +143,7 @@ def resolve_master_update(payload, erp=None):
         summary=f"修改{label}「{disp}」（{len(diff)} 项变更）",
         warnings=list(norm.get("warnings") or []),
         confirm_code=_l3_confirm_code(norm),
-    )
+    ), p)
 
 
 def resolve_master_toggle(payload, erp=None):
@@ -149,19 +154,19 @@ def resolve_master_toggle(payload, erp=None):
     enabled = bool(p.get("enabled"))
     reason = str(p.get("reason") or ("启用档案" if enabled else "停用档案")).strip()
     if entity not in ENTITY_LABELS or entity == "category":
-        return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
-                                 errors=[f"实体 {entity} 不支持启用/停用"])
+        return attach_replace_slot(make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
+                                  errors=[f"实体 {entity} 不支持启用/停用"]), p)
     rid, located, clarification, loc_errors = _locate(entity, p, erp, "master.toggle", reason)
     if clarification:
         return clarification
     if loc_errors:
-        return make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
-                                 errors=loc_errors)
+        return attach_replace_slot(make_action_draft("master.toggle", "master", "L2", "启停主数据", p, reason=reason,
+                                  errors=loc_errors), p)
     before = master_before_snapshot(located) if located else (
         master_before_snapshot(erp.master_get(entity, int(rid))) if hasattr(erp, "master_get") else None)
     if not before:
-        return make_action_draft("master.toggle", "master", "L2", f"启停{ENTITY_LABELS[entity]}", p,
-                                 reason=reason, errors=[f"未找到 {entity} ID={rid}"])
+        return attach_replace_slot(make_action_draft("master.toggle", "master", "L2", f"启停{ENTITY_LABELS[entity]}", p,
+                                  reason=reason, errors=[f"未找到 {entity} ID={rid}"]), p)
     old_en = bool(before.get("enabled", True))
     diff = compute_diff({"enabled": old_en}, {"enabled": enabled})
     warnings = []
@@ -184,14 +189,14 @@ def resolve_master_toggle(payload, erp=None):
     label = ENTITY_LABELS[entity]
     disp = before.get("supplier") or before.get("name") or str(rid)
     act = "启用" if enabled else "停用"
-    return make_action_draft(
+    return attach_replace_slot(make_action_draft(
         "master.toggle", "master", "L2", f"{act}{label}「{disp}」",
         {"entity": entity, "id": int(rid), "enabled": enabled},
         target={"entity": entity, "id": int(rid)},
         before=before, diff=diff, reason=reason,
         summary=f"{act}{label}「{disp}」",
         warnings=warnings,
-    )
+    ), p)
 
 
 def execute_master_action(action, erp):

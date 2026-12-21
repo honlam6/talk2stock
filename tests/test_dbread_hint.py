@@ -54,7 +54,7 @@ class TestTableHint(unittest.TestCase):
         ]
         with mock.patch.object(dbmod, "_schema_rows", return_value=schema_rows), \
              mock.patch.object(dbmod, "_run", side_effect=dbmod.DbError(err)):
-            data, _ = dbmod.sql_query({"sql": "SELECT h.supplier_id FROM jsh_depot_head h JOIN jsh_supplier s ON s.id=h.supplier_id"})
+            data, _ = dbmod.sql_query({"sql": "SELECT h.supplier_id FROM jsh_depot_head h JOIN jsh_supplier s ON s.id=h.supplier_id WHERE h.delete_flag='0' AND s.delete_flag='0'"})
         self.assertIn("真实字段", data["hint"])
         self.assertIn("organ_id", data["hint"])
         self.assertIn("discount_last_money", data["hint"])

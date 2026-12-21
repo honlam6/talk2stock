@@ -199,9 +199,9 @@ def _stock_warning_detail(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_transfer(args, ctx):
-    from ..actions import bill as billact
+    from .. import actions as actmod
     p = dict(args or {}, biz="allocation_out")
-    action = billact.resolve_bill_create(p, ctx.erp)
+    action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "调拨草稿")
 
 
@@ -211,7 +211,8 @@ def _draft_transfer(args, ctx):
     args_schema={
         "type": "object",
         "properties": {
-            "biz": {"type": "string", "description": "assemble（组装单）或 disassemble（拆卸单）"},
+            "biz": {"type": "string", "enum": ["assemble", "disassemble"],
+                    "description": "assemble（组装单）或 disassemble（拆卸单）"},
             "depot": {"type": "string", "description": "仓库"},
             "remark": {"type": "string"},
             "items": {
@@ -238,11 +239,11 @@ def _draft_transfer(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_assemble(args, ctx):
-    from ..actions import bill as billact
+    from .. import actions as actmod
     p = dict(args or {})
     if p.get("biz") not in ("assemble", "disassemble"):
         p["biz"] = "assemble"
-    action = billact.resolve_bill_create(p, ctx.erp)
+    action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "组装/拆卸草稿")
 
 
@@ -277,9 +278,9 @@ def _draft_assemble(args, ctx):
     terminal_on_draft=True,
 )
 def _draft_stocktake(args, ctx):
-    from ..actions import bill as billact
+    from .. import actions as actmod
     p = dict(args or {}, biz="stocktake")
-    action = billact.resolve_bill_create(p, ctx.erp)
+    action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "盘点录入草稿",
                         obs_extra={"reverse_hint": action.get("reverse_hint", "")})
 

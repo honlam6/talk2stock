@@ -80,7 +80,8 @@ class TestWpDPerf(unittest.TestCase):
         seen_prompts = []
 
         def _fake_chat(prof, msgs, **kw):
-            seen_prompts.append(msgs[0]["content"])
+            # append_only 模式下 msgs[0] 是静态 system prompt，观察与重复调用提示追加在末尾 user 消息
+            seen_prompts.append(msgs[-1]["content"])
             if len(seen_prompts) == 1:
                 return json.dumps({"thought": "查", "tool": "stock_query", "args": {"material": "可乐"}})
             if len(seen_prompts) == 2:

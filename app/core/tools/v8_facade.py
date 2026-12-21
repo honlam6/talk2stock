@@ -33,7 +33,7 @@ from . import ToolSpec, REGISTRY, ensure_loaded
 #: 启发式估算（无 tiktoken 时）= 3259 tok，故上限取 3400（两者都留余量）。
 #: 旧版手写 13 门面虽只有 1605 tok，但丢失了底层枚举/必填/类型（draft_finance 描述写中文、
 #: 底层只认英文码 → 起草必然失败），并把 L3 作废伪装成 L2。正确性优先于 token  diet。
-V8_FACADE_TOKEN_CEILING = 3400
+V8_FACADE_TOKEN_CEILING = 3800
 
 _RISK_ORDER = {"L0": 0, "L1": 1, "L2": 2, "L3": 3}
 
@@ -44,7 +44,7 @@ _RISK_ORDER = {"L0": 0, "L1": 1, "L2": 2, "L3": 3}
 FACADE_TARGETS = {
     "draft_bill": {
         "sel": "kind",
-        "base": "起草进销存单据（只出待人工确认草稿，绝不写库）",
+        "base": "起草进销存单据（只出草稿）",
         "map": {
             "order": "draft_order",
             "purchase_order": "draft_purchase_order",
@@ -57,27 +57,27 @@ FACADE_TARGETS = {
     },
     "draft_finance": {
         "sel": "action",
-        "base": "起草财务单（只出待人工确认草稿）",
+        "base": "起草财务单（只出草稿）",
         "map": {"create": "draft_finance"},
     },
     "draft_finance_update": {
         "sel": "action",
-        "base": "起草修改未审核财务单（只出待人工确认草稿）",
+        "base": "起草改未审财务单（只出草稿）",
         "map": {"update": "draft_finance_update"},
     },
     "draft_master": {
         "sel": "action",
-        "base": "起草新建主数据（客户/供应商/商品/仓库/账户/会员，只出草稿）",
+        "base": "起草建主数据（只出草稿）",
         "map": {"create": "draft_master_create"},
     },
     "draft_master_update": {
         "sel": "action",
-        "base": "起草修改/启停主数据（只出待人工确认草稿）",
+        "base": "起草改/启停主数据（只出草稿）",
         "map": {"update": "draft_master_update", "toggle": "draft_master_toggle"},
     },
     "draft_workflow": {
         "sel": "action",
-        "base": "起草单据流转（改单/审核/反审核/结案，只出待人工确认草稿）",
+        "base": "起草单据流转（改单/审/反审/结案，只出草稿）",
         "map": {
             "update": "draft_bill_update",
             "audit": "draft_bill_audit",
@@ -86,7 +86,7 @@ FACADE_TARGETS = {
     },
     "draft_void": {
         "sel": "action",
-        "base": "起草作废未审核单据（L3 高危，仅管理员，只出草稿）",
+        "base": "起草作废未审单据（L3，仅管理员）",
         "map": {"void": "draft_bill_void"},
     },
     "erp_bills": {
@@ -144,7 +144,6 @@ FACADE_TARGETS = {
             "profit": "report_profit",
             "party_rank": "report_party_rank",
             "official": "report_official",
-            "export": "export_report",
         },
     },
     "erp_sql": {
@@ -154,12 +153,13 @@ FACADE_TARGETS = {
     },
     "erp_system": {
         "sel": "action",
-        "base": "系统信息",
+        "base": "系统信息与导出",
         "map": {
             "permissions": "my_permissions",
             "docs": "search_docs",
             "logs": "system_logs",
             "messages": "system_messages",
+            "export": "export_report",
         },
     },
 }
@@ -208,6 +208,32 @@ def _build_schema(name):
                 continue
             props[k] = dict(p)
     props[sel] = {"type": "string", "enum": sorted(cfg["map"].keys())}
+    if name in ("draft_bill", "draft_finance", "draft_master", "draft_workflow"):
+        props["replace_slot"] = {"type": "integer", "description": "原地替换槽位号"}
+    if name in ("draft_bill", "draft_finance"):
+        props["oper_time"] = {"type": "string", "description": "业务日期YYYY-MM-DD"}
+    if name == "draft_bill":
+        # v9 统一进销存草稿门面：支持单单 biz+items（无需 kind）和批量 bills[]（1-10张）
+        props["pay_amount"] = {"type": "number", "description": "实付/实收金额"}
+        if isinstance(props.get("items"), dict) and isinstance(props["items"].get("items"), dict):
+            it_props = dict(props["items"]["items"].get("properties") or {})
+            it_props["tax_rate"] = {"type": "number", "description": "税率%如13"}
+            props["items"] = dict(props["items"], items=dict(props["items"]["items"], properties=it_props))
+        if "biz" in props:
+            props["biz"] = {
+                "type": "string",
+                "enum": [
+                    "purchase_apply", "purchase_order", "purchase_in", "purchase_return",
+                    "sale_order", "sale_out", "sale_return", "retail_out", "retail_back",
+                    "other_in", "other_out", "allocation_out", "assemble", "disassemble", "stocktake",
+                ],
+            }
+        props["bills"] = {
+            "type": "array",
+            "description": "批量1-10张[{biz,party,depot,to_depot,oper_time,pay_amount,items,remark,pay_type,account}]",
+            "items": {"type": "object"},
+        }
+        return {"type": "object", "properties": props}, conflicts
     return {"type": "object", "properties": props, "required": [sel]}, conflicts
 
 
@@ -225,6 +251,12 @@ def _build_desc(name):
         tsp = REGISTRY.get(target_name)
         if tsp is None:
             continue
+        if name == "erp_inventory" and action == "stock":
+            parts.append("stock=material(或depot/min_stock/top)")
+            continue
+        if name == "erp_report" and action == "month":
+            parts.append("month可选month=YYYY-MM")
+            continue
         req = [r for r in (tsp.args_schema.get("required") or []) if r != sel]
         # 无必填参数的动作不进「必填」清单——「action=无」对模型是零信息字节
         if req:
@@ -234,64 +266,101 @@ def _build_desc(name):
     return "%s。必填：%s。" % (cfg["base"], "；".join(parts))
 
 
-#: 只有这些参数保留极短说明（语义不自明或格式有讲究），其余只给 type/enum，省 ~700 tok
+#: 只有这些参数保留极短说明（语义不自明或格式有讲究），其余只给 type/enum，省 token
 _DESC_KEEP = {
-    "ftype", "to_status", "report_key", "date", "begin_date", "end_date", "limit",
-    "days", "top", "query", "keyword", "entity", "sub_type", "order_type", "status",
-    "format", "material", "party", "depot", "number", "numbers", "reason", "changes",
-    "enabled", "fields", "items", "text", "sql", "table", "amount", "account",
+    "ftype", "to_status", "report_key", "date", "month", "begin_date", "end_date", "limit",
+    "days", "top", "query", "keyword", "entity", "sub_type", "order_type", "order_number",
+    "status", "format", "material", "material_id", "sn_or_batch", "party", "depot", "to_depot",
+    "number", "numbers", "reason", "changes", "enabled", "fields", "items", "text", "sql",
+    "table", "amount", "account", "account_id", "to_account", "to_account_id", "in_out_item",
+    "source_number", "biz", "bills", "replace_slot", "oper_time", "pay_amount", "min_stock",
+    "headers", "rows", "filename",
 }
 
-#: 按 (门面工具, 参数名) 给出「完整且更短」的模型可见说明，替代旧的 16 字符盲截——
-#: 盲截会把「material|supplier|…」「delete_flag='0'」这类关键信息截成半句话，
-#: 模型甚至可能照着截断值传参（如 entity="supplie"）。
-#: 未命中的参数仍按参数名级 _DESC_SHORT 兜底，再退回 max_desc 截断。
+#: 按 (门面工具, 参数名) 给出「完整且更短」的模型可见说明，替代盲截。
 _DESC_SHORT = {
     "entity": "material|supplier|customer|member|depot|account|person|in_out_item|unit",
-    "fields": "字段字典；entity=supplier 需含 supplier（名称）与 type（客户/供应商/会员）",
-    "enabled": "true=启用，false=停用",
-    "changes": "要修改的表头字段",
-    "reason": "修改/变更/作废原因，必填",
-    "numbers": "批量单据编号，可空",
-    "date": "YYYY-MM-DD，可空",
-    "status": "0=草稿；1=已审核；空=全部",
-    "sub_type": "销售/采购/销售订单/采购订单/销售退货/采购退货，可空",
-    "order_type": "采购订单 或 销售订单",
+    "fields": "字段字典；往来含supplier/type",
+    "enabled": "true启用/false停用",
+    "changes": "表头变更字段",
+    "reason": "必填原因",
+    "numbers": "批量单号",
+    "date": "YYYY-MM-DD",
+    "month": "YYYY-MM",
+    "begin_date": "起YYYY-MM-DD",
+    "end_date": "止YYYY-MM-DD",
+    "status": "0草稿;1已审;空全部",
+    "sub_type": "销售/采购/订单/退货等",
+    "order_type": "采购订单/销售订单",
+    "order_number": "上游订单号",
     "ftype": "收款|付款|收入|支出|转账|收预付款",
-    "begin_date": "开始日期 YYYY-MM-DD",
-    "end_date": "结束日期 YYYY-MM-DD",
-    "material": "商品名，可带型号",
-    "limit": "返回条数上限",
-    "sql": "单条 SELECT；软删除表加 delete_flag='0'",
-    "table": "表名，如 jsh_supplier",
+    "material": "商品名",
+    "material_id": "商品ID",
+    "sn_or_batch": "序列号/批次",
+    "party": "往来单位",
+    "depot": "仓库",
+    "to_depot": "调入仓",
+    "items": "明细",
+    "source_number": "核销源单号",
+    "in_out_item": "收支项目名",
+    "account_id": "结算账户ID",
+    "to_account": "转入账户名",
+    "to_account_id": "转入账户ID",
+    "limit": "上限",
+    "sql": "SELECT;加delete_flag='0'",
+    "table": "表名如jsh_supplier",
+    "replace_slot": "原地替换槽位号",
+    "oper_time": "业务日期YYYY-MM-DD",
+    "pay_amount": "实付/实收金额",
+    "min_stock": "库存阈值如500",
+    "headers": "表头列名数组",
+    "rows": "非空二维数据行数组",
+    "filename": "文件名如对账表.xlsx",
 }
 
-#: 工具相关的参数说明（同名参数在不同门面工具里语义不同，必须按工具区分）
+#: 工具相关的参数说明（同名参数在不同门面工具里语义不同，按工具区分）
 _DESC_SHORT_BY_TOOL = {
-    ("draft_bill", "text"): "业务原话，代词按会话补全",
-    ("draft_bill", "party"): "供应商名称；采购订单必填",
-    ("draft_bill", "account"): "收款账户名称（零售/销售可选）",
-    ("draft_finance", "party"): "客户/供应商/会员名称（转账可空）",
-    ("draft_finance", "number"): "财务单编号，如 SK001",
-    ("draft_finance_update", "number"): "财务单编号，如 SK001",
-    ("draft_void", "number"): "单据编号；可唯一定位并生成乐观锁快照",
-    ("draft_workflow", "number"): "原单据编号，无需先查 ID",
-    ("erp_bills", "number"): "单据编号，如 XSCK001",
+    ("draft_bill", "text"): "原话",
+    ("draft_bill", "party"): "往来单位名",
+    ("draft_bill", "account"): "账户名",
+    ("draft_bill", "biz"): "子类型码",
+    ("draft_finance", "party"): "往来单位(转账可空)",
+    ("draft_finance", "number"): "财务单号",
+    ("draft_finance_update", "number"): "财务单号",
+    ("draft_void", "number"): "单号",
+    ("draft_workflow", "number"): "原单号",
+    ("erp_bills", "number"): "单号",
+    ("erp_bills", "status"): "0草稿;1已审;2已完成;3部分完成",
+    ("erp_system", "status"): "1未读;2已读",
 }
 
 
-def _build_compact_schema(schema, max_desc=16, tool_name=""):
-    """模型可见的精简 schema：保留 type/enum/items；仅对语义不自明的参数保留极短说明。"""
+def _build_compact_schema(schema, max_desc=48, tool_name=""):
+    """模型可见的精简 schema：保留 type/enum/items；仅对语义不自明的参数保留完整短说明，不盲截。"""
     props = {}
     for k, p in (schema.get("properties") or {}).items():
         if not isinstance(p, dict):
             props[k] = p
             continue
         nv = {kk: vv for kk, vv in p.items() if kk in ("type", "enum", "items")}
+        if k == "items" and isinstance(nv.get("items"), dict) and isinstance(nv["items"].get("properties"), dict):
+            cprops = {}
+            for ik, iv in nv["items"]["properties"].items():
+                if isinstance(iv, dict):
+                    cprops[ik] = {kk: vv for kk, vv in iv.items() if kk in ("type", "enum")}
+                else:
+                    cprops[ik] = iv
+            citems = {"type": "object", "properties": cprops}
+            if nv["items"].get("required"):
+                citems["required"] = list(nv["items"]["required"])
+            nv["items"] = citems
         desc = str(p.get("description") or "").strip()
-        if desc and not nv.get("enum") and k in _DESC_KEEP:
-            short = _DESC_SHORT_BY_TOOL.get((tool_name, k)) or _DESC_SHORT.get(k)
-            nv["description"] = short or desc[:max_desc]
+        short = _DESC_SHORT_BY_TOOL.get((tool_name, k)) or _DESC_SHORT.get(k)
+        if short and k in _DESC_KEEP and not nv.get("enum"):
+            nv["description"] = short
+        elif desc and k in _DESC_KEEP and not nv.get("enum"):
+            # 不再使用 16 字符盲截；保留完整短说明
+            nv["description"] = desc[:max_desc]
         props[k] = nv
     out = {"type": "object", "properties": props}
     if schema.get("required"):
@@ -368,34 +437,296 @@ def _stray_params(name, action, target, payload, tprops):
     }
 
 
+_BIZ_TO_PERM_TOOL = {
+    "purchase_apply": "draft_purchase_order",
+    "purchase_order": "draft_purchase_order",
+    "purchase_in": "draft_order",
+    "purchase_return": "draft_order",
+    "sale_order": "draft_sales_order",
+    "sale_out": "draft_sales_order",
+    "sale_return": "draft_order",
+    "retail_out": "draft_sales_order",
+    "retail_back": "draft_sales_order",
+    "other_in": "draft_order",
+    "other_out": "draft_order",
+    "allocation_out": "draft_transfer",
+    "assemble": "draft_assemble",
+    "disassemble": "draft_assemble",
+    "stocktake": "draft_stocktake",
+}
+
+
+def _bill_total_from_action(act):
+    items = ((act or {}).get("payload") or {}).get("items") or []
+    total = 0.0
+    for it in items:
+        if isinstance(it, dict):
+            try:
+                total += float(it.get("amount") or (float(it.get("qty") or 0) * float(it.get("price") or 0)))
+            except (TypeError, ValueError):
+                pass
+    return round(total, 2)
+
+
+def _attach_replace_slot(res, replace_slot):
+    """确保 replace_slot 透传至 extra 及 action_draft（不破坏严格 schema 校验）。"""
+    if replace_slot is None:
+        return res
+    try:
+        slot = int(replace_slot)
+    except (TypeError, ValueError):
+        return res
+    if isinstance(res, tuple) and len(res) == 3:
+        obs, note, extra = res
+        extra_out = dict(extra) if isinstance(extra, dict) else {}
+    elif isinstance(res, tuple) and len(res) == 2:
+        obs, note = res
+        extra_out = {}
+    else:
+        return res
+    extra_out["replace_slot"] = slot
+    act = extra_out.get("action_draft")
+    if isinstance(act, dict):
+        act["replace_slot"] = slot
+        if isinstance(act.get("payload"), dict):
+            act["payload"]["replace_slot"] = slot
+    return obs, note, extra_out
+
+
+def _draft_bill_struct(bill_payload, ctx):
+    """结构化单据起草：过权限门 → actmod.resolve_action('bill.create', ...) → draft_result。"""
+    from .. import actions as actmod
+    from . import draft_result
+    p = dict(bill_payload or {})
+    biz = str(p.get("biz") or "").strip()
+    if not biz:
+        return error_envelope("缺少单据类型 biz", "SCHEMA_VALIDATION_ERROR", tool="draft_bill")
+    replace_slot = p.get("replace_slot")
+    omni_cfg = getattr(ctx, "omni_cfg", None) or cfgmod.omni_config()
+    perm_tool_name = _BIZ_TO_PERM_TOOL.get(biz, "draft_order")
+    perm_spec = REGISTRY.get(perm_tool_name)
+    if perm_spec is not None:
+        allowed, reason = permsmod.check_tool_allowed(perm_spec, perm_ctx=ctx.perm_ctx, omni_cfg=omni_cfg)
+        if not allowed:
+            return error_envelope(reason or ("无权起草 %s" % biz), "PERMISSION_DENIED", tool=perm_tool_name)
+    action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=omni_cfg)
+    return _attach_replace_slot(draft_result(action, ctx, action.get("title") or "单据草稿"), replace_slot)
+
+
+def _draft_bill_batch(raw_bills, ctx, default_replace_slot=None):
+    """批量起草 1–10 张进销存单据，返回 extra['action_drafts']。"""
+    if not isinstance(raw_bills, list) or not raw_bills:
+        return error_envelope("bills 必须是非空数组（1–10 张）", "SCHEMA_VALIDATION_ERROR", tool="draft_bill")
+    if len(raw_bills) > 10:
+        return error_envelope("单次最多批量起草 10 张单据，请分批调用", "SCHEMA_VALIDATION_ERROR", tool="draft_bill")
+    action_drafts = []
+    summaries = []
+    clarifications = []
+    for idx, b in enumerate(raw_bills, 1):
+        if not isinstance(b, dict):
+            summaries.append({
+                "index": idx, "biz": "", "party": "", "total": 0.0,
+                "warnings": [], "errors": ["单据条目必须是对象"], "summary": "格式错误",
+            })
+            continue
+        b_pay = dict(b)
+        if default_replace_slot is not None and b_pay.get("replace_slot") is None and len(raw_bills) == 1:
+            b_pay["replace_slot"] = default_replace_slot
+        biz = str(b_pay.get("biz") or "").strip()
+        party = str(b_pay.get("party") or "").strip()
+        res = _draft_bill_struct(b_pay, ctx)
+        if isinstance(res, tuple) and len(res) == 3:
+            obs, note, extra = res
+        elif isinstance(res, tuple) and len(res) == 2:
+            obs, note, extra = res[0], res[1], {}
+        else:
+            obs, note, extra = (res if isinstance(res, dict) else {"error": str(res)}), "", {}
+        if isinstance(extra, dict) and extra.get("action_draft"):
+            act = extra["action_draft"]
+            tok = extra.get("confirm_token") or ""
+            action_drafts.append({
+                "action_draft": act,
+                "confirm_token": tok,
+                "gate": {"confirm_token": tok, "risk": act.get("risk", "L1")},
+            })
+            summaries.append({
+                "index": idx,
+                "biz": ((act.get("payload") or {}).get("biz") or biz),
+                "party": ((act.get("payload") or {}).get("party") or party),
+                "total": _bill_total_from_action(act),
+                "warnings": list(act.get("warnings") or []),
+                "errors": list(act.get("errors") or []),
+                "summary": str(act.get("summary") or note or ""),
+            })
+        elif isinstance(extra, dict) and extra.get("clarification"):
+            clar = extra["clarification"]
+            clarifications.append(clar)
+            q = str(clar.get("question") or note or "需要补充信息")
+            summaries.append({
+                "index": idx, "biz": biz, "party": party, "total": 0.0,
+                "warnings": [], "errors": [q], "summary": q,
+            })
+        else:
+            err = ""
+            errs = []
+            if isinstance(obs, dict):
+                err = str(obs.get("error") or obs.get("message") or "")
+                errs = [str(e) for e in (obs.get("errors") or []) if e]
+            if err and err not in errs:
+                errs.insert(0, err)
+            summaries.append({
+                "index": idx, "biz": biz, "party": party, "total": 0.0,
+                "warnings": [], "errors": errs or ["起草失败"], "summary": err or "起草失败",
+            })
+    obs_out = {
+        "drafted": bool(action_drafts),
+        "count": len(action_drafts),
+        "bills": summaries,
+    }
+    if action_drafts:
+        note = "已批量起草 %d 张单据草稿（待人工确认）：%s。" % (
+            len(action_drafts),
+            "；".join(s["summary"] for s in summaries if s.get("summary"))[:300],
+        )
+    else:
+        note = "批量起草未生成有效草稿：" + "；".join(
+            (s["errors"][0] if s["errors"] else s["summary"]) for s in summaries
+        )[:300]
+    extra_out = {"action_drafts": action_drafts}
+    if clarifications and not action_drafts:
+        extra_out["clarifications"] = clarifications
+        extra_out["clarification"] = clarifications[0]
+    return obs_out, note, extra_out
+
+
 def _make_handler(name):
     cfg = FACADE_TARGETS[name]
     sel, mapping = cfg["sel"], cfg["map"]
 
     def handler(args, ctx):
         payload = dict(args or {})
-        action = payload.pop(sel, None)
+        if name == "draft_bill":
+            raw_bills = payload.pop("bills", None)
+            if raw_bills is not None:
+                return _draft_bill_batch(raw_bills, ctx, default_replace_slot=payload.get("replace_slot"))
+            kind = payload.pop(sel, None)
+            # v9 统一结构化直达：有 biz + items 时无需 kind 直接走 bill.create；
+            # kind="order" 仅在无 items 且给了 text 时回落 legacy draft_order。
+            has_items = isinstance(payload.get("items"), list) and len(payload.get("items")) > 0
+            if payload.get("biz") and has_items and (kind is None or str(kind) in ("", "order", "purchase_order", "sales_order", "transfer", "assemble", "stocktake")):
+                return _draft_bill_struct(payload, ctx)
+            if kind is None:
+                if payload.get("order_number"):
+                    kind = "order_to_bill"
+                elif str(payload.get("text") or "").strip() and not has_items:
+                    kind = "order"
+                elif has_items:
+                    return error_envelope("起草单据需指定 biz（或传 bills 数组），可选：purchase_in/sale_out/purchase_order/sale_order/retail_out/allocation_out 等", "SCHEMA_VALIDATION_ERROR", tool="draft_bill")
+                else:
+                    return error_envelope("请提供 bills 数组、biz+items 或原话 text", "SCHEMA_VALIDATION_ERROR", tool="draft_bill")
+            action = kind
+        else:
+            action = payload.pop(sel, None)
         if action is None or str(action) not in mapping:
             return error_envelope(
                 "不支持的%s：%s，可选：%s" % (sel, action, "、".join(sorted(mapping))),
                 "UNKNOWN_ACTION")
-        target = mapping[str(action)]
+        action_s = str(action)
+        # 派发前必填参数校验（减少无效调用与模糊报错）
+        if name == "erp_bills" and action_s == "detail":
+            if not str(payload.get("number") or "").strip():
+                return error_envelope(
+                    "action=detail 缺少必填参数 number（单据编号）；未知单号请先调 action='query' 或 action='recent'",
+                    "SCHEMA_VALIDATION_ERROR", tool="bill_detail",
+                )
+        if name == "erp_report" and action_s == "official":
+            if not str(payload.get("report_key") or "").strip():
+                ro_spec = REGISTRY.get("report_official")
+                valid_keys = (((ro_spec.args_schema.get("properties") or {}).get("report_key") or {}).get("enum") or []) if ro_spec else []
+                return error_envelope(
+                    "action=official 缺少必填参数 report_key，可选：" + "、".join(valid_keys),
+                    "SCHEMA_VALIDATION_ERROR", tool="report_official",
+                )
+        if name == "erp_inventory" and action_s == "stock":
+            has_any = any([
+                str(payload.get("material") or "").strip(),
+                payload.get("material_id") not in (None, ""),
+                str(payload.get("depot") or "").strip(),
+                payload.get("min_stock") not in (None, ""),
+                payload.get("top") not in (None, ""),
+            ])
+            if not has_any:
+                return error_envelope(
+                    "action=stock 需传 material（商品名）或 depot（按仓查库存Top）或 min_stock（按库存阈值筛选）",
+                    "SCHEMA_VALIDATION_ERROR", tool="stock_query",
+                )
+        # 容错派发：减少模型因门面并集参数误传而陷入 SCHEMA_VALIDATION_ERROR 死循环
+        if name == "draft_bill" and action_s in ("sales_order", "purchase_order"):
+            has_struct = bool(payload.get("party") or payload.get("items"))
+            has_text = bool(str(payload.get("text") or "").strip())
+            if has_text and has_struct:
+                payload.pop("text", None)
+            elif has_text and not has_struct and not payload.get("biz"):
+                action_s = "order"
+                payload.pop("biz", None)
+        if name == "erp_finance" and action_s == "statement":
+            if not str(payload.get("party") or "").strip():
+                clar = {
+                    "question": "请问你要查询哪个客户或供应商的对账单？",
+                    "field": "party",
+                    "options": [],
+                    "allow_custom": True,
+                    "multi_select": False,
+                    "source": "erp_finance.statement",
+                }
+                return (
+                    {"status": "needs_clarification", "clarification": clar},
+                    clar["question"],
+                    {"clarification": clar},
+                )
+        if name == "erp_system" and action_s == "export":
+            from .. import export as exportmod
+            norm_h, norm_r = exportmod.normalize_export_table(payload)
+            for alias_k in ("data", "records", "items"):
+                payload.pop(alias_k, None)
+            payload["headers"] = [str(h) for h in norm_h]
+            payload["rows"] = [
+                ["" if v is None else str(v) for v in row]
+                for row in norm_r
+            ]
+        target = mapping[action_s]
         tsp = REGISTRY.get(target)
+        replace_slot_to_attach = None
         if tsp is not None:
             tprops = tsp.args_schema.get("properties") or {}
-            if "text" in tprops and payload.get("text") is None:
-                # 目标需要自然语言 text：模型给了结构化字段就合成，绝不静默丢弃
+            if name in ("draft_bill", "draft_finance", "draft_master", "draft_workflow"):
+                if "replace_slot" in payload:
+                    if "replace_slot" in tprops:
+                        replace_slot_to_attach = payload.get("replace_slot")
+                    else:
+                        replace_slot_to_attach = payload.pop("replace_slot")
+            if name == "draft_bill":
+                for extra_k in ("oper_time", "pay_amount"):
+                    if extra_k in payload and extra_k not in tprops:
+                        payload.pop(extra_k, None)
+            if "text" in tprops:
+                # 目标需要自然语言 text：模型给了结构化字段就合成并消费掉，绝不静默丢弃也不误报 stray
                 synth = _synthesize_text(payload)
                 if synth:
-                    payload["text"] = synth
-            stray = _stray_params(name, str(action), target, payload, tprops)
+                    cur_text = str(payload.get("text") or "").strip()
+                    payload["text"] = (cur_text + "，" + synth) if cur_text else synth
+                    for sk in ("biz", "party", "depot", "to_depot", "account", "items", "remark"):
+                        if sk not in tprops:
+                            payload.pop(sk, None)
+            stray = _stray_params(name, action_s, target, payload, tprops)
             if stray:
                 # 错误码沿用 SCHEMA_VALIDATION_ERROR（语义没变：参数对该动作非法），
                 # 但把「哪个动作才收」写进消息，模型能一次改对而不是反复试。
                 return error_envelope(stray["message"], "SCHEMA_VALIDATION_ERROR",
                                       tool=target, unsupported_params=stray["params"],
                                       accepted_by=stray["accepted_by"])
-        return _dispatch_underlying(target, payload, ctx)
+        res = _dispatch_underlying(target, payload, ctx)
+        return _attach_replace_slot(res, replace_slot_to_attach)
 
     return handler
 
@@ -418,22 +749,108 @@ def _h_session_search(args, ctx):
                                  limit=args.get("limit") or 5)
 
 
+def _normalize_clar(raw):
+    a = raw if isinstance(raw, dict) else {}
+    question = str(a.get("question") or "").strip() or "请补充关键信息？"
+    field = str(a.get("field") or "").strip()
+    raw_opts = a.get("options") if isinstance(a.get("options"), list) else []
+    options = []
+    for o in raw_opts:
+        if isinstance(o, dict):
+            label = str(o.get("label") or o.get("value") or "").strip()
+            value = str(o.get("value") if o.get("value") not in (None, "") else label).strip()
+            if not label and not value:
+                continue
+            item = {"label": label or value, "value": value or label}
+            hint = str(o.get("hint") or "").strip()
+            if hint:
+                item["hint"] = hint
+            options.append(item)
+        elif isinstance(o, str) and o.strip():
+            s = o.strip()
+            options.append({"label": s, "value": s})
+    allow_custom = True if a.get("allow_custom") is None else bool(a.get("allow_custom"))
+    multi_select = bool(a.get("multi_select"))
+    return {
+        "question": question,
+        "field": field,
+        "options": options,
+        "allow_custom": allow_custom,
+        "multi_select": multi_select,
+        "source": "ask_user",
+    }
+
+
+def _h_ask_user(args, ctx):
+    a = args or {}
+    raw_qs = a.get("questions")
+    if isinstance(raw_qs, list) and raw_qs:
+        qs = [_normalize_clar(q) for q in raw_qs if isinstance(q, dict)]
+        if not qs:
+            qs = [_normalize_clar(a)]
+    else:
+        qs = [_normalize_clar(a)]
+    obs = {
+        "recorded": True,
+        "count": len(qs),
+        "hint": "交互选择卡片已附在回复下方。请立刻用简洁中文给出最终回答：先完整汇报你已查到的所有数据与结论，再用一句话引导用户点击下方选项继续，不要再调用工具。",
+    }
+    note = "；".join(q["question"] for q in qs)
+    return obs, note, {"clarifications": qs, "clarification": qs[0]}
+
+
 def _build_native_specs():
     return [
+        ToolSpec(
+            name="ask_user",
+            domain="core",
+            domains=["core"],
+            desc="信息缺失或歧义时发起单条/多条结构化追问卡（可附选项）。",
+            args_schema={
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "中文追问"},
+                    "field": {"type": "string", "description": "缺失字段"},
+                    "options": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string"},
+                                "value": {"type": "string"},
+                                "hint": {"type": "string"},
+                            },
+                            "required": ["label", "value"],
+                        },
+                    },
+                    "allow_custom": {"type": "boolean"},
+                    "multi_select": {"type": "boolean"},
+                    "questions": {
+                        "type": "array",
+                        "description": "多问数组",
+                        "items": {"type": "object"},
+                    },
+                },
+            },
+            handler=_h_ask_user,
+            read_only=True,
+            mutates=False,
+            risk="L0",
+            core=True,
+            terminal_on_draft=False,
+        ),
         ToolSpec(
             name="memory",
             domain="core",
             domains=["core"],
-            desc="维护持久记忆（已全量注入上下文）：add 新增、replace 更新、remove 删除。"
-                 "user=个人偏好（仅本人可见）；business=企业规则（仅管理员可写，全程留痕）。"
-                 "只记长期规则/偏好，不记单次流水或事实数据。",
+            desc="维护长期规则记忆：user个人偏好，business企业规则（仅管理员可写）。",
             args_schema={
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["add", "replace", "remove"]},
                     "target": {"type": "string", "enum": ["user", "business"]},
-                    "content": {"type": "string", "description": "新增/替换后的完整条目"},
-                    "old_text": {"type": "string", "description": "replace/remove 时定位条目的唯一子串"},
+                    "content": {"type": "string", "description": "完整条目"},
+                    "old_text": {"type": "string", "description": "定位子串"},
                 },
                 "required": ["action", "target"],
             },
@@ -445,10 +862,29 @@ def _build_native_specs():
             terminal_on_draft=False,
         ),
         ToolSpec(
+            name="cancel_draft",
+            domain="core",
+            domains=["core"],
+            desc="取消待确认草稿槽位（按槽位号或全部取消）。",
+            args_schema={
+                "type": "object",
+                "properties": {
+                    "slot_index": {"type": "integer", "description": "要取消的槽位号，空则取消全部"},
+                    "all": {"type": "boolean", "description": "是否取消全部待确认草稿"},
+                },
+            },
+            handler=lambda args, ctx: _dispatch_underlying("cancel_draft", args, ctx),
+            read_only=True,
+            mutates=False,
+            risk="L0",
+            core=True,
+            terminal_on_draft=False,
+        ),
+        ToolSpec(
             name="session_search",
             domain="core",
             domains=["core"],
-            desc="按关键词检索本人历史对话（仅在用户提到「上次/之前/之前聊过」时使用）。",
+            desc="按关键词检索本人历史对话。",
             args_schema={
                 "type": "object",
                 "properties": {

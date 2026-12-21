@@ -57,8 +57,23 @@ def _clip(v, n):
     return s[:n]
 
 
+def _compact_res(res):
+    """保留提交结果核心字段（ok / bill_no / number / message），防重载后已提交草稿复活。"""
+    if not isinstance(res, dict):
+        return None
+    out = {}
+    if "ok" in res:
+        out["ok"] = bool(res.get("ok"))
+    for k in ("bill_no", "number"):
+        if res.get(k) not in (None, ""):
+            out[k] = _clip(res.get(k), 80)
+    if res.get("message") not in (None, ""):
+        out["message"] = _clip(res.get("message"), 300)
+    return out or None
+
+
 def _lean_draft(p):
-    """草稿载荷瘦身：去掉确认令牌，限制体积；形状保持前端 draftView 可用。"""
+    """草稿载荷瘦身：去掉确认令牌，限制体积；保留 state/res 防重载复活已提交草稿。"""
     if not isinstance(p, dict):
         return None
     bills = []
@@ -68,12 +83,18 @@ def _lean_draft(p):
         preview = dict(b.get("preview") or {})
         preview.pop("confirm_token", None)
         draft = b.get("draft") if isinstance(b.get("draft"), dict) else {}
-        bills.append({
+        item = {
             "draft": draft,
             "preview": preview,
             "attach": [{"path": _clip(a.get("path"), 300), "name": _clip(a.get("name"), 200)}
                        for a in (b.get("attach") or []) if isinstance(a, dict)][:6],
-        })
+        }
+        if b.get("state") not in (None, ""):
+            item["state"] = _clip(b.get("state"), 40)
+        cres = _compact_res(b.get("res"))
+        if cres:
+            item["res"] = cres
+        bills.append(item)
     out = {
         "batch_id": _clip(p.get("batch_id"), 80),
         "raw_text": _clip(p.get("raw_text"), 2000),
@@ -82,6 +103,11 @@ def _lean_draft(p):
         "attachments": [{"name": _clip(a.get("name"), 200)} for a in (p.get("attachments") or []) if isinstance(a, dict)][:6],
         "clarify": p.get("clarify") if isinstance(p.get("clarify"), dict) else None,
     }
+    if p.get("state") not in (None, ""):
+        out["state"] = _clip(p.get("state"), 40)
+    pres = _compact_res(p.get("res"))
+    if pres:
+        out["res"] = pres
     try:
         if len(json.dumps(out, ensure_ascii=False)) > MAX_DRAFT_JSON:
             for b in out["bills"]:
@@ -111,10 +137,16 @@ def _strip_tokens(obj, _depth=0):
 
 
 def _lean_action(a):
-    """v6 ActionDraft 瘦身：去令牌 + 裁剪超大快照，保留前端编辑所需最小字段。"""
+    """v6 ActionDraft 瘦身：去令牌 + 裁剪超大快照，保留 state/res 与前端编辑所需最小字段。"""
     if not isinstance(a, dict):
         return None
     out = _strip_tokens(a)
+    if "res" in out:
+        cres = _compact_res(out.get("res"))
+        if cres:
+            out["res"] = cres
+        else:
+            out.pop("res", None)
     for k in ("before", "ops"):
         v = out.get(k)
         if isinstance(v, (dict, list)):
@@ -125,8 +157,14 @@ def _lean_action(a):
                 out[k] = {"_truncated": True}
     try:
         if len(json.dumps(out, ensure_ascii=False)) > MAX_ACTION_JSON:
+            saved_state = out.get("state")
+            saved_res = out.get("res")
             for k in ("before", "ops", "payload"):
                 out.pop(k, None)
+            if saved_state is not None:
+                out["state"] = saved_state
+            if saved_res is not None:
+                out["res"] = saved_res
             out["_truncated"] = True
     except (TypeError, ValueError):
         pass
@@ -155,6 +193,26 @@ def _lean_plan(p):
     out = {k: p.get(k) for k in ("mode", "domains", "reason", "source") if p.get(k) is not None}
     out["steps"] = steps
     return _strip_tokens(out)
+
+
+def _lean_evidence(items):
+    """结构化来源证明（provenance）瘦身：仅保留工具名/标签/摘要/成功标记。"""
+    if not isinstance(items, list):
+        return []
+    out = []
+    for e in items[:20]:
+        if not isinstance(e, dict):
+            continue
+        tool = _clip(e.get("tool"), 60).strip()
+        if not tool:
+            continue
+        out.append({
+            "tool": tool,
+            "label": _clip(e.get("label") or tool, 60),
+            "summary": _clip(e.get("summary") or "", 160),
+            "ok": bool(e.get("ok")),
+        })
+    return out
 
 
 def _lean_turn(t):
@@ -224,6 +282,14 @@ def _lean_turn(t):
         clars = [x for x in (_lean_clarification(c) for c in (t.get("clarifications") or [])[:6]) if x]
         if clars:
             out["clarifications"] = clars
+        ev = _lean_evidence(t.get("evidence"))
+        if ev:
+            out["evidence"] = ev
+        if t.get("state") not in (None, ""):
+            out["state"] = _clip(t.get("state"), 40)
+        tres = _compact_res(t.get("res"))
+        if tres:
+            out["res"] = tres
         plan = _lean_plan(t.get("plan"))
         if plan:
             out["plan"] = plan

@@ -50,23 +50,41 @@ def _scope_stock_query(data, note, ctx):
 
 @register_tool(
     name="stock_query", domain="inventory", core=True,
-    desc="查某种商品的库存（哪个仓、还剩多少）",
+    desc="查某种商品库存，或按仓库/库存阈值查多商品库存 Top 列表（哪个仓、还剩多少）",
     args_schema=_obj_schema({
         "material": {"type": "string", "description": "商品名（可带型号，如 螺丝（M8×20））"},
         "material_id": {"type": "integer", "description": "商品 ID（同名多规格时用它精确指定）"},
         "depot": {"type": "string", "description": "仓库名，没说就空字符串"},
+        "min_stock": {"type": "number", "description": "库存阈值筛选（如 500 查超过 500 的商品）"},
+        "top": {"type": "integer", "description": "按仓或阈值查库存列表时返回条数，默认10，最大50"},
     }),
-    args_hint='{"material":"商品名","material_id":0,"depot":"仓库名，没说就空字符串"}',
-    examples=["可乐还有多少库存", "成品仓里还有多少矿泉水", "查一下总仓的红牛库存数量",
-              "螺丝 M8×20 还有多少（同名多规格时带型号或用 material_id）"],
+    args_hint='{"material":"商品名","material_id":0,"depot":"仓库名，没说就空字符串","min_stock":null,"top":10}',
+    examples=["可乐还有多少库存", "成品仓里还有多少矿泉水", "总仓库存最多的前5个商品",
+              "哪些商品库存超过500", "螺丝 M8×20 还有多少（同名多规格时带型号或用 material_id）"],
     domains=["inventory", "purchase", "sales"],
 )
 def _t_stock_query(args, ctx):
-    ok, reason = clamp_rest_args(ctx, depot=str((args or {}).get("depot") or "").strip())
+    a = args or {}
+    depot = str(a.get("depot") or "").strip()
+    name = str(a.get("material") or "").strip()
+    mid = a.get("material_id")
+    ok, reason = clamp_rest_args(ctx, depot=depot)
     if not ok:
         return {"error": reason}, None
-    data, note = askmod._stock_query(args, ctx.erp)
-    return _scope_stock_query(data, note, ctx)
+    if not name and mid in (None, "") and not depot and (a.get("min_stock") is not None or a.get("top") is not None):
+        denied = _deny_if_scoped(ctx, "全仓商品库存列表")
+        if denied:
+            return denied
+    res = askmod._stock_query(a, ctx.erp)
+    if isinstance(res, tuple) and len(res) == 3:
+        data, note, extra = res
+        data, note = _scope_stock_query(data, note, ctx)
+        return data, note, extra
+    data, note = res
+    data, note = _scope_stock_query(data, note, ctx)
+    if isinstance(data, dict) and isinstance(data.get("clarification"), dict):
+        return data, note, {"clarification": data["clarification"]}
+    return data, note
 
 
 @register_tool(
@@ -99,9 +117,11 @@ def _t_today_stats(args, ctx):
 
 @register_tool(
     name="month_stats", domain="core", core=True,
-    desc="本月采购、销售、差额",
-    args_schema=_obj_schema(),
-    examples=["本月销售额多少", "这个月采购了多少钱", "查看当月采购销售汇总"],
+    desc="按月查采购、销售、退货与现金流差额（默认本月）",
+    args_schema=_obj_schema({
+        "month": {"type": "string", "description": "月份 YYYY-MM，可空查本月"},
+    }),
+    examples=["本月销售额多少", "这个月采购了多少钱", "查 2026-11 月采购销售汇总"],
     domains=["report", "purchase", "sales", "core"],
 )
 def _t_month_stats(args, ctx):
@@ -234,21 +254,45 @@ def _t_search_history(args, ctx):
     args_schema=_obj_schema({
         "party": {"type": "string", "description": "往来单位，可空"},
         "date": {"type": "string", "description": "YYYY-MM-DD或今天/昨天，可空"},
+        "begin_date": {"type": "string", "description": "开始日期 YYYY-MM-DD，可空"},
+        "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD，可空"},
+        "month": {"type": "string", "description": "月份 YYYY-MM，可空"},
+        "sub_type": {"type": "string", "description": "销售/采购/销售订单/采购订单/销售退货/采购退货，可空"},
+        "status": {"type": "string", "description": "0=草稿；1=已审核；空=全部"},
         "material": {"type": "string", "description": "商品名，可空"},
+        "limit": {"type": "integer", "description": "返回明细上限，默认30"},
     }),
-    args_hint='{"party":"往来单位，可空","date":"YYYY-MM-DD或今天/昨天，可空","material":"商品名，可空"}',
+    args_hint='{"party":"往来单位，可空","date":"YYYY-MM-DD或今天/昨天，可空","begin_date":"","end_date":"","month":"","sub_type":"","status":"","material":"商品名，可空","limit":30}',
     examples=["永辉超市一共买了多少", "昨天有哪些采购单", "查某供应商的累计交易单数和退货净额"],
     domains=["core", "purchase", "sales", "workflow", "report", "analytics"],
 )
 def _t_query_bills(args, ctx):
-    ok, reason = clamp_rest_args(ctx, party=str((args or {}).get("party") or "").strip(),
-                                 is_customer=True)
+    a = args or {}
+    party = str(a.get("party") or "").strip()
+    sub_type = str(a.get("sub_type") or "").strip()
+    # 按单据子类型或实际往来单位身份判定 is_customer，避免误拦供应商查询
+    if sub_type in ("采购", "采购订单", "采购退货", "请购单"):
+        is_customer = False
+    elif sub_type in ("销售", "销售订单", "销售退货", "零售", "零售退货"):
+        is_customer = True
+    else:
+        is_customer = True
+        erp = getattr(ctx, "erp", None)
+        if party and erp is not None and hasattr(erp, "find_party"):
+            try:
+                cus_row, _ = erp.find_party(party, "客户")
+                sup_row, _ = erp.find_party(party, "供应商")
+                if sup_row and not cus_row:
+                    is_customer = False
+            except Exception:
+                pass
+    ok, reason = clamp_rest_args(ctx, party=party, is_customer=is_customer)
     if not ok:
         return {"error": reason}, None
     denied = _deny_if_scoped(ctx, "全量单据统计")
     if denied:
         return denied
-    return askmod._query_bills(args, ctx.erp)
+    return askmod._query_bills(a, ctx.erp)
 
 
 @register_tool(

@@ -172,6 +172,7 @@ class TestV7SingleCore(unittest.TestCase):
                          "action": "create", "ftype": "money_in", "party": "永辉超市", "amount": 100,
                      }},
                  ]},
+                 {"content": "永辉超市当前欠款 500 元，已起草 100 元收款单草稿（待人工确认）。", "tool_calls": []},
              ]):
             res = agentsmod.run_omni_ask(
                 "先查永辉超市欠款，再生成 100 元收款单",

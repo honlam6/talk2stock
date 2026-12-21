@@ -516,8 +516,13 @@ class TestSpecPreservationAndUnitCheck(unittest.TestCase):
 
     def test_compound_hints_skips_multi_order_draft_prompt(self):
         from core import ask as askmod
+        single = "向美宜佳商贸采购可口可乐 500ml 100瓶并生成草稿"
+        self.assertEqual(askmod._compound_hints(single), "")
         q = "向美宜佳商贸采购可口可乐 500ml 100瓶（按上次进价）；同时卖给永辉超市维达抽纸 3层*24包 20箱单价28元，帮我核价验库存并生成草稿"
-        self.assertEqual(askmod._compound_hints(q), "")
+        hint = askmod._compound_hints(q)
+        self.assertIn("2 个独立子任务", hint)
+        self.assertIn("可口可乐", hint)
+        self.assertIn("维达抽纸", hint)
 
     def test_materials_fills_unit_from_unit_name_and_barcode_matches_unit(self):
         c = erpmod.JshERP(base="http://erp.test", user="jsh", password="123")

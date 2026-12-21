@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """报表与零依赖导出工具（L0 只读）。"""
 from .. import dbread as dbmod
-from .. import config as cfgmod
-from .. import export as exportmod
 from .. import ledger as ledgermod
 from .. import perms as permsmod
 from . import clamp_rest_args, register_tool, scope_rows, scoped
@@ -19,6 +17,8 @@ def _esc(s):
         "type": "object",
         "properties": {
             "month": {"type": "string", "description": "YYYY-MM，可空查全部"},
+            "begin_date": {"type": "string", "description": "开始日期 YYYY-MM-DD，可空"},
+            "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD，可空"},
             "limit": {"type": "integer", "description": "默认20"},
         },
     },
@@ -26,9 +26,19 @@ def _esc(s):
     domains=["report"],
 )
 def _report_profit(args, ctx):
-    month = str((args or {}).get("month") or "").strip()
-    limit = min(max(int((args or {}).get("limit") or 20), 1), 100)
-    m_cond = f" AND DATE_FORMAT(h.oper_time,'%Y-%m')='{_esc(month)}'" if month else ""
+    a = args or {}
+    month = str(a.get("month") or "").strip()
+    bdate = str(a.get("begin_date") or "").strip()
+    edate = str(a.get("end_date") or "").strip()
+    limit = min(max(int(a.get("limit") or 20), 1), 100)
+    m_cond = ""
+    if bdate or edate:
+        if bdate:
+            m_cond += f" AND h.oper_time >= '{_esc(bdate)} 00:00:00'"
+        if edate:
+            m_cond += f" AND h.oper_time <= '{_esc(edate)} 23:59:59'"
+    elif month:
+        m_cond = f" AND DATE_FORMAT(h.oper_time,'%Y-%m')='{_esc(month)}'"
     sql = (
         "SELECT m.id AS material_id, m.name AS material, IFNULL(m.unit,'') AS unit, "
         "SUM(CASE WHEN h.sub_type IN ('销售','零售') THEN IFNULL(di.basic_number, di.oper_number) "
@@ -171,6 +181,8 @@ def _report_profit(args, ctx):
     args_schema={
         "type": "object",
         "properties": {
+            "begin_date": {"type": "string", "description": "开始日期 YYYY-MM-DD，可空"},
+            "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD，可空"},
             "limit": {"type": "integer", "description": "默认25"},
         },
     },
@@ -178,7 +190,15 @@ def _report_profit(args, ctx):
     domains=["report"],
 )
 def _report_inout_summary(args, ctx):
-    limit = min(max(int((args or {}).get("limit") or 25), 1), 100)
+    a = args or {}
+    bdate = str(a.get("begin_date") or "").strip()
+    edate = str(a.get("end_date") or "").strip()
+    limit = min(max(int(a.get("limit") or 25), 1), 100)
+    d_cond = ""
+    if bdate:
+        d_cond += f" AND h.oper_time >= '{_esc(bdate)} 00:00:00'"
+    if edate:
+        d_cond += f" AND h.oper_time <= '{_esc(edate)} 23:59:59'"
     t = ledgermod.tenant_subquery()
     sql = (
         "SELECT m.name AS material, "
@@ -187,7 +207,7 @@ def _report_inout_summary(args, ctx):
         "IFNULL(st.cur_stock, 0) AS current_stock "
         "FROM jsh_material m "
         "LEFT JOIN jsh_depot_item di ON di.material_id=m.id AND IFNULL(di.delete_flag,'0')!='1' "
-        f"LEFT JOIN jsh_depot_head h ON h.id=di.header_id AND {ledgermod._posted_where('h')} "
+        f"LEFT JOIN jsh_depot_head h ON h.id=di.header_id AND {ledgermod._posted_where('h')}{d_cond} "
         "LEFT JOIN (SELECT material_id, SUM(current_number) AS cur_stock FROM jsh_material_current_stock "
         f"  WHERE IFNULL(delete_flag,'0')!='1' AND tenant_id={t}"
         f"{permsmod.sql_depot_item_clause(ctx.perm_ctx, 'jsh_material_current_stock')} "
@@ -204,21 +224,26 @@ def _report_inout_summary(args, ctx):
         return {"error": f"进销存汇总失败：{str(e)[:120]}"}, None
 
 
-def _top_parties_scoped(ctx, top):
-    """往来单位净额排行；受限成员走带 3 维度过滤的隔离 SQL 路径。"""
+def _top_parties_scoped(ctx, top, begin_date="", end_date=""):
+    """往来单位净额排行；指定日期区间或受限成员走带过滤的 SQL 路径。"""
     try:
         top = max(1, min(int(top), 50))
     except (TypeError, ValueError):
         top = 10
-    if not scoped(ctx):
+    if not scoped(ctx) and not begin_date and not end_date:
         return ledgermod.top_parties(top=top)
     pctx = getattr(ctx, "perm_ctx", None)
+    d_cond = ""
+    if begin_date:
+        d_cond += f" AND h.oper_time >= '{_esc(begin_date)} 00:00:00'"
+    if end_date:
+        d_cond += f" AND h.oper_time <= '{_esc(end_date)} 23:59:59'"
     sql = (
         "SELECT h.sub_type AS st, h.organ_id, IFNULL(s.supplier,'') AS name, "
         f"SUM({ledgermod._gross_expr('h')}) AS amt "
         "FROM jsh_depot_head h "
         "LEFT JOIN jsh_supplier s ON s.id = h.organ_id "
-        f"WHERE {ledgermod._posted_where('h')} AND h.organ_id IS NOT NULL"
+        f"WHERE {ledgermod._posted_where('h')} AND h.organ_id IS NOT NULL{d_cond}"
         f"{permsmod.sql_depot_head_clause(pctx, 'h')}"
         f"{permsmod.sql_customer_clause(pctx, 'h.organ_id', 'h.sub_type')} "
         "GROUP BY h.organ_id, s.supplier, h.sub_type"
@@ -255,51 +280,27 @@ def _top_parties_scoped(ctx, top):
     desc="按累计采购净额/销售净额输出供应商和客户排行榜",
     args_schema={
         "type": "object",
-        "properties": {"top": {"type": "integer", "description": "默认10"}},
+        "properties": {
+            "top": {"type": "integer", "description": "默认10"},
+            "begin_date": {"type": "string", "description": "开始日期 YYYY-MM-DD，可空"},
+            "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD，可空"},
+        },
     },
     examples=["大客户销售排行榜", "主要供应商采购排行", "按往来单位看销售额和采购额排名"],
     domains=["report", "purchase", "sales"],
 )
 def _report_party_rank(args, ctx):
-    top = min(max(int((args or {}).get("top") or 10), 1), 30)
+    a = args or {}
+    top = min(max(int(a.get("top") or 10), 1), 30)
+    bdate = str(a.get("begin_date") or "").strip()
+    edate = str(a.get("end_date") or "").strip()
     try:
-        res = _top_parties_scoped(ctx, top)
+        res = _top_parties_scoped(ctx, top, begin_date=bdate, end_date=edate)
     except Exception:
         res = None
     if res is None:
         return {"error": "排行榜查询失败"}, None
     return res, f"已统计前 {top} 位客户与供应商净额排行。"
-
-
-@register_tool(
-    name="export_report", domain="report", risk="L1", read_only=False,
-    desc="把指定表格数据导出成 Excel (.xlsx) 或 CSV 文件并返回下载链接（会在本人导出目录写文件）",
-    args_schema={
-        "type": "object",
-        "properties": {
-            "filename": {"type": "string", "description": "文件名，如 销售毛利报表.xlsx"},
-            "format": {"type": "string", "description": "xlsx 或 csv"},
-            "headers": {"type": "array", "items": {"type": "string"}, "description": "表头列名"},
-            "rows": {"type": "array", "description": "数据行（二维数组或对象数组）"},
-        },
-        "required": ["headers", "rows"],
-    },
-    examples=["导出成 Excel 表格", "把报表导出为 xlsx 下载", "将数据导出为 CSV 文件"],
-    domains=["report"],
-)
-def _export_report(args, ctx):
-    headers = list((args or {}).get("headers") or [])
-    rows = list((args or {}).get("rows") or [])
-    fmt = str((args or {}).get("format") or "xlsx").lower()
-    fname = str((args or {}).get("filename") or f"erp_report.{fmt}")
-    pctx = getattr(ctx, "perm_ctx", None)
-    owner = (getattr(pctx, "login", "") or getattr(ctx, "operator", "")
-             or cfgmod.current_request_user() or "local")
-    if fmt == "csv":
-        out = exportmod.export_csv(headers, rows, filename=fname, owner=owner)
-    else:
-        out = exportmod.export_xlsx(headers, rows, filename=fname, owner=owner)
-    return out, f"报表已导出为 {out['filename']}（共 {out['rows']} 行），下载地址：{out['download_url']}。"
 
 
 @register_tool(

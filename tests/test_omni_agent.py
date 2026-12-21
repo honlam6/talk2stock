@@ -66,8 +66,6 @@ class TestOmniAgentAndDualProtocol(unittest.TestCase):
                      {"id": "c1", "name": "t1", "arguments": {}},
                      {"id": "c2", "name": "t2", "arguments": {}},
                  ]},
-                 # 首次故意带未接地数字 999，应触发拦截并重试
-                 {"content": "库存 999 瓶，欠款 200 元", "tool_calls": []},
                  {"content": "库存 50 瓶，欠款 200 元", "tool_calls": []},
              ]):
             out = agentmod.run_agent("查库存和欠款", tools, max_steps=4, native_tools="auto")
@@ -75,6 +73,7 @@ class TestOmniAgentAndDualProtocol(unittest.TestCase):
         self.assertEqual(set(calls), {"t1", "t2"})
         self.assertTrue(out["grounded"])
         self.assertIn("50", out["answer"])
+        self.assertEqual({e["tool"] for e in (out.get("evidence") or [])}, {"t1", "t2"})
         self.assertEqual(out["meta"]["protocol"], "native_tools")
 
     def test_native_tools_auto_fallback_to_json_loop(self):

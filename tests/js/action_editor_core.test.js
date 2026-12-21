@@ -387,7 +387,11 @@ C.ACTION_KINDS.forEach(function (kind) {
     if (spec.ops || !spec.items.length) { return; }
     s.setItemField(0, 11, spec.items[0], 9);
     var edits = s.buildEdits(0);
-    ok(Array.isArray(edits.items));
+    if (kind === 'finance.create') {
+      ok(Array.isArray(edits.rows));
+    } else {
+      ok(Array.isArray(edits.items));
+    }
   });
   test(kind + ' · 行级：删除行后禁止再编辑该行', function () {
     var s = storeWith(kind);

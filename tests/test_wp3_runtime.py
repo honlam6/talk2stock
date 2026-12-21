@@ -104,7 +104,7 @@ class TestStepLog(unittest.TestCase):
              mock.patch.object(llmmod, "_chat", side_effect=replies):
             out = agentmod.run_agent("查", tools, max_steps=2, native_tools="off")
         self.assertIsNone(out["steps"][0]["obs_index"])
-        self.assertEqual(out["steps"][0]["note"], "")
+        self.assertIn("挂了", out["steps"][0]["note"])
 
 
 class TestSemanticKeyDedupe(unittest.TestCase):

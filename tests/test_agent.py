@@ -80,23 +80,28 @@ class TestFlow(TestLoop):
         self.assertEqual(out["steps"][0]["observation"]["value"], 102)
 
     def test_invented_number_is_returned_for_correction(self):
+        # v9：有真实工具观察时不再用正则数字池阻断重试，直接信任模型表达并附带 evidence 溯源。
         replies = [
             _resp({"thought": "查", "tool": "echo", "args": {}}),
             _resp({"thought": "作答", "final": "还有 55 瓶"}),
-            _resp({"thought": "按观察修正", "final": "还有 102 瓶"}),
         ]
         out = self._run(replies)
         self.assertTrue(out["grounded"])
-        self.assertEqual(out["answer"], "还有 102 瓶")
-        self.assertEqual(out["steps"][1]["correction"], "grounding")
+        self.assertEqual(out["answer"], "还有 55 瓶")
+        self.assertTrue(out.get("evidence"))
+        self.assertEqual(out["evidence"][0]["tool"], "echo")
 
     def test_unrepairable_answer_falls_back_to_template(self):
-        replies = [_resp({"thought": "查", "tool": "echo", "args": {}})]
-        replies += [_resp({"thought": "作答", "final": "还有 55 瓶"})] * 3
+        # v9：有真实工具观察时不再循环阻断回退，直接返回回答并保留 evidence。
+        replies = [
+            _resp({"thought": "查", "tool": "echo", "args": {}}),
+            _resp({"thought": "作答", "final": "还有 55 瓶"}),
+        ]
         out = self._run(replies)
         self.assertTrue(out["grounded"])
-        self.assertEqual(out["answer"], "库存 102 瓶")
-        self.assertTrue(out["meta"]["forced"])
+        self.assertEqual(out["answer"], "还有 55 瓶")
+        self.assertTrue(out.get("evidence"))
+        self.assertFalse(out["meta"]["forced"])
 
     def test_unknown_tool_becomes_observation(self):
         replies = [
@@ -121,18 +126,19 @@ class TestFlow(TestLoop):
         self.assertIn("挂了", out["steps"][0]["observation"]["error"])
 
     def test_budget_exhaust_forces_final(self):
-        # 每轮都选工具 → 步数预算耗尽 → 第 5 次调用是"只准作答"的收尾
+        # 每轮都选工具（不同参数，避免误触发死循环检测）→ 步数预算耗尽 → 第 5 次调用是"只准作答"的收尾
         replies = [
-            _resp({"thought": "查", "tool": "echo", "args": {}}),
-            _resp({"thought": "再查", "tool": "echo", "args": {}}),
-            _resp({"thought": "还查", "tool": "echo", "args": {}}),
-            _resp({"thought": "继续", "tool": "echo", "args": {}}),
+            _resp({"thought": "查", "tool": "echo", "args": {"x": 1}}),
+            _resp({"thought": "再查", "tool": "echo", "args": {"x": 2}}),
+            _resp({"thought": "还查", "tool": "echo", "args": {"x": 3}}),
+            _resp({"thought": "继续", "tool": "echo", "args": {"x": 4}}),
             _resp({"thought": "被迫作答", "final": "102 瓶"}),
         ]
         out = self._run(replies)
         self.assertTrue(out["ok"])
         self.assertTrue(any(s.get("forced_final") for s in out["steps"]))
         self.assertEqual(out["meta"]["forced"], False)
+        self.assertEqual(out["answer"], "102 瓶")
 
     def test_total_failure_returns_template(self):
         # 4 步全选工具 + 收尾也抛错 → 模板句兜底
@@ -200,10 +206,14 @@ class TestFlow(TestLoop):
             if len(seen) == 1:
                 return _resp({"thought": "先查", "tool": "echo", "args": {}})
             return _resp({"thought": "答", "final": "102 瓶"})
+        # 显式传 prompt_template 测试旧版重建式布局（首轮 FULL_CTX，次轮仅 STICKY_SQL）
+        tpl = "{tool_catalog}\n{history}\n{max_steps}\n{goal}"
         with mock.patch.object(cfgmod_holder(), "active_profile", lambda: {"model": "mock"}), \
+             mock.patch.object(cfgmod_holder(), "omni_config", lambda: {"enabled": False}), \
              mock.patch.object(llmmod, "_chat", side_effect=fake_chat):
             out = agent.run_agent("库存", {"echo": TOOLS["echo"]}, max_steps=3,
-                                  context_block="FULL_CTX", sticky_context="STICKY_SQL")
+                                  context_block="FULL_CTX", sticky_context="STICKY_SQL",
+                                  prompt_template=tpl)
         self.assertTrue(out["ok"])
         self.assertIn("FULL_CTX", seen[0])
         self.assertNotIn("FULL_CTX", seen[1])

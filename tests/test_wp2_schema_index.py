@@ -83,7 +83,7 @@ class TestSchemaIndex(unittest.TestCase):
         with mock.patch.object(dbread, "_schema_rows", lambda: _rows()):
             brief = dbread.schema_brief()
         self.assertIn("jsh_depot_head", brief)
-        self.assertIn(dbread.CORE_SQL_CHEATSHEET, brief)
+        self.assertIn(dbread.sql_cheatsheet(), brief)
 
 
 if __name__ == "__main__":

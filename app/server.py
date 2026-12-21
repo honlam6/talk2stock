@@ -129,12 +129,16 @@ def _sse_writer(handler):
 def _sse_compact_result(r, obs_limit=1200):
     """SSE done 载荷瘦身：去掉 trace 全量（按 trace_id 可回查），步骤观察截到 UI 展示长度。
 
-    前端只读 answer/drafts/actions/steps/trace_id；trace 全量走 /api/v2/traces/<id>。
+    前端只读 answer/drafts/actions/evidence/clarifications/steps/trace_id；trace 全量走 /api/v2/traces/<id>。
     """
     if not isinstance(r, dict):
         return r
     out = dict(r)
     out.pop("trace", None)
+    if "evidence" in r:
+        out["evidence"] = r["evidence"]
+    if "clarifications" in r:
+        out["clarifications"] = r["clarifications"]
     steps = out.get("steps")
     if isinstance(steps, list):
         slim = []
@@ -432,13 +436,46 @@ def api_auth_login(_q, body):
     return {k: v for k, v in out.items() if k != "token"} if not out.get("ok") else out
 
 
+def _erp_ui_url():
+    """推导 jshERP Web 界面地址：优先 env/config 显式配置，否则由 erp.base 剥离 /jshERP-boot。"""
+    explicit = (os.environ.get("T2S_ERP_UI_URL") or "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    erp_cfg = (cfgmod.load().get("erp") or {})
+    cfg_ui = str(erp_cfg.get("ui_url") or "").strip()
+    if cfg_ui:
+        return cfg_ui.rstrip("/")
+    base = str(erp_cfg.get("base") or "http://localhost:9999/jshERP-boot").strip().rstrip("/")
+    for suffix in ("/jshERP-boot", "/boot"):
+        if base.endswith(suffix):
+            base = base[:-len(suffix)]
+            break
+    return base or "http://localhost:9999"
+
+
+def api_meta(_q, _body):
+    """已登录任意角色可访问的系统元信息（非管理员也可获取 ERP UI 入口与工具数）。"""
+    from core.tools import v8_facade as facademod
+    return {
+        "ok": True,
+        "erp_ui_url": _erp_ui_url(),
+        "llm_configured": bool(llmmod.is_configured()),
+        "tool_count": len(facademod.V8_FACADE_SPECS),
+        "version": "v8",
+    }
+
+
 def api_auth_me(_q, _body):
     """当前登录者与角色。未开启鉴权（本地模式）时返回 admin。"""
+    extra = {
+        "erp_ui_url": _erp_ui_url(),
+        "llm_configured": bool(llmmod.is_configured()),
+    }
     if not cfgmod.require_auth():
-        return {"ok": True, "role": "admin", "login": "", "username": "本地模式", "local": True}
+        return {"ok": True, "role": "admin", "login": "", "username": "本地模式", "local": True, **extra}
     return {"ok": True, "role": cfgmod.current_role(),
             "login": cfgmod.current_request_user() or "",
-            "username": cfgmod.current_username() or ""}
+            "username": cfgmod.current_username() or "", **extra}
 
 
 def api_auth_revoke(_q, body):
@@ -1915,6 +1952,7 @@ def api_upload(q, body):
 def api_v2_omni_status(_q, _body):
     from core import perms as permsmod
     from core import tools as toolsmod
+    from core.tools import v8_facade as facademod
     toolsmod.ensure_loaded()
     cfg = cfgmod.omni_config()
     pctx = permsmod.resolve_permissions()
@@ -1922,6 +1960,7 @@ def api_v2_omni_status(_q, _body):
         "ok": True,
         "omni": cfg,
         "tool_count": len(toolsmod.REGISTRY.all_specs()),
+        "facade_tool_count": len(facademod.V8_FACADE_SPECS),
         "permissions": pctx.to_dict(),
     }
 
@@ -1990,6 +2029,65 @@ def api_v2_action_commit(_q, body):
         except Exception:
             pass
     return res
+
+
+def api_v2_action_commit_batch(_q, body):
+    """批量提交多张 v2 ActionDraft（顺序执行、逐单过 Gate v2 与防重登记）。"""
+    from core import actions as actmod
+    from core import perms as permsmod
+    items = body.get("items")
+    if not isinstance(items, list) or not items:
+        return {"ok": False, "committed": 0, "failed": 0, "results": [],
+                "message": "缺少批量提交数据（items）"}
+    if len(items) > BATCH_MAX:
+        return {"ok": False, "committed": 0, "failed": 0, "results": [],
+                "message": "一次最多批量提交 %d 张草稿" % BATCH_MAX}
+    erp = _erp()
+    pctx = permsmod.resolve_permissions(erp=erp)
+    operator = str(body.get("_operator") or cfgmod.current_username() or "")
+    role = cfgmod.current_role() or ("admin" if not cfgmod.current_request_user() else "member")
+    source = str(body.get("source") or "api_v2_batch")
+    raw_text = str(body.get("raw_text") or "")
+    committed = 0
+    failed = 0
+    results = []
+    for idx, it in enumerate(items):
+        if not isinstance(it, dict):
+            failed += 1
+            results.append({"slot_index": idx, "ok": False, "bill_no": "",
+                            "message": "条目格式无效", "error": "条目必须是对象"})
+            continue
+        slot_index = it.get("slot_index", idx)
+        action = it.get("action_draft") or it.get("action")
+        token = str(it.get("confirm_token") or "").strip()
+        confirm_code = str(it.get("confirm_code") or "").strip()
+        if not isinstance(action, dict) or not action.get("kind"):
+            failed += 1
+            results.append({"slot_index": slot_index, "ok": False, "bill_no": "",
+                            "message": "缺少有效 action_draft", "error": "缺少有效 action_draft"})
+            continue
+        res = actmod.execute_action(
+            token, action, erp=erp, confirm_code=confirm_code,
+            source=source, raw_text=str(it.get("raw_text") or raw_text),
+            operator=operator, role=role, perm_ctx=pctx,
+        )
+        ok_item = bool(res.get("ok"))
+        bill_no = str(res.get("number") or res.get("bill_no") or "")
+        msg = str(res.get("message") or ("已提交" if ok_item else "提交失败"))
+        if ok_item:
+            committed += 1
+            results.append({"slot_index": slot_index, "ok": True, "bill_no": bill_no,
+                            "message": msg, "error": ""})
+        else:
+            failed += 1
+            results.append({"slot_index": slot_index, "ok": False, "bill_no": bill_no,
+                            "message": msg, "error": msg})
+    return {
+        "ok": failed == 0,
+        "committed": committed,
+        "failed": failed,
+        "results": results,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -2438,6 +2536,7 @@ ROUTES = {
     ("POST", "/api/config/llm/test"): api_llm_test,
     ("POST", "/api/auth/login"): api_auth_login,
     ("GET", "/api/auth/me"): api_auth_me,
+    ("GET", "/api/meta"): api_meta,
     ("POST", "/api/auth/revoke"): api_auth_revoke,
     ("GET", "/api/my/model"): api_my_model_get,
     ("POST", "/api/my/model"): api_my_model_post,
@@ -2473,6 +2572,7 @@ ROUTES = {
     ("GET", "/api/v2/tools"): api_v2_tools,
     ("POST", "/api/v2/action/resolve"): api_v2_action_resolve,
     ("POST", "/api/v2/action/commit"): api_v2_action_commit,
+    ("POST", "/api/v2/action/commit/batch"): api_v2_action_commit_batch,
     ("POST", "/api/v2/action/patch"): api_v2_action_patch,
     ("POST", "/api/v2/action/refresh"): api_v2_action_refresh,
     ("GET", "/api/v2/tasks"): api_v2_tasks,
@@ -3075,8 +3175,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "message": "不支持的请求方式"}, 405)
             return
 
-        if path == "/home":            # 原工作台（入口已收敛到智能助手，保留直链）
-            self._static("home.html")
+        if path in ("/home", "/new", "/bill", "/bill.html", "/form", "/form.html", "/demo", "/demo.html"):
+            # 入口收敛：废弃冗余独立页统一 302 跳转 /ask
+            self._redirect("/ask")
             return
         if path == "/":
             # 入口收敛：智能助手是唯一主入口，首页直接进助手
@@ -3085,12 +3186,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        elif path in ("/new", "/bill", "/bill.html"):
-            self._static("bill.html")
         elif path in ("/ai", "/index", "/index.html", "/ai.html"):
             self._redirect("/ask")
-        elif path in ("/form", "/form.html"):
-            self._redirect("/new?mode=form")
         elif path in ("/settings", "/settings.html", "/config"):
             self._static("settings.html")
         elif path in ("/ask", "/ask.html"):
@@ -3101,8 +3198,6 @@ class Handler(BaseHTTPRequestHandler):
             self._static("tasks.html")
         elif path in ("/stage", "/stage.html", "/roadshow"):
             self._static("stage.html")
-        elif path in ("/demo", "/demo.html"):
-            self._static("demo.html")
         elif path == "/style.css":
             self._static("style.css")
         elif path == "/favicon.ico":
