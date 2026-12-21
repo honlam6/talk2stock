@@ -28,11 +28,11 @@
       --rust-mist: #faebe4;
       --blue: #275f9e;
       --blue-mist: #e6eff9;
-      --text: #1d241c;
-      --text-2: #5b6355;
+      --text: #22271f;
+      --text-2: #5a6053;
       --text-3: #566052;
-      --line: rgba(196, 155, 59, 0.24);
-      --line-soft: rgba(196, 155, 59, 0.14);
+      --line: rgba(194, 154, 59, 0.24);
+      --line-soft: rgba(194, 154, 59, 0.14);
       --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
       --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
       --ease-breath: cubic-bezier(0.45, 0.05, 0.55, 0.95);
@@ -751,7 +751,7 @@
         <div id="brandSealSlot" class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-[#fffdf8] border border-[#c49b3b]/45 shadow-sm"></div>
         <div class="flex items-baseline gap-2 shrink-0">
           <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] whitespace-nowrap">Talk2Stock</h1>
-          <span class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v8 · 16 领域工具</span>
+          <span id="stageToolBadge" class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v8 · 领域智能</span>
           <span id="liveStatusPill" class="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-[#156b4f]">
             <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>
             <span id="liveStatusText">正在连接 ERP 引擎…</span>
@@ -767,11 +767,10 @@
           <button id="btnModeErp" data-stage-mode="erp" class="px-3.5 py-1 rounded-full font-medium transition-all text-[#5b6355] hover:text-[#0c1d17]">对话</button>
         </div>
         <nav class="hidden xl:flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#fffdf7]/88 border border-[#c29a3b]/22 text-[11.5px]" aria-label="全站导航">
-          <a href="/ask" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">问答</a>
-          <a href="/dashboard" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">看板</a>
-          <a href="/tasks" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">任务</a>
-          <a href="/new" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">录单</a>
-          <a href="/settings" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">设置</a>
+          <a href="/ask" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">智能工作台</a>
+          <a href="/dashboard" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">经营驾驶舱</a>
+          <a href="/tasks" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">待办中心</a>
+          <a href="/settings" class="px-2.5 py-0.5 rounded-full text-[#5a6053] hover:text-[#0b1a15] hover:bg-[#f7eed6]/70 transition-all">系统设置</a>
         </nav>
       </div>
 
@@ -810,13 +809,10 @@
     <section class="stage-drawer-sec" aria-label="全站导航">
       <h3>全站导航</h3>
       <nav class="stage-drawer-nav">
-        <a href="/ask">问答</a>
-        <a href="/dashboard">看板</a>
-        <a href="/tasks">任务</a>
-        <a href="/new">录单</a>
-        <a href="/settings">设置</a>
-        <a href="/home">工作台</a>
-        <a href="/demo">演示</a>
+        <a href="/ask">智能工作台</a>
+        <a href="/dashboard">经营驾驶舱</a>
+        <a href="/tasks">待办中心</a>
+        <a href="/settings">系统设置</a>
       </nav>
     </section>
     <section class="stage-drawer-sec" aria-label="视图模式">
@@ -1733,12 +1729,15 @@
             }
           });
 
+          const totalTools = tools.length || 16;
+          const badgeEl = document.getElementById('stageToolBadge');
+          if (badgeEl) badgeEl.textContent = `v8 · ${totalTools} 领域工具`;
           if (!state.isRunning && state.currentPhase === 0) {
-            document.getElementById('routerStatusBadge').textContent = '16 领域工具';
-            document.getElementById('metricTools').textContent = '16 领域工具';
+            document.getElementById('routerStatusBadge').textContent = `${totalTools} 领域工具`;
+            document.getElementById('metricTools').textContent = `${totalTools} 领域工具`;
             renderConstellation([], [], false);
           }
-          setConnStatus(true, `智能体在线 · 16 领域工具常驻`);
+          setConnStatus(true, `智能体在线 · ${totalTools} 领域工具常驻`);
         } catch (e) {
           setConnStatus(false, '离线演示模式');
         }
@@ -2597,7 +2596,7 @@
           jbtn.addEventListener('click', () => {
             if (typeof setLeftTab === 'function') setLeftTab('chat');
             const frame = document.getElementById('stageAskFrame');
-            if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: 't2s:focus-draft' }, '*');
+            if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: 't2s:focus-draft' }, location.origin);
           });
         }
       }
@@ -4070,12 +4069,13 @@
         // New chat: 由内嵌 /ask 统一执行，舞台只负责复位右侧星盘
         document.getElementById('btnNewChat').addEventListener('click', () => {
           const frame = document.getElementById('stageAskFrame');
-          if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: 't2s:new-chat' }, '*');
+          if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: 't2s:new-chat' }, location.origin);
           setLeftTab('chat');
           resetToPanorama(false);
         });
-        // 内嵌对话请求舞台回放/聚焦（同一页面内联动，不再开新窗口）
+        // 内嵌对话请求舞台回放/聚焦（校验同源，同一页面内联动）
         window.addEventListener('message', (e) => {
+          if (e.origin !== location.origin) return;
           const d = e.data;
           if (!d || typeof d !== 'object') return;
           if (d.type === 't2s:replay' && d.trace_id) replayTraceById(d.trace_id);

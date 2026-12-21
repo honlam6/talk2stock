@@ -611,7 +611,7 @@ function showPreview(preview, draft, onConfirm, attachPaths, extra) {
       st.draft.depot = $('#__depot').value.trim();
       const dt = $('#__depotTag');
       if (dt) dt.innerHTML = pvDepotTag(st.draft.depot);
-      setDirty();
+      setDirty(); refreshOkState();
     });
     $('#__otime').addEventListener('change', () => {
       const v = $('#__otime').value || '';
@@ -668,7 +668,9 @@ function showPreview(preview, draft, onConfirm, attachPaths, extra) {
         }
         chip.textContent = '…';
         try {
-          const r = await api('/api/resolve', { method: 'POST', body: { draft: st.draft, source: extra.source || 'form' } });
+          const resolveDraft = Object.assign({}, st.draft);
+          if (st.attach.length) resolveDraft.file_name = st.attach.map(x => x.path).join(',');
+          const r = await api('/api/resolve', { method: 'POST', body: { draft: resolveDraft, source: extra.source || 'form' } });
           if (!r.ok) { toast(r.message || '重新预览失败', 'bad'); return; }
           st.done = true;              // 已进入新预览，不算取消，不触发 onCancel
           close();
@@ -683,7 +685,9 @@ function showPreview(preview, draft, onConfirm, attachPaths, extra) {
       if (st.dirty) {
         btn.disabled = true; btn.textContent = '刷新预览中…';
         try {
-          const r = await api('/api/resolve', { method: 'POST', body: { draft: st.draft, source: extra.source || 'form' } });
+          const resolveDraft = Object.assign({}, st.draft);
+          if (st.attach.length) resolveDraft.file_name = st.attach.map(x => x.path).join(',');
+          const r = await api('/api/resolve', { method: 'POST', body: { draft: resolveDraft, source: extra.source || 'form' } });
           if (!r.ok) {
             btn.disabled = false; btn.textContent = '刷新预览 ↻';
             toast(r.message || '刷新预览失败', 'bad');
@@ -1236,7 +1240,10 @@ function showMultiPreview(bills, extra) {
   async function refreshBill(i, silent) {
     const b = st.bills[i];
     try {
-      const r = await api('/api/resolve', { method: 'POST', body: { draft: b.draft, source: st.source } });
+      const resolveDraft = Object.assign({}, b.draft);
+      const att = b._getAttach ? b._getAttach() : b.attach;
+      if (att.length) resolveDraft.file_name = att.map(x => x.path).join(',');
+      const r = await api('/api/resolve', { method: 'POST', body: { draft: resolveDraft, source: st.source } });
       if (!r.ok) { toast(r.message || '刷新预览失败', 'bad'); return false; }
       if (r.draft) b.draft = r.draft;
       b.preview = r.preview;

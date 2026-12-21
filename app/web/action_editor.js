@@ -21,19 +21,151 @@
     system: '系统', core: '核心'
   };
   var STATUS_LABELS = {
-    draft: '待确认', clarifying: '待补充', committed: '已写入', dismissed: '已驳回'
+    draft: '待确认', clarifying: '需补充', committed: '已写入', dismissed: '已驳回', failed: '失败'
   };
   var RISK_TEXT = {
     L1: '新增写入', L2: '变更审核', L3: '高危作废'
   };
+  var TYPE_BADGE_MAP = {
+    purchase_in: '采购', purchase_return: '采退', sale_out: '销售', sale_return: '销退',
+    other_in: '入库', other_out: '出库', transfer: '调拨', assemble: '组装', stocktake: '盘点',
+    receipt: '收款', payment: '付款', income: '收入', expense: '支出', advance_in: '预收', advance_out: '预付'
+  };
+  function fmtMoney(v) {
+    var n = Number(v) || 0;
+    return n.toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  }
+  function slotTaxInfo(s) {
+    var d = (s && s.action_draft) || {};
+    var p = d.payload || {};
+    if (s && (s.kind === 'finance.create' || s.kind === 'finance.update')) {
+      return { hasTax: false, taxTotal: 0, rates: [] };
+    }
+    var rows = (p.items || p.rows) || [];
+    var taxTotalRaw = Number(p.tax_total !== undefined ? p.tax_total : (p.taxTotal !== undefined ? p.taxTotal : p.tax_money)) || 0;
+    var rateSet = {};
+    var rowTaxSum = 0;
+    var hasRowTax = false;
+    if (Array.isArray(rows) && rows.length) {
+      rows.forEach(function (row, idx) {
+        if (!row) { return; }
+        var id = row.id !== undefined ? row.id : idx;
+        var key = String(id);
+        if (s && s.itemDeletes && s.itemDeletes[key]) { return; }
+        var ed = (s && s.itemEdits && s.itemEdits[key]) || {};
+        var rate = Number(ed.taxRate !== undefined ? ed.taxRate : (row.taxRate !== undefined ? row.taxRate : row.tax_rate)) || 0;
+        var tm = Number(row.taxMoney !== undefined ? row.taxMoney : row.tax_money) || 0;
+        if (rate > 0 || tm > 0) { hasRowTax = true; }
+        if (rate > 0) {
+          rateSet[String(rate).replace(/\.0+$/, '')] = true;
+          rowTaxSum += rowAmountOf(s, row, key) * rate / 100;
+        } else if (tm > 0) {
+          rowTaxSum += tm;
+        }
+      });
+    }
+    var hasTax = taxTotalRaw > 0 || hasRowTax;
+    var finalTax = rowTaxSum > 0 ? Math.round(rowTaxSum * 100) / 100 : Math.round(taxTotalRaw * 100) / 100;
+    return { hasTax: hasTax, taxTotal: finalTax, rates: Object.keys(rateSet) };
+  }
+  function calcSlotTotal(s) {
+    var d = (s && s.action_draft) || {};
+    var p = d.payload || {};
+    var base = Core.slotTotal ? Core.slotTotal(s) : Math.max(0, Number(p.total_price || p.change_amount || d.amount || 0) || 0);
+    var tax = slotTaxInfo(s);
+    if (!tax.hasTax) { return base; }
+    var dirty = !!(s && (s.dirty || Object.keys(s.edits || {}).length || Object.keys(s.itemEdits || {}).length
+      || (s.itemAdds && s.itemAdds.length) || Object.keys(s.itemDeletes || {}).length));
+    if (!dirty) {
+      var explicitLast = Number(p.tax_last_money !== undefined ? p.tax_last_money : p.taxLastMoney) || 0;
+      if (explicitLast > 0) { return Math.round(explicitLast * 100) / 100; }
+      if (Number(p.total || 0) > base) { return Math.round(Number(p.total) * 100) / 100; }
+    }
+    return Math.round((base + tax.taxTotal) * 100) / 100;
+  }
+  function renderMetaBadges(s, amt) {
+    var d = (s && s.action_draft) || {};
+    var p = d.payload || {};
+    var ed = (s && s.edits) || {};
+    var badges = [];
+    var operTime = String(ed.oper_time !== undefined ? ed.oper_time : (p.oper_time || p.bill_time || '')).trim();
+    if (operTime) {
+      badges.push(h('span', {class: 'ae-meta-badge is-date', text: '日期 ' + operTime.slice(0, 10)}));
+    }
+    var rawPay = ed.pay_amount !== undefined ? ed.pay_amount : p.pay_amount;
+    if (rawPay !== null && rawPay !== undefined && String(rawPay).trim() !== '') {
+      var payNum = Number(rawPay);
+      if (isFinite(payNum) && amt > 0 && Math.abs(payNum - amt) > 0.005) {
+        var sub = String(p.biz || p.sub_type || '').toLowerCase();
+        var payLbl = (sub === 'sale_out' || sub === 'sale_order' || sub === 'retail_out' || sub === 'purchase_return') ? '实收' : '实付';
+        var credit = Math.max(0, Math.round((amt - payNum) * 100) / 100);
+        badges.push(h('span', {
+          class: 'ae-meta-badge is-pay',
+          text: payLbl + ' ¥' + fmtMoney(payNum) + (credit > 0 ? (' · 挂账 ¥' + fmtMoney(credit)) : '')
+        }));
+      }
+    }
+    var tax = slotTaxInfo(s);
+    if (tax.hasTax) {
+      var parts = ['含税'];
+      if (tax.rates.length) { parts.push('税率 ' + tax.rates.join('/') + '%'); }
+      if (tax.taxTotal > 0) { parts.push('税额 ¥' + fmtMoney(tax.taxTotal)); }
+      badges.push(h('span', {class: 'ae-meta-badge is-tax', text: parts.join(' · ')}));
+    }
+    if (!badges.length) { return null; }
+    return h('div', {class: 'ae-meta-row', 'aria-label': '单据关键属性'}, badges);
+  }
+  function shortTypeBadge(s) {
+    var d = (s && s.action_draft) || {};
+    var p = d.payload || {};
+    var sub = String(p.biz || p.sub_type || p.bill_type || p.type || '').toLowerCase();
+    if (TYPE_BADGE_MAP[sub]) { return TYPE_BADGE_MAP[sub]; }
+    var title = String(d.title || '');
+    if (/采购/.test(title)) { return '采购'; }
+    if (/销售|零售/.test(title)) { return '销售'; }
+    if (/收款/.test(title)) { return '收款'; }
+    if (/付款|支出/.test(title)) { return '付款'; }
+    if (/调拨/.test(title)) { return '调拨'; }
+    if (/盘点/.test(title)) { return '盘点'; }
+    if (s.kind === 'master.create') { return '建档'; }
+    if (s.kind === 'master.update') { return '改档'; }
+    if (s.kind === 'master.toggle') { return '启停'; }
+    if (/\.audit/.test(s.kind)) { return '审核'; }
+    if (/\.void/.test(s.kind)) { return '作废'; }
+    if (/\.update/.test(s.kind)) { return '改单'; }
+    return labelDomain(s.domain) || '草稿';
+  }
+  function shortSlotTitle(s) {
+    var d = (s && s.action_draft) || {};
+    var p = d.payload || {};
+    var ed = s.edits || {};
+    var party = ed.party || p.party || p.organ_name || '';
+    if (party) { return String(party); }
+    if (p.number) { return String(p.number); }
+    var name = p.fields && (p.fields.name || p.fields.title);
+    if (name) { return String(name); }
+    return String(d.title || labelKind(s.kind));
+  }
+  function rowAmountOf(s, row, key) {
+    var ed = (s.itemEdits && s.itemEdits[key]) || {};
+    if (s.kind === 'finance.create' || s.kind === 'finance.update') {
+      var a = ed.eachAmount !== undefined ? ed.eachAmount : (ed.amount !== undefined ? ed.amount : (row.eachAmount !== undefined ? row.eachAmount : row.amount));
+      return Number(a) || 0;
+    }
+    var q = ed.qty !== undefined ? ed.qty : row.qty;
+    var pr = ed.price !== undefined ? ed.price : row.price;
+    var n = (parseFloat(q) || 0) * (parseFloat(pr) || 0);
+    return isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  }
   var FIELD_LABELS = {
     party: '往来单位', depot: '仓库', depot_id: '仓库', oper_time: '业务日期',
     bill_time: '单据日期', remark: '备注', pay_type: '付款方式', pay_amount: '实收/付金额',
     deposit: '订金', account_id: '结算账户', organ_id: '往来单位', hands_person_id: '经手人',
     discount_money: '优惠金额', link_number: '关联单号', link_apply: '关联请购单',
     total_price: '合计金额', change_amount: '本次收付', reason: '操作原因',
-    entity: '档案类型', changes: '档案字段', enabled: '启用状态', number: '单据编号',
+    entity: '档案类型', fields: '档案字段', changes: '档案字段', enabled: '启用状态', number: '单据编号',
     id: '编号', name: '商品名称', qty: '数量', unit: '单位', price: '单价',
+    inOutItemId: '收支项目', accountId: '结算账户', billNumber: '关联单号', eachAmount: '金额',
     account_name: '收支项目/账户', amount: '金额'
   };
   var GATE_REASONS = {
@@ -108,7 +240,13 @@
     var handlers = {
       onPatch: opts.onPatch || function () { return Promise.resolve({ok: false, message: '未接入 /api/v2/action/patch'}); },
       onRefresh: opts.onRefresh || function () { return Promise.resolve({ok: false, message: '未接入 /api/v2/action/refresh'}); },
-      onCommit: opts.onCommit || function () { return Promise.resolve({ok: false, message: '未接入 /api/v2/action/commit'}); }
+      onCommit: opts.onCommit || function () { return Promise.resolve({ok: false, message: '未接入 /api/v2/action/commit'}); },
+      onCommitBatch: opts.onCommitBatch || function (items) {
+        if (typeof root.api === 'function') {
+          return root.api('/api/v2/action/commit/batch', {method: 'POST', body: {items: items}});
+        }
+        return Promise.resolve({ok: false, message: '未接入 /api/v2/action/commit/batch'});
+      }
     };
     var root_el = h('div', {class: 'ae-root', role: 'group', 'aria-label': '草稿编辑工作区'});
     container.innerHTML = '';
@@ -117,48 +255,285 @@
     root_el.appendChild(live);
     var body = h('div', {class: 'ae-body'});
     root_el.appendChild(body);
-
     function say(msg) {
       live.textContent = msg || '';
       live.hidden = !msg;
     }
     live.hidden = true;
+    var dlSeq = 0;
+    var dlWrap = h('div', {hidden: true});
+    root_el.appendChild(dlWrap);
+    function ensureMasterLoaded() {
+      if (root.MD && root.MD.loaded) return;
+      if (typeof root.loadMaster === 'function' && !root.__aeMasterLoading) {
+        root.__aeMasterLoading = root.loadMaster().then(function () { populateDatalists(); }).catch(function () {});
+      }
+    }
+    function populateDatalists() {
+      var md = root.MD || {};
+      var pools = {
+        party: [].concat(md.suppliers || [], md.customers || []),
+        depot: md.depots || [],
+        name: md.materials || [],
+        account: md.accounts || []
+      };
+      dlWrap.innerHTML = '';
+      Object.keys(pools).forEach(function (k) {
+        var dl = document.createElement('datalist');
+        dl.id = 'ae-dl-' + k + '-' + dlSeq;
+        pools[k].slice(0, 80).forEach(function (item) {
+          var nm = item && (item.name || item);
+          if (!nm) return;
+          var opt = document.createElement('option');
+          opt.value = String(nm);
+          dl.appendChild(opt);
+        });
+        dlWrap.appendChild(dl);
+      });
+    }
+    dlSeq = Math.floor(Math.random() * 1e6);
+    if (root.MD && root.MD.loaded) populateDatalists();
+    else ensureMasterLoaded();
+    function datalistForField(f) {
+      if (f === 'party' || f === 'organ_id') return 'ae-dl-party-' + dlSeq;
+      if (f === 'depot' || f === 'depot_id') return 'ae-dl-depot-' + dlSeq;
+      if (f === 'name') return 'ae-dl-name-' + dlSeq;
+      if (f === 'account_id' || f === 'accountId' || f === 'account_name') return 'ae-dl-account-' + dlSeq;
+      return '';
+    }
+    function syncParentCommitted() {
+      var slots = store.slots();
+      var allDone = slots.length > 0 && slots.every(function (x) { return x.status === 'committed'; });
+      var parentCard = root_el.closest('.agent-draft-card');
+      if (parentCard) {
+        if (allDone) {
+          parentCard.dataset.committed = '1';
+          parentCard.classList.add('is-committed');
+        }
+      }
+    }
+    function slotDisplayStatus(s) {
+      if (s.status === 'committed') return 'committed';
+      if (s.clarification || s.status === 'clarifying') return 'clarifying';
+      if (s.error || s.obsolete) return 'failed';
+      return s.status || 'draft';
+    }
+    function isDirtySlot(s) {
+      return !!(s.dirty || Object.keys(s.edits || {}).length || Object.keys(s.itemEdits || {}).length
+        || (s.itemAdds && s.itemAdds.length) || Object.keys(s.itemDeletes || {}).length);
+    }
 
     var actionsEl = null;
+    var deckTotalEl = null;
+    var slotTotalEl = null;
+    var slotSummaryEl = null;
+    var slotStripEl = null;
+    var activeItemsBody = null;
+    var batchBusy = false;
+    var sealPendingSlot = -1;
+    function syncSummaryTotal(el, amt) {
+      if (!el) { return; }
+      var curTxt = el.textContent || '';
+      var updated = curTxt.replace(/合计\s*[-+]?[\d,]+(?:\.\d+)?\s*元/, '合计 ' + fmtMoney(amt) + ' 元');
+      if (updated !== curTxt) { el.textContent = updated; }
+    }
+    function refreshTotals() {
+      var slots = store.slots();
+      var grand = 0;
+      slots.forEach(function (sl, idx) {
+        var amt = calcSlotTotal(sl);
+        grand += amt;
+        if (slotStripEl) {
+          var pillAmt = slotStripEl.querySelector('[data-pill-amt="' + idx + '"]');
+          if (pillAmt) {
+            pillAmt.textContent = amt > 0 ? ('¥' + fmtMoney(amt)) : '—';
+          }
+        }
+        if (sl === store.slot()) {
+          if (slotTotalEl) {
+            slotTotalEl.textContent = amt > 0 ? ('¥' + fmtMoney(amt)) : '¥0.00';
+            slotTotalEl.hidden = amt <= 0 && sl.kind.indexOf('master.') === 0;
+          }
+          syncSummaryTotal(slotSummaryEl, amt);
+        }
+      });
+      if (deckTotalEl) {
+        deckTotalEl.textContent = '¥' + fmtMoney(grand);
+        deckTotalEl.parentElement.hidden = grand <= 0 && slots.every(function (x) { return x.kind.indexOf('master.') === 0; });
+      }
+      if (activeItemsBody) {
+        var cur = store.slot();
+        if (cur) {
+          var rows = ((cur.action_draft || {}).payload && ((cur.action_draft.payload.items) || (cur.action_draft.payload.rows))) || [];
+          rows.forEach(function (row, idx) {
+            var id = row.id !== undefined ? row.id : idx;
+            var key = String(id);
+            var cell = activeItemsBody.querySelector('[data-row-sub="' + key + '"]');
+            if (cell) {
+              var sub = rowAmountOf(cur, row, key);
+              cell.textContent = sub > 0 ? ('¥' + fmtMoney(sub)) : '—';
+            }
+          });
+          (cur.itemAdds || []).forEach(function (row, addIdx) {
+            var cell = activeItemsBody.querySelector('[data-add-sub="' + addIdx + '"]');
+            if (cell) {
+              var q = parseFloat(row.qty) || 0;
+              var pr = parseFloat(row.price) || 0;
+              var sub = (cur.kind === 'finance.create' || cur.kind === 'finance.update')
+                ? (parseFloat(row.eachAmount !== undefined ? row.eachAmount : row.amount) || 0)
+                : Math.round(q * pr * 100) / 100;
+              cell.textContent = sub > 0 ? ('¥' + fmtMoney(sub)) : '—';
+            }
+          });
+        }
+      }
+    }
     function refreshActions() {
       var s = store.slot();
-      if (!s || !actionsEl || !actionsEl.parentNode) { return; }
-      var next = renderActions(s);
-      actionsEl.parentNode.replaceChild(next, actionsEl);
-      actionsEl = next;
+      if (!s || !actionsEl) { return; }
+      refreshTotals();
+      // 关键修复：绝不整体替换 actionsEl（会销毁正在输入的 .ae-confirm-code 并丢失焦点）
+      var dirty = isDirtySlot(s);
+      var gate = store.canCommit(s.slot_index);
+      var blockedByDirty = dirty && gate.ok;
+      var hint = blockedByDirty ? '修改未核验，请先点「应用修改」' : (gate.ok ? '' : (GATE_REASONS[gate.reason] || ('不可提交：' + gate.reason)));
+      var commitBtn = actionsEl.querySelector('.ae-commit-btn');
+      if (commitBtn) {
+        commitBtn.disabled = !gate.ok || blockedByDirty;
+        commitBtn.title = hint;
+      }
+      var hintEl = actionsEl.querySelector('.ae-gate-hint');
+      if (hint) {
+        if (!hintEl) {
+          hintEl = h('span', {class: 'ae-gate-hint', text: hint});
+          actionsEl.appendChild(hintEl);
+        } else {
+          hintEl.textContent = hint;
+        }
+      } else if (hintEl) {
+        hintEl.remove();
+      }
+      var applyBtn = actionsEl.querySelector('.ae-apply-btn');
+      if ((dirty || s.clarification) && !applyBtn && s.status !== 'committed') {
+        applyBtn = h('button', {
+          class: 'ae-btn ae-btn-primary ae-apply-btn', type: 'button',
+          'aria-label': '应用修改并重新签发',
+          onclick: function () { doPatch(s.slot_index); }
+        }, ['✓ 应用修改']);
+        actionsEl.insertBefore(applyBtn, commitBtn || actionsEl.firstChild);
+      } else if (!(dirty || s.clarification) && applyBtn) {
+        applyBtn.remove();
+      }
+      var codeInput = actionsEl.querySelector('.ae-confirm-code');
+      if (codeInput && document.activeElement !== codeInput && codeInput.value !== (s.confirm_code || '')) {
+        codeInput.value = s.confirm_code || '';
+      }
+    }
+
+    function renderBatchBar(slots) {
+      var doneCnt = slots.filter(function (x) { return x.status === 'committed'; }).length;
+      var clarCnt = slots.filter(function (x) { return x.status !== 'committed' && (x.clarification || x.status === 'clarifying'); }).length;
+      var failCnt = slots.filter(function (x) { return x.status !== 'committed' && (x.error || x.obsolete); }).length;
+      var pendingCnt = slots.length - doneCnt;
+      var readySlots = slots.filter(function (x) { return x.status !== 'committed' && !isDirtySlot(x) && store.canCommit(x.slot_index).ok; });
+      var grand = slots.reduce(function (acc, x) { return acc + calcSlotTotal(x); }, 0);
+      var showGrand = grand > 0 || slots.some(function (x) { return x.kind.indexOf('master.') !== 0; });
+      var pct = slots.length ? Math.round((doneCnt / slots.length) * 100) : 0;
+
+      var bar = h('div', {class: 'ae-batch-bar ae-deck-head' + (doneCnt === slots.length ? ' is-all-done' : ''), role: 'region', 'aria-label': '多草稿总览'});
+      var left = h('div', {class: 'ae-deck-info'}, [
+        h('div', {class: 'ae-deck-title-row'}, [
+          h('strong', {class: 'ae-deck-title', text: doneCnt === slots.length ? ('已全部写入 · 共 ' + slots.length + ' 张') : ('待确认草稿 · 共 ' + slots.length + ' 张')}),
+          h('span', {class: 'ae-batch-counts'}, [
+            doneCnt ? h('span', {class: 'ae-batch-pill is-done', text: '已写入 ' + doneCnt}) : null,
+            clarCnt ? h('span', {class: 'ae-batch-pill is-warn', text: '需补充 ' + clarCnt}) : null,
+            failCnt ? h('span', {class: 'ae-batch-pill is-fail', text: '失败 ' + failCnt}) : null
+          ])
+        ]),
+        h('div', {class: 'ae-deck-progress', 'aria-hidden': 'true'}, [
+          h('span', {class: 'ae-deck-progress-fill', style: 'width:' + pct + '%'})
+        ])
+      ]);
+      bar.appendChild(left);
+
+      var right = h('div', {class: 'ae-deck-right'});
+      var totalWrap = h('div', {class: 'ae-deck-total-wrap', hidden: !showGrand}, [
+        h('span', {class: 'ae-deck-total-lbl', text: '合计金额'}),
+        (deckTotalEl = h('strong', {class: 'ae-deck-total', text: '¥' + fmtMoney(grand)}))
+      ]);
+      right.appendChild(totalWrap);
+
+      if (pendingCnt >= 2 || (pendingCnt > 0 && readySlots.length >= 2)) {
+        right.appendChild(h('button', {
+          class: 'ae-btn ae-deck-cta', type: 'button',
+          disabled: batchBusy || !readySlots.length,
+          title: readySlots.length ? '一次性写入所有就绪草稿' : '尚无可直接提交的草稿（请先补全/核验/填写确认码）',
+          onclick: function () { doCommitBatch(); }
+        }, [batchBusy ? ('写入中（' + doneCnt + '/' + slots.length + '）…') : ('一键全部确认写入' + (readySlots.length ? '（' + readySlots.length + '）' : ''))]));
+      } else if (doneCnt === slots.length) {
+        right.appendChild(h('span', {class: 'ae-seal-badge is-mini', text: '✓ 全部已写入'}));
+      } else if (readySlots.length === 1) {
+        right.appendChild(h('button', {
+          class: 'ae-btn ae-deck-cta', type: 'button',
+          disabled: batchBusy,
+          onclick: function () { doCommitBatch(); }
+        }, [batchBusy ? '写入中…' : '确认剩余 1 张']));
+      }
+      bar.appendChild(right);
+      return bar;
     }
 
     function render() {
       body.innerHTML = '';
+      deckTotalEl = null;
+      slotTotalEl = null;
+      slotSummaryEl = null;
+      slotStripEl = null;
+      activeItemsBody = null;
       var slots = store.slots();
       if (!slots.length) {
         body.appendChild(h('p', {class: 'ae-empty', text: '当前没有待编辑的草稿。'}));
         return;
       }
-      if (slots.length > 1) { body.appendChild(renderTabs(slots)); }
+      if (slots.length > 1) {
+        body.appendChild(renderBatchBar(slots));
+        slotStripEl = renderTabs(slots);
+        body.appendChild(slotStripEl);
+      }
       var s = store.slot();
       if (!s) { return; }
-      body.appendChild(renderSlot(s));
+      var slotEl = renderSlot(s);
+      body.appendChild(slotEl);
+      if (sealPendingSlot === s.slot_index && s.status === 'committed') {
+        sealPendingSlot = -1;
+        var seal = slotEl.querySelector('.ae-seal-badge');
+        if (seal && root.V8Motion && !root.V8Motion.reduced) {
+          root.V8Motion.springTo(seal, {from: 0.72, to: 1, duration: 480});
+        }
+      }
+      syncParentCommitted();
     }
 
     function renderTabs(slots) {
-      var nav = h('div', {class: 'ae-tabs', role: 'tablist', 'aria-label': '多草稿槽位'});
+      var nav = h('div', {class: 'ae-tabs ae-slot-strip', role: 'tablist', 'aria-label': '多草稿槽位'});
       slots.forEach(function (s, i) {
         var on = i === store.state.activeSlot;
-        var kindTxt = labelKind(s.kind);
+        var kindTxt = shortTypeBadge(s);
+        var titleTxt = shortSlotTitle(s);
+        var amt = calcSlotTotal(s);
+        var stKey = slotDisplayStatus(s);
         nav.appendChild(h('button', {
-          class: 'ae-tab' + (on ? ' is-on' : '') + ' is-' + s.status, type: 'button', role: 'tab',
+          class: 'ae-tab ae-slot-pill' + (on ? ' is-on' : '') + ' is-' + stKey, type: 'button', role: 'tab',
           'aria-selected': on ? 'true' : 'false',
-          'aria-label': '草稿 ' + (i + 1) + '：' + kindTxt,
+          'aria-label': '草稿 ' + (i + 1) + '：' + kindTxt + ' ' + titleTxt + '（' + labelStatus(stKey) + '）',
           onclick: function () { store.selectSlot(i); render(); }
-        }, [h('span', {class: 'ae-tab-idx', text: String(i + 1)}),
-            h('span', {class: 'ae-tab-kind', text: kindTxt}),
-            h('span', {class: 'ae-tab-status', text: labelStatus(s.status)})]));
+        }, [
+          h('span', {class: 'ae-pill-dot', 'aria-hidden': 'true'}),
+          h('span', {class: 'ae-pill-type', text: kindTxt}),
+          h('span', {class: 'ae-pill-title', text: titleTxt}),
+          h('span', {class: 'ae-pill-amt', 'data-pill-amt': String(i), text: amt > 0 ? ('¥' + fmtMoney(amt)) : (stKey === 'committed' ? '完成' : '—')}),
+          h('span', {class: 'ae-tab-status', text: labelStatus(stKey)})
+        ]));
       });
       return nav;
     }
@@ -166,23 +541,37 @@
     function renderSlot(s) {
       var d = s.action_draft || {};
       var risk = Core.riskOf(d);
+      var stKey = slotDisplayStatus(s);
+      var amt = calcSlotTotal(s);
       var wrap = h('section', {
         class: 'ae-slot ae-slot-' + risk.toLowerCase() + (s.status === 'committed' ? ' is-committed' : ''),
+        'data-committed': s.status === 'committed' ? '1' : '0',
         'aria-label': '草稿 ' + (s.slot_index + 1)
       });
       var titleText = d.title || labelKind(s.kind);
+      slotTotalEl = h('span', {
+        class: 'ae-slot-amount',
+        text: amt > 0 ? ('¥' + fmtMoney(amt)) : '¥0.00',
+        hidden: amt <= 0 && s.kind.indexOf('master.') === 0
+      });
       wrap.appendChild(h('header', {class: 'ae-head'}, [
         h('div', {class: 'ae-head-main'}, [
+          h('span', {class: 'ae-type-chip', text: shortTypeBadge(s)}),
           h('strong', {class: 'ae-title', text: titleText}),
           s.domain ? h('span', {class: 'ae-domain', text: labelDomain(s.domain)}) : null
         ]),
         h('div', {class: 'ae-head-badges'}, [
+          slotTotalEl,
           riskBadge(risk),
-          h('span', {class: 'ae-status ae-status-' + s.status, text: labelStatus(s.status)})
+          h('span', {class: 'ae-status ae-status-' + stKey, text: labelStatus(stKey)})
         ])
       ]));
+      var metaRow = renderMetaBadges(s, amt);
+      if (metaRow) { wrap.appendChild(metaRow); }
       if (d.summary && d.summary !== titleText) {
-        wrap.appendChild(h('p', {class: 'ae-summary', text: d.summary}));
+        slotSummaryEl = h('p', {class: 'ae-summary', text: d.summary});
+        syncSummaryTotal(slotSummaryEl, amt);
+        wrap.appendChild(slotSummaryEl);
       }
       if (s.obsolete) {
         wrap.appendChild(h('p', {class: 'ae-obsolete', role: 'alert', text: s.error || '目标已失效'}));
@@ -206,7 +595,7 @@
       var prov = (d.field_provenance || {})[f];
       var isObj = rawVal !== null && typeof rawVal === 'object';
       var input;
-      if (isObj || f === 'changes') {
+      if (isObj || f === 'changes' || f === 'fields') {
         input = h('textarea', {
           class: 'ae-input ae-textarea', rows: 3, 'aria-label': '字段 ' + labelField(f),
           'data-field': f, disabled: locked,
@@ -218,14 +607,16 @@
         });
         input.value = fmtVal(rawVal);
       } else {
+        var dlId = datalistForField(f);
         input = h('input', {
           class: 'ae-input', type: 'text', value: fmtVal(rawVal),
           placeholder: '点击填写' + labelField(f),
+          list: dlId || null,
           'aria-label': '字段 ' + labelField(f), 'data-field': f, disabled: locked,
           oninput: function (e) { store.setField(s.slot_index, f, e.target.value); }
         });
       }
-      return h('label', {class: 'ae-field' + ((isObj || f === 'changes') ? ' ae-field-wide' : '')}, [
+      return h('label', {class: 'ae-field' + ((isObj || f === 'changes' || f === 'fields') ? ' ae-field-wide' : '')}, [
         h('span', {class: 'ae-field-label'}, [
           h('span', {class: 'ae-field-name', text: labelField(f)}),
           prov ? h('span', {class: 'ae-prov', title: '字段来源', text: String(prov)}) : null
@@ -284,8 +675,8 @@
       var spec = Core.kindSpec(s.kind);
       if (spec.items && spec.items.length) { box.appendChild(renderItems(s, spec, locked)); }
       if (d.warnings && d.warnings.length) {
-        box.appendChild(h('ul', {class: 'ae-warnings', 'aria-label': '风险提示'},
-          d.warnings.map(function (w) { return h('li', {text: String(w)}); })));
+        box.appendChild(h('div', {class: 'ae-warn-chips', 'aria-label': '风险提示'},
+          d.warnings.map(function (w) { return h('span', {class: 'ae-warn-chip', text: '⚠ ' + String(w)}); })));
       }
       if (d.dedupe_hits && d.dedupe_hits.length) {
         box.appendChild(h('p', {class: 'ae-dedupe', role: 'alert',
@@ -297,27 +688,38 @@
     function renderItems(s, spec, locked) {
       var d = s.action_draft || {};
       var rows = (d.payload && (d.payload.items || d.payload.rows)) || [];
+      var hasSub = spec.items.indexOf('qty') >= 0 && spec.items.indexOf('price') >= 0;
       var tbl = h('table', {class: 'ae-items', 'aria-label': '行明细'});
-      var head = h('tr', {}, [h('th', {text: '#'})].concat(spec.items.map(function (f) { return h('th', {text: labelField(f)}); })).concat([h('th', {text: ''})]));
-      tbl.appendChild(h('thead', {}, [head]));
+      var headCells = [h('th', {class: 'ae-col-no', text: '#'})]
+        .concat(spec.items.map(function (f) { return h('th', {class: 'ae-col-' + f, text: labelField(f)}); }));
+      if (hasSub) { headCells.push(h('th', {class: 'ae-th-num ae-col-sub', text: '小计'})); }
+      headCells.push(h('th', {class: 'ae-col-act', text: ''}));
+      tbl.appendChild(h('thead', {}, [h('tr', {}, headCells)]));
       var tb = h('tbody');
+      activeItemsBody = tb;
       rows.forEach(function (row, idx) {
         var id = row.id !== undefined ? row.id : idx;
         var key = String(id);
         var deleted = !!(s.itemDeletes && s.itemDeletes[key]);
         var tr = h('tr', {'data-item-id': key, class: deleted ? 'is-deleted' : ''});
-        tr.appendChild(h('td', {class: 'ae-row-no', text: String(idx + 1)}));
+        tr.appendChild(h('td', {class: 'ae-row-no ae-col-no', text: String(idx + 1)}));
         spec.items.forEach(function (f) {
           var cur = (s.itemEdits[key] || {})[f];
           var val = cur !== undefined ? cur : (row[f] !== undefined ? row[f] : '');
-          var isNum = f === 'qty' || f === 'price' || f === 'amount';
-          tr.appendChild(h('td', {}, [h('input', {
+          var isNum = f === 'qty' || f === 'price' || f === 'amount' || f === 'eachAmount';
+          var dlId = datalistForField(f);
+          tr.appendChild(h('td', {class: 'ae-col-' + f}, [h('input', {
             class: 'ae-input' + (isNum ? ' ae-input-num' : ''), type: 'text', value: fmtVal(val),
+            list: dlId || null,
             'aria-label': '行 ' + (idx + 1) + ' ' + labelField(f), disabled: locked || deleted,
             oninput: function (e) { store.setItemField(s.slot_index, id, f, e.target.value); }
           })]));
         });
-        tr.appendChild(h('td', {}, [deleted ? h('span', {class: 'ae-del-tag', text: '待删'}) : h('button', {
+        if (hasSub) {
+          var sub = deleted ? 0 : rowAmountOf(s, row, key);
+          tr.appendChild(h('td', {class: 'ae-row-sub ae-col-sub', 'data-row-sub': key, text: sub > 0 ? ('¥' + fmtMoney(sub)) : '—'}));
+        }
+        tr.appendChild(h('td', {class: 'ae-col-act'}, [deleted ? h('span', {class: 'ae-del-tag', text: '待删'}) : h('button', {
           class: 'ae-btn ae-btn-ghost ae-btn-xs', type: 'button', disabled: locked, 'aria-label': '删除行 ' + (idx + 1),
           onclick: function () { store.deleteItem(s.slot_index, id); render(); }
         }, ['删'])]));
@@ -325,16 +727,20 @@
       });
       (s.itemAdds || []).forEach(function (row, addIdx) {
         var tr = h('tr', {class: 'is-added', 'data-add-idx': String(addIdx)});
-        tr.appendChild(h('td', {class: 'ae-row-no', text: '+' + (addIdx + 1)}));
+        tr.appendChild(h('td', {class: 'ae-row-no ae-col-no', text: '+' + (addIdx + 1)}));
         spec.items.forEach(function (f) {
-          var isNum = f === 'qty' || f === 'price' || f === 'amount';
-          tr.appendChild(h('td', {}, [h('input', {
+          var isNum = f === 'qty' || f === 'price' || f === 'amount' || f === 'eachAmount';
+          tr.appendChild(h('td', {class: 'ae-col-' + f}, [h('input', {
             class: 'ae-input' + (isNum ? ' ae-input-num' : ''), type: 'text', value: fmtVal(row[f]),
             'aria-label': '新增行 ' + (addIdx + 1) + ' ' + labelField(f), disabled: locked,
             oninput: function (e) { row[f] = e.target.value; s.dirty = true; refreshActions(); }
           })]));
         });
-        tr.appendChild(h('td', {}, [h('button', {
+        if (hasSub) {
+          var aSub = Math.round((parseFloat(row.qty) || 0) * (parseFloat(row.price) || 0) * 100) / 100;
+          tr.appendChild(h('td', {class: 'ae-row-sub ae-col-sub', 'data-add-sub': String(addIdx), text: aSub > 0 ? ('¥' + fmtMoney(aSub)) : '—'}));
+        }
+        tr.appendChild(h('td', {class: 'ae-col-act'}, [h('button', {
           class: 'ae-btn ae-btn-ghost ae-btn-xs', type: 'button', disabled: locked, 'aria-label': '移除新增行 ' + (addIdx + 1),
           onclick: function () { s.itemAdds.splice(addIdx, 1); render(); }
         }, ['×'])]));
@@ -442,11 +848,10 @@
       var bar = h('div', {class: 'ae-actions'});
       if (s.status === 'committed') {
         var resNo = s.result && (s.result.number || s.result.bill_no);
-        bar.appendChild(h('span', {class: 'ae-done-badge', text: '✓ 已写入 ERP' + (resNo ? ' · ' + resNo : '')}));
+        bar.appendChild(h('span', {class: 'ae-seal-badge', text: '✓ 已写入' + (resNo ? ' · 单号 ' + resNo : '')}));
         return bar;
       }
-      var dirty = s.dirty || Object.keys(s.edits || {}).length || Object.keys(s.itemEdits || {}).length
-        || s.itemAdds.length || Object.keys(s.itemDeletes || {}).length;
+      var dirty = isDirtySlot(s);
       var gate = store.canCommit(s.slot_index);
       var blockedByDirty = dirty && gate.ok;
       var hint = blockedByDirty ? '修改未核验，请先点「应用修改」' : (gate.ok ? '' : (GATE_REASONS[gate.reason] || ('不可提交：' + gate.reason)));
@@ -460,19 +865,19 @@
           oninput: function (e) { store.setConfirmCode(s.slot_index, e.target.value); }
         }));
       }
-      // 主按钮放在最顺手位置：未改时直接一键「确认执行」，改过时高亮「应用修改」
+      // 主按钮放在最顺手位置：未改时直接一键「确认写入」，改过时高亮「应用修改」
       if (dirty || s.clarification) {
         bar.appendChild(h('button', {
-          class: 'ae-btn ae-btn-primary', type: 'button',
+          class: 'ae-btn ae-btn-primary ae-apply-btn', type: 'button',
           'aria-label': '应用修改并重新签发',
           onclick: function () { doPatch(s.slot_index); }
         }, ['✓ 应用修改']));
       }
       bar.appendChild(h('button', {
-        class: 'ae-btn ae-btn-danger', type: 'button', disabled: !gate.ok || blockedByDirty,
+        class: 'ae-btn ae-btn-danger ae-commit-btn', type: 'button', disabled: !gate.ok || blockedByDirty,
         'aria-label': '确认执行写入', title: hint,
         onclick: function () { doCommit(s.slot_index); }
-      }, ['确认执行']));
+      }, ['确认写入']));
       bar.appendChild(h('button', {
         class: 'ae-btn ae-btn-ghost ae-btn-sm', type: 'button', 'aria-label': '刷新并检查并发冲突',
         title: '刷新最新单据状态并重新签发确认令牌',
@@ -490,7 +895,7 @@
       say('正在应用修改并重新核验…');
       Promise.resolve(handlers.onPatch(req)).then(function (resp) {
         var r = store.applyPatchResponse(i, req.patchSeq, resp);
-        say(r.status === 'patched' ? '✓ 修改已核验，可点击「确认执行」' : (r.reason === 'stale' ? '' : (r.error || r.status)));
+        say(r.status === 'patched' ? '✓ 修改已核验，可点击「确认写入」' : (r.reason === 'stale' ? '' : (r.error || r.status)));
         render();
       }).catch(function (e) { store.markFailed(i, e && e.message); render(); });
     }
@@ -515,10 +920,57 @@
       var req = store.buildCommitRequest(i);
       say('正在写入 ERP…');
       Promise.resolve(handlers.onCommit(req)).then(function (resp) {
-        if (resp && resp.ok) { store.markCommitted(i, resp); say(''); }
+        if (resp && resp.ok) { sealPendingSlot = i; store.markCommitted(i, resp); say(''); }
         else { store.markFailed(i, (resp && resp.message) || '提交失败'); say('提交失败，可刷新后重试'); }
         render();
       }).catch(function (e) { store.markFailed(i, e && e.message); render(); });
+    }
+
+    function doCommitBatch() {
+      if (batchBusy) return;
+      var slots = store.slots();
+      var ready = [];
+      slots.forEach(function (s, idx) {
+        if (s.status === 'committed' || isDirtySlot(s)) return;
+        if (store.canCommit(idx).ok) {
+          ready.push({
+            slot_index: s.slot_index,
+            action_draft: JSON.parse(JSON.stringify(s.action_draft || {})),
+            confirm_token: s.confirm_token,
+            confirm_code: s.confirm_code || ''
+          });
+        }
+      });
+      if (!ready.length) { say('暂无可批量提交的就绪草稿'); return; }
+      batchBusy = true;
+      say('正在批量写入 ' + ready.length + ' 张草稿…');
+      render();
+      Promise.resolve(handlers.onCommitBatch(ready)).then(function (resp) {
+        var results = (resp && Array.isArray(resp.results)) ? resp.results : [];
+        var okN = 0, failN = 0;
+        results.forEach(function (r) {
+          var idx = store.slots().findIndex(function (x) { return x.slot_index === r.slot_index; });
+          if (idx < 0) return;
+          if (r.ok) {
+            okN++;
+            sealPendingSlot = store.slots()[idx].slot_index;
+            store.markCommitted(idx, {number: r.bill_no || '', bill_no: r.bill_no || '', message: r.message || ''});
+          } else {
+            failN++;
+            store.markFailed(idx, r.error || r.message || '写入失败');
+          }
+        });
+        if (!results.length && resp && resp.ok === false) {
+          say(resp.message || '批量写入失败');
+        } else {
+          say('批量完成：成功 ' + okN + ' 张' + (failN ? ('，失败 ' + failN + ' 张') : ''));
+        }
+      }).catch(function (e) {
+        say((e && e.message) || '批量写入异常');
+      }).then(function () {
+        batchBusy = false;
+        render();
+      });
     }
 
     var unsub = store.subscribe(function (evt) {
@@ -533,6 +985,7 @@
       patch: doPatch,
       refresh: doRefresh,
       commit: doCommit,
+      commitBatch: doCommitBatch,
       say: say
     };
   }

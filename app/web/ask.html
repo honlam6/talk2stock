@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f1e8">
+<meta name="theme-color" content="#F7F5F0">
 <title>Talk2Stock · ERP Agent</title>
 <script>try{if(new URLSearchParams(location.search).get('embed'))document.documentElement.classList.add('embed-stage');}catch(e){}</script>
 <link rel="stylesheet" href="/style.css">
@@ -16,14 +16,20 @@
       <button class="chat-side-fold" id="sideFold" title="收起侧栏" aria-label="收起侧栏">«</button>
     </div>
     <nav class="chat-side-nav" aria-label="主要入口">
-      <a href="/ask" class="is-on" aria-current="page"><span class="csn-ico">❝</span>助手</a>
-      <a href="/dashboard"><span class="csn-ico">◫</span>看板</a>
-      <button type="button" class="csn-btn" id="navSettings" aria-haspopup="dialog" title="就地打开设置"><span class="csn-ico">⚙</span>设置</button>
+      <a href="/ask" class="is-on" aria-current="page"><span class="csn-ico">❝</span><span>智能工作台</span></a>
+      <a href="/dashboard"><span class="csn-ico">◫</span><span>经营驾驶舱</span></a>
+      <a href="/tasks"><span class="csn-ico">☑</span><span>待办中心</span><em class="nav-badge" data-tasks-badge hidden>0</em></a>
     </nav>
     <div class="chat-side-actions"><button class="chat-side-new" id="sideNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
     <div class="chat-side-sec">历史对话</div>
     <div class="chat-side-list" id="sideList" role="list"></div>
-    <div class="chat-side-foot"><span class="chat-side-user" id="sideUser"></span><button type="button" class="chat-side-acct" id="sideAcct" title="查看账号">账号</button></div>
+    <div class="chat-side-foot">
+      <div class="chat-side-triggers">
+        <button type="button" class="csn-btn" id="sideMemBtn" title="管理持久业务记忆"><span class="csn-ico">◈</span><span>业务记忆</span></button>
+        <button type="button" class="csn-btn" id="navSettings" aria-haspopup="dialog" title="就地打开系统设置"><span class="csn-ico">⚙</span><span>系统设置</span></button>
+      </div>
+      <div class="chat-side-acct-row"><span class="chat-side-user" id="sideUser"></span><button type="button" class="chat-side-acct" id="sideAcct" title="查看账号">账号</button></div>
+    </div>
   </aside>
   <div class="chat-side-mask" id="sideMask" hidden></div>
   <div class="agent-shell">
@@ -31,8 +37,14 @@
     <div class="agent-brand"><button class="agent-menu" id="menuBtn" title="展开导航与历史" aria-label="展开导航与历史" aria-expanded="false">☰</button><span class="agent-mark" id="brandMark" title="Talk2Stock · ERP Agent"></span><strong>ERP Agent</strong><span class="agent-presence">正在连接 ERP</span></div>
     <div class="agent-header-actions"><button type="button" class="header-mem-btn" id="headerMemBtn" title="持久业务记忆"><span class="ha-ico">◈</span><span class="ha-txt">记忆</span><em id="memCountBadge" hidden>0</em></button><button type="button" class="header-cmd-btn" id="headerCmd" title="快捷指令 (⌘/Ctrl+K)">⌘K</button><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
   </header>
-  <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div><button type="button" class="agent-scroll-down" id="scrollDownBtn" aria-label="回到底部" title="回到底部" hidden>↓</button></main>
+  <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div></main>
   <footer class="agent-dock">
+    <button type="button" class="agent-scroll-down" id="scrollDownBtn" aria-label="回到底部" title="回到底部" hidden>↓</button>
+    <div class="sop-active-strip" id="sopActiveStrip" hidden></div>
+    <details class="sop-bar-wrap" id="sopWrap" hidden>
+      <summary>⚡ 经营 SOP 快捷指令</summary>
+      <div class="sop-bar" id="sopBar"></div>
+    </details>
     <div class="agent-composer" id="composer">
       <button class="agent-icon" id="plus" title="添加图片或表格" aria-label="添加图片或表格" aria-expanded="false">＋</button>
       <textarea id="q" rows="1" maxlength="1000" placeholder="问经营，或说一句要办的事" aria-label="给 ERP Agent 发消息"></textarea>
@@ -44,6 +56,13 @@
   </footer>
   </div>
 </div>
+<nav class="tabbar" aria-label="快捷导航">
+  <a href="/ask" class="on" aria-current="page"><span class="ico">❝</span><span>工作台</span></a>
+  <a href="/dashboard"><span class="ico">◫</span><span>驾驶舱</span></a>
+  <a href="/tasks"><span class="ico">☑</span><span>待办</span><em class="tab-badge" data-tasks-badge hidden>0</em></a>
+  <button type="button" id="tabSettings" aria-haspopup="dialog"><span class="ico">⚙</span><span>设置</span></button>
+  <button type="button" id="tabAcct"><span class="ico">◉</span><span>账号</span></button>
+</nav>
 <div class="mem-mask" id="memMask" hidden></div>
 <aside class="mem-drawer" id="memDrawer" role="dialog" aria-modal="true" aria-labelledby="memTitle" hidden>
   <div class="mem-drawer-head">
@@ -66,7 +85,8 @@
   <div class="mem-list" id="memList"><div class="mem-empty">正在加载业务记忆…</div></div>
 </aside>
 <script src="/common.js"></script>
-<script src="/motion.js" defer></script>
+<script src="/motion.js"></script>
+<script src="/import.js" defer></script>
 <script src="/action_editor_core.js"></script>
 <script>
 (() => {
@@ -87,7 +107,7 @@ function emitStage(evt) {
 function openStageReplay(traceId) {
   if (!traceId) return;
   if (EMBED) {
-    try { window.parent.postMessage({ type: 't2s:replay', trace_id: traceId }, '*'); } catch (_) {}
+    try { window.parent.postMessage({ type: 't2s:replay', trace_id: traceId }, location.origin); } catch (_) {}
     return;
   }
   emitStage({ type: 'replay_trace', trace_id: traceId });
@@ -135,18 +155,18 @@ const TOOL_LABEL = {
   // v8 领域收口工具
   erp_inventory:'核对库存与仓储', erp_bills:'查询进销存单据', erp_finance:'核对财务与往来',
   erp_master:'检索主数据档案', erp_report:'汇总经营报表', erp_sql:'深度数据核对',
-  erp_system:'核对系统与权限', draft_bill:'起草进销存单据', draft_finance:'起草财务单据',
+  erp_system:'核对系统与权限', draft_bill:'起草进销存单据',
   draft_master:'起草主数据变更', draft_workflow:'起草单据流转', memory:'维护持久记忆',
-  session_search:'检索历史对话'
+  session_search:'检索历史对话', ask_user:'向你确认细节'
 };
 const RISK_ZH = { L1: '新增写入', L2: '变更确认', L3: '高危作废' };
 const riskZh = r => RISK_ZH[String(r || '').toUpperCase()] || '受控操作';
 const TOOL_VERB = {
   erp_inventory:'正在核对库存与仓储', erp_bills:'正在查询单据明细', erp_finance:'正在核对财务与往来',
   erp_master:'正在检索主数据档案', erp_report:'正在汇总经营报表', erp_sql:'正在深度核对数据',
-  erp_system:'正在核对系统信息', draft_bill:'正在起草进销存草稿', draft_finance:'正在起草财务草稿',
+  erp_system:'正在核对系统信息', draft_bill:'正在起草进销存草稿',
   draft_master:'正在起草主数据草稿', draft_workflow:'正在起草流转草稿', memory:'正在更新持久记忆',
-  session_search:'正在检索历史对话',
+  session_search:'正在检索历史对话', ask_user:'正在整理需要确认的选项',
   today_stats:'正在汇总今日经营', month_stats:'正在汇总本月经营', query_bills:'正在查单据明细',
   recent_bills:'正在查近期单据', search_history:'正在检索历史记录', sql_query:'正在核对业务数据',
   db_schema:'正在查看数据结构', draft_order:'正在起草并校验单据', escalate_routing:'正在切换业务域重新核对',
@@ -179,143 +199,7 @@ const TOOL_VERB = {
   memory_delete:'正在清理业务记忆', skill_list:'正在查阅经营 SOP 技能库', skill_save:'正在保存经营 SOP'
 };
 
-/* ---- 零依赖安全 Markdown 渲染器（表格 / 标题 / 列表 / 代码 / 下载链接） ---- */
-function mdInline(s) {
-  let out = esc(s);
-  const codes = [];
-  out = out.replace(/`([^`\n]+)`/g, (_, c) => {
-    const i = codes.length;
-    codes.push('<code class="md-code">' + c + '</code>');
-    return '\x00C' + i + '\x00';
-  });
-  // Markdown 链接 [label](url)，仅放行相对路径 /api/... 或 http(s)://
-  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
-    if (!/^(\/api\/|https?:\/\/)/i.test(href)) return label;
-    const isExp = /^\/api\/(?:v2\/)?exports\//i.test(href);
-    return '<a class="' + (isExp ? 'md-download' : 'md-link') + '" href="' + href + '" target="_blank" rel="noopener noreferrer">' + (isExp ? '⬇ ' : '') + label + '</a>';
-  });
-  // 裸露的 /api/exports/ 或 /api/v2/exports/ 路径自动转为下载按钮
-  out = out.replace(/(^|[\s（(：:])(\/api\/(?:v2\/)?exports\/[^\s）),，。；;<>"]+)/g, (_, pre, href) => {
-    const rawName = href.split('/').pop() || '下载报表';
-    let fname = rawName;
-    try { fname = decodeURIComponent(rawName); } catch (_) { fname = rawName; }
-    return pre + '<a class="md-download" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">⬇ ' + esc(fname) + '</a>';
-  });
-  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  // 仅匹配独立词组斜体，绝不误伤 ERP 商品规格里的乘号（如 3层*24包*10箱 / 1.2m*100m）
-  out = out.replace(/(^|[\s（(「【，,；;：:])\*([^\s*][^*\n]*?[^\s*])\*(?=$|[\s）)」】，,。；;：:!?！？])/g, '$1<em>$2</em>');
-  out = out.replace(/\x00C(\d+)\x00/g, (_, i) => codes[+i] || '');
-  return out;
-}
-function isTableSep(line) {
-  return /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line || '');
-}
-function parseTableAligns(line) {
-  return splitTableRow(line).map(c => {
-    const l = c.startsWith(':'), r = c.endsWith(':');
-    return l && r ? 'center' : (r ? 'right' : 'left');
-  });
-}
-function splitTableRow(line) {
-  let t = (line || '').trim();
-  if (t.startsWith('|')) t = t.slice(1);
-  if (t.endsWith('|')) t = t.slice(0, -1);
-  return t.split('|').map(c => c.trim());
-}
-function renderMarkdown(raw) {
-  const src = String(raw || '').replace(/\r\n?/g, '\n').trim();
-  if (!src) return '';
-  const blocks = [];
-  const fenced = [];
-  const text = src.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    const i = fenced.length;
-    const body = code.replace(/\n$/, '');
-    fenced.push('<div class="md-pre-wrap"><button type="button" class="md-copy-btn" data-copy-code="1">复制</button><pre class="md-pre"><code>' + esc(body) + '</code></pre></div>');
-    return '\n\x00F' + i + '\x00\n';
-  });
-  const lines = text.split('\n');
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) { i++; continue; }
-    const fm = line.trim().match(/^\x00F(\d+)\x00$/);
-    if (fm) { blocks.push(fenced[+fm[1]] || ''); i++; continue; }
-    // 标题
-    const hm = line.match(/^(#{1,4})\s+(.+)$/);
-    if (hm) {
-      const lvl = Math.min(4, Math.max(2, hm[1].length + 1));
-      blocks.push('<h' + lvl + ' class="md-h md-h' + hm[1].length + '">' + mdInline(hm[2].trim()) + '</h' + lvl + '>');
-      i++; continue;
-    }
-    // 分割线
-    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { blocks.push('<hr class="md-hr">'); i++; continue; }
-    // GFM 表格
-    if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-      const head = splitTableRow(line);
-      const aligns = parseTableAligns(lines[i + 1]);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-        rows.push(splitTableRow(lines[i]));
-        i++;
-      }
-      const ths = head.map((c, ci) => '<th style="text-align:' + (aligns[ci] || 'left') + '">' + mdInline(c) + '</th>').join('');
-      const trs = rows.map(r => '<tr>' + head.map((_, ci) => {
-        const rawCell = r[ci] || '';
-        const isNum = /^[¥￥+-]?\d[\d,]*(?:\.\d+)?[%元卷箱瓶件个单次条]?$/.test(rawCell.replace(/\*\*/g, '').trim());
-        const align = aligns[ci] && aligns[ci] !== 'left' ? aligns[ci] : (isNum ? 'right' : 'left');
-        return '<td class="' + (isNum ? 'md-num' : '') + '" style="text-align:' + align + '">' + mdInline(rawCell) + '</td>';
-      }).join('') + '</tr>').join('');
-      blocks.push('<div class="md-table-wrap"><table class="md-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>');
-      continue;
-    }
-    // 无序列表
-    if (/^\s*[-*•]\s+/.test(line)) {
-      const items = [];
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        items.push('<li>' + mdInline(lines[i].replace(/^\s*[-*•]\s+/, '')) + '</li>');
-        i++;
-      }
-      blocks.push('<ul class="md-list">' + items.join('') + '</ul>');
-      continue;
-    }
-    // 有序列表
-    if (/^\s*\d+[.、]\s+/.test(line)) {
-      const items = [];
-      while (i < lines.length && /^\s*\d+[.、]\s+/.test(lines[i])) {
-        items.push('<li>' + mdInline(lines[i].replace(/^\s*\d+[.、]\s+/, '')) + '</li>');
-        i++;
-      }
-      blocks.push('<ol class="md-list">' + items.join('') + '</ol>');
-      continue;
-    }
-    // 引用块
-    if (/^\s*>\s?/.test(line)) {
-      const qLines = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        qLines.push(mdInline(lines[i].replace(/^\s*>\s?/, '')));
-        i++;
-      }
-      blocks.push('<blockquote class="md-quote">' + qLines.join('<br>') + '</blockquote>');
-      continue;
-    }
-    // 普通段落
-    const pLines = [];
-    while (i < lines.length && lines[i].trim()
-      && !/^(#{1,4})\s+/.test(lines[i])
-      && !/^\s*([-*_])\1{2,}\s*$/.test(lines[i])
-      && !/^\s*[-*•]\s+/.test(lines[i])
-      && !/^\s*\d+[.、]\s+/.test(lines[i])
-      && !/^\s*>\s?/.test(lines[i])
-      && !/^\x00F\d+\x00$/.test(lines[i].trim())
-      && !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
-      pLines.push(mdInline(lines[i]));
-      i++;
-    }
-    blocks.push('<p class="md-p">' + pLines.join('<br>') + '</p>');
-  }
-  return blocks.join('');
-}
+/* ---- Markdown 渲染器复用 common.js 的 renderMarkdown / mdInline ---- */
 
 /* ---- 像素头像：40×40 手绘 rect，整数倍缩放（聊天 40px / 欢迎页 160px） ---- */
 const AV_IMG = { agent: '/avatars/agent-cat-v3.jpg', user: '/avatars/user-bear-v2.jpg' };
@@ -331,7 +215,7 @@ $id('brandMark').innerHTML = avatarHTML('agent');
 const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 let heroRect = null;
 let turns = [], busy = false, controller = null, watchdog = null, pendingImages = [], activeDraft = null, currentBubble = null;
-let convs = {active:'', items:[]}, currentId = '', saveTimer = null;
+let convs = {active:'', items:[]}, currentId = '', saveTimer = null, localSaveTimer = null, persistInFlight = null;
 
 /* ---- 会话侧栏：服务端按登录用户持久化，多端同一账号同步 ---- */
 const sideList = $id('sideList'), side = $id('side'), sideMask = $id('sideMask');
@@ -393,6 +277,7 @@ function leanTurns() {
     if (t.actions && t.actions.length) o.actions = ActionEditorCore.stripTokens(t.actions).slice(0, 8);
     if (t.action_slots && t.action_slots.length) o.action_slots = ActionEditorCore.stripTokens(t.action_slots).slice(0, 8);
     if (t.clarifications && t.clarifications.length) o.clarifications = ActionEditorCore.stripTokens(t.clarifications).slice(0, 6);
+    if (t.evidence && t.evidence.length) o.evidence = ActionEditorCore.stripTokens(t.evidence).slice(0, 24);
     if (t.plan) o.plan = ActionEditorCore.stripTokens(t.plan);
     if (t.need_plan_confirm) o.need_plan_confirm = true;
     if (t.source_text) o.source_text = t.source_text;
@@ -402,11 +287,23 @@ function leanTurns() {
 function persist() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    try {
-      const r = await api('/api/conversations', {method: 'POST', body: {action: 'upsert', id: currentId, title: titleOf(), turns: leanTurns()}});
-      if (r.ok && r.item) { currentId = r.item.id; convs.active = r.item.id; const i = convs.items.findIndex(x => x.id === r.item.id); if (i >= 0) convs.items[i] = r.item; else convs.items.unshift(r.item); renderSide(); }
-    } catch (_) { /* 会话保存失败不阻断本轮对话 */ }
-  }, 220);
+    if (persistInFlight) {
+      try { await persistInFlight; } catch (_) {}
+    }
+    persistInFlight = (async () => {
+      try {
+        const r = await api('/api/conversations', {method: 'POST', body: {action: 'upsert', id: currentId, title: titleOf(), turns: leanTurns()}});
+        if (r.ok && r.item) {
+          currentId = r.item.id;
+          convs.active = r.item.id;
+          const i = convs.items.findIndex(x => x.id === r.item.id);
+          if (i >= 0) convs.items[i] = r.item; else convs.items.unshift(r.item);
+          renderSide();
+        }
+      } catch (_) { /* 会话保存失败不阻断本轮对话 */ }
+    })();
+    try { await persistInFlight; } finally { persistInFlight = null; }
+  }, 320);
 }
 async function openConv(id) {
   if (busy) { toast('等这一轮完成再切换会话', 'warn'); return; }
@@ -480,7 +377,7 @@ function ctxNote() {
   $id('ctxState').textContent = turns.length ? '上下文 · 最近 ' + Math.min(turns.length, 10) + ' 条' : '';
 }
 const readJSON = (storage, key, fallback) => { try { const v = JSON.parse(storage.getItem(key)); return v == null ? fallback : v; } catch (_) { return fallback; } };
-function save() {
+function saveNow() {
   try {
     const lean = turns.slice(-30).map(t => {
       if (t.kind !== 'answer') return t;
@@ -491,6 +388,11 @@ function save() {
     });
     sessionStorage.setItem(KEY, JSON.stringify(ActionEditorCore.stripTokens(lean)));
   } catch (_) { /* 本地会话超限时，不阻断本轮工作 */ }
+}
+function save(debounced) {
+  if (!debounced) { clearTimeout(localSaveTimer); saveNow(); return; }
+  clearTimeout(localSaveTimer);
+  localSaveTimer = setTimeout(saveNow, 260);
 }
 function restore() {
   turns = readJSON(sessionStorage, KEY, []); if (!Array.isArray(turns)) turns = [];
@@ -537,12 +439,56 @@ function prefillInput(text, triggerEl) {
 }
 function openImportTool() {
   const launch = () => {
-    if (!window.ImportDialog) { location.href = '/new?mode=import'; return; }
+    if (!window.ImportDialog) { toast('表格导入模块暂不可用，请刷新页面重试', 'warn'); return; }
     ImportDialog.open({onDrafts:p => { const t = {kind:'answer',answer:'表格已整理成 ' + (p.bills || []).length + ' 张草稿。',steps:[],drafts:[p]}; turns.push(t); save(); persist(); renderHistory(); activeDraft = p; $id('draftState').textContent = '可继续用自然语言修改这张草稿'; }});
   };
   if (window.ImportDialog) { launch(); return; }
   const loader = window.ensureImportDialog ? window.ensureImportDialog() : Promise.reject(new Error('导入模块不可用'));
-  loader.then(launch).catch(() => { location.href = '/new?mode=import'; });
+  loader.then(launch).catch(() => { toast('表格导入模块加载失败，请刷新页面重试', 'bad'); });
+}
+window.openImportTool = openImportTool;
+function markCardCancelled(card) {
+  if (!card || card.dataset.committed === '1' || card.classList.contains('is-cancelled')) return;
+  card.classList.add('is-cancelled');
+  const head = card.querySelector('.agent-draft-head');
+  if (head && !head.querySelector('.v8-cancelled-badge')) {
+    const badge = document.createElement('span');
+    badge.className = 'v8-cancelled-badge';
+    badge.textContent = '已取消';
+    head.appendChild(badge);
+  }
+  card.querySelectorAll('button, input, textarea, select').forEach(el => {
+    el.disabled = true;
+    el.setAttribute('aria-disabled', 'true');
+  });
+}
+function applyDiscardSlotsToUI(payload) {
+  try {
+    const p = payload || {};
+    const discardAll = !!p.all;
+    const dropSet = new Set(Array.isArray(p.slot_indices) ? p.slot_indices.map(Number) : []);
+    if (!discardAll && !dropSet.size) return;
+    if (discardAll) {
+      activeActions = activeActions.filter(s => s && s.status === 'committed');
+      log.querySelectorAll('.agent-draft-card:not(.is-committed):not(.is-cancelled)').forEach(markCardCancelled);
+      if (activeDraft && (!activeDraft.bills || activeDraft.bills.some(b => b && b.state !== 'committed'))) activeDraft = null;
+      $id('draftState').textContent = '草稿已取消';
+    } else {
+      activeActions = activeActions.filter(s => !s || s.status === 'committed' || !dropSet.has(Number(s.slot_index)));
+      const last = latestAnswerTurn();
+      if (last && Array.isArray(last.action_slots)) {
+        const remaining = last.action_slots.filter(s => s && s.status !== 'committed' && !dropSet.has(Number(s.slot_index)));
+        if (!remaining.length) {
+          log.querySelectorAll('.agent-draft-card:not(.is-committed):not(.is-cancelled)').forEach(markCardCancelled);
+        }
+      } else if (!activeActions.length) {
+        log.querySelectorAll('.agent-draft-card:not(.is-committed):not(.is-cancelled)').forEach(markCardCancelled);
+      }
+      $id('draftState').textContent = activeActions.length
+        ? ('当前 ' + activeActions.length + ' 项待确认操作 · 可直接编辑或口述修改')
+        : '草稿已取消';
+    }
+  } catch (_) {}
 }
 function markSupersededDrafts(newCard) {
   try {
@@ -576,26 +522,27 @@ function welcome() {
     + '<h1>今天，先处理哪件事？</h1>'
     + '<p class="am-lede">查库存、看毛利、对往来、起草单据，一句话直达</p>'
     + '</div>'
-    + '<div class="agent-cap-grid v8-cap-grid">' + CAPS.slice(0, 4).map((c, idx) =>
+    + '<div class="agent-cap-grid v8-cap-grid">' + CAPS.map((c, idx) =>
       '<button type="button" data-q="' + esc(c.q) + '" style="--cap-i:' + idx + '">'
       + '<span class="cap-top"><span class="cap-ico">' + c.ico + '</span><b>' + c.t + '</b><span class="cap-fill">填入</span></span>'
       + '<small>' + c.d + '</small></button>').join('') + '</div>'
-    + '<a class="am-demo-link" href="/demo">▶ 看一场演示：输入 → 取证 → 结论，全程可视</a>'
+    + '<div class="welcome-sop-strip" id="sopQuickStrip" aria-label="经营 SOP 快捷指令" hidden></div>'
+    + '<a class="am-demo-link" href="/stage">◈ 打开演示舞台（实时轨迹与回放）</a>'
     + '</section>';
+  if (typeof renderWelcomeSops === 'function') renderWelcomeSops();
+  if (typeof syncSopStrips === 'function') syncSopStrips();
   animateWelcome();
 }
 /* 首屏动效：全部走共享层 V8Motion（墨金手感），总时长 ≤400ms 且不阻塞输入；
    prefers-reduced-motion 时 V8Motion 自动落到终态。 */
 function animateWelcome() {
-  const run = () => {
-    if (!window.V8Motion || V8Motion.reduced) return;
-    const hero = log.querySelector('.am-hero');
-    const grid = log.querySelector('.agent-cap-grid');
-    if (hero) V8Motion.reveal(hero, { y: 10, duration: 300, blurPx: 4 });
-    if (grid) V8Motion.stagger(grid, { delay: 40, step: 40, duration: 240, y: 8, blur: false });
-  };
-  if (window.V8Motion) run();
-  else document.addEventListener('DOMContentLoaded', run, { once: true });
+  if (!window.V8Motion || V8Motion.reduced) return;
+  const hero = log.querySelector('.am-hero');
+  const grid = log.querySelector('.agent-cap-grid');
+  const sops = log.querySelector('.welcome-sop-strip');
+  if (hero) V8Motion.reveal(hero, { y: 12, duration: 340, blurPx: 4 });
+  if (grid) V8Motion.stagger(grid, { delay: 50, step: 42, duration: 280, y: 10, blur: false });
+  if (sops && !sops.hidden) V8Motion.stagger(sops, { selector: '.sop-chip', delay: 140, step: 35, duration: 240, y: 6, blur: false });
 }
 function userView(t, idx, fresh) {
   const row = node('agent-turn agent-turn-user');
@@ -740,71 +687,388 @@ function retryTurn(t) {
   save(); persist(); renderHistory();
   retryAsk(user);
 }
-function clarificationCardView(clars) {
-  const wrap = node('agent-draft-card agent-clarify-card');
+function clarificationCardView(clars, turn) {
+  const list = Array.isArray(clars) ? clars : [];
+  const isGrouped = list.length >= 2;
+  const wrap = node('agent-draft-card agent-clarify-card' + (isGrouped ? ' clarify-deck' : ''));
   const head = node('agent-draft-head');
-  head.innerHTML = '<span class="agent-draft-icon">?</span><strong>需要补充信息</strong><span>' + clars.length + ' 项待确认</span>';
+  const alreadyAll = list.length > 0 && list.every(it => {
+    const cc = (it && it.clarification && typeof it.clarification === 'object') ? it.clarification : (it || {});
+    return !!(cc._answered || (it && it._answered));
+  });
+  head.innerHTML = '<span class="agent-draft-icon">?</span><strong>' + (alreadyAll ? '已确认选择' : '需要你确认') + '</strong><span>' + list.length + ' 项' + (isGrouped ? ' · 选完一次提交' : '待选择') + '</span>';
   wrap.appendChild(head);
-  clars.forEach(c => {
+
+  // 多题合并分组卡（>= 2 个澄清问题）：每组点击只高亮选中，底部统一「确认选择并继续」
+  if (isGrouped) {
+    const groups = [];
+    const allBtns = [];
+    let deckInput = null;
+    let deckBtn = null;
+
+    const updateDeckBtn = () => {
+      if (!deckBtn) return;
+      if (alreadyAll) { deckBtn.disabled = true; deckBtn.textContent = '已提交'; return; }
+      const picked = groups.filter(g => g.selected.size > 0).length;
+      const customTxt = deckInput ? (deckInput.value || '').trim() : '';
+      deckBtn.disabled = busy || (picked === 0 && !customTxt);
+      deckBtn.textContent = picked > 0
+        ? ('确认选择并继续（' + picked + '/' + groups.length + '）')
+        : (customTxt ? '提交补充并继续' : '请先在上方选择');
+    };
+
+    list.forEach((rawItem, gIdx) => {
+      const c = (rawItem && rawItem.clarification && typeof rawItem.clarification === 'object') ? rawItem.clarification : (rawItem || {});
+      const gEl = node('clarify-group');
+      const gTitle = c.question || c.field || ('问题 ' + (gIdx + 1));
+      const gHead = node('clarify-group-head');
+      gHead.innerHTML = '<span class="clarify-group-idx">' + (gIdx + 1) + '</span>'
+        + '<span class="clarify-group-q">' + esc(gTitle) + '</span>'
+        + (c.multi_select ? '<span class="clarify-group-meta">可多选</span>' : '');
+      gEl.appendChild(gHead);
+      const fields = (c.missing_fields || []).map(f => (f && typeof f === 'object') ? (f.label || f.field || '') : String(f || '')).filter(Boolean);
+      if (fields.length) gEl.appendChild(node('agent-clarify-fields', '待补充：' + fields.join('、')));
+
+      const opts = Array.isArray(c.options) ? c.options : [];
+      const cands = Array.isArray(c.candidates) ? c.candidates : [];
+      const suggs = Array.isArray(c.suggestions) ? c.suggestions : [];
+      const initSel = Array.isArray(c._selected) ? c._selected : (Array.isArray(rawItem && rawItem._selected) ? rawItem._selected : []);
+      const groupState = {
+        rawItem, c,
+        label: String(c.field || gTitle).slice(0, 18),
+        multi: !!c.multi_select,
+        selected: new Set(initSel),
+        labelMap: {},
+        btns: [],
+      };
+
+      const row = node('agent-clarify-chips');
+      const addOpt = (label, value, hint) => {
+        if (!label) return;
+        groupState.labelMap[value] = label;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'clarify-opt' + (groupState.selected.has(value) ? ' is-selected' : '');
+        btn.dataset.optVal = value;
+        btn.disabled = alreadyAll;
+        btn.setAttribute('aria-pressed', groupState.selected.has(value) ? 'true' : 'false');
+        btn.innerHTML = '<span class="clarify-opt-label">' + esc(label) + '</span>'
+          + (hint ? '<span class="clarify-opt-hint">' + esc(hint) + '</span>' : '');
+        btn.onclick = () => {
+          if (btn.disabled || busy) return;
+          if (groupState.multi) {
+            if (groupState.selected.has(value)) groupState.selected.delete(value);
+            else groupState.selected.add(value);
+          } else {
+            const wasOn = groupState.selected.has(value);
+            groupState.selected.clear();
+            if (!wasOn) groupState.selected.add(value);
+          }
+          groupState.btns.forEach(b => {
+            const on = groupState.selected.has(b.dataset.optVal);
+            b.classList.toggle('is-selected', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          updateDeckBtn();
+        };
+        groupState.btns.push(btn);
+        allBtns.push(btn);
+        row.appendChild(btn);
+      };
+
+      if (opts.length) {
+        opts.slice(0, 12).forEach(opt => {
+          const label = typeof opt === 'string' ? opt : (opt.label || opt.value || '');
+          const value = typeof opt === 'string' ? opt : (opt.value != null ? String(opt.value) : label);
+          const hint = (opt && typeof opt === 'object' && opt.hint) ? String(opt.hint) : '';
+          addOpt(label, value, hint);
+        });
+      } else if (cands.length) {
+        cands.slice(0, 8).forEach(cand => {
+          const label = typeof cand === 'string' ? cand : (cand.label || cand.name || cand.number || JSON.stringify(cand));
+          const val = typeof cand === 'string' ? cand : (cand.value != null ? String(cand.value) : label);
+          addOpt(label, val, '');
+        });
+      }
+      if (suggs.length) {
+        suggs.slice(0, 6).forEach(sg => {
+          const val = sg.value !== undefined ? sg.value : sg.suggested;
+          const lbl = (sg.label || sg.field || '参考') + '：' + val;
+          addOpt('采用 ' + lbl, String(val), sg.reason || '');
+        });
+      }
+      if (row.children.length) gEl.appendChild(row);
+      groups.push(groupState);
+      wrap.appendChild(gEl);
+    });
+
+    const foot = node('clarify-deck-foot');
+    deckInput = document.createElement('input');
+    deckInput.type = 'text';
+    deckInput.placeholder = '补充说明或其他选项（可选）…';
+    deckInput.setAttribute('aria-label', '补充说明或其他选项');
+    deckInput.disabled = alreadyAll;
+
+    deckBtn = document.createElement('button');
+    deckBtn.type = 'button';
+    deckBtn.className = 'btn btn-primary clarify-deck-submit';
+    const submitDeck = () => {
+      if (alreadyAll || busy) return;
+      const parts = [];
+      groups.forEach(g => {
+        if (g.selected.size) {
+          const names = Array.from(g.selected).map(v => g.labelMap[v] || v);
+          parts.push(g.label + '：' + names.join('、'));
+        }
+      });
+      const extra = (deckInput.value || '').trim();
+      if (extra) parts.push('补充：' + extra);
+      if (!parts.length) return;
+      groups.forEach(g => {
+        g.rawItem._answered = true;
+        g.rawItem._selected = Array.from(g.selected);
+        g.c._answered = true;
+        g.c._selected = Array.from(g.selected);
+      });
+      allBtns.forEach(b => { b.disabled = true; });
+      deckInput.disabled = true;
+      deckBtn.disabled = true;
+      deckBtn.textContent = '已提交';
+      const headSpan = head.querySelector('span:last-child');
+      const headStrong = head.querySelector('strong');
+      if (headStrong) headStrong.textContent = '已确认选择';
+      if (headSpan) headSpan.textContent = list.length + ' 项已提交';
+      save(); persist();
+      doAsk(parts.join('；'));
+    };
+    deckBtn.onclick = submitDeck;
+    deckInput.oninput = updateDeckBtn;
+    deckInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submitDeck(); } };
+    foot.append(deckInput, deckBtn);
+    wrap.appendChild(foot);
+    updateDeckBtn();
+    return wrap;
+  }
+
+  // 单题模式：点击选项芯片即刻提交
+  list.forEach(rawItem => {
+    const c = (rawItem && rawItem.clarification && typeof rawItem.clarification === 'object') ? rawItem.clarification : (rawItem || {});
     const box = node('agent-clarify-item');
     if (c.question) box.appendChild(node('agent-clarify-q', c.question));
     const fields = (c.missing_fields || []).map(f => (f && typeof f === 'object') ? (f.label || f.field || '') : String(f || '')).filter(Boolean);
     if (fields.length) box.appendChild(node('agent-clarify-fields', '待补充字段：' + fields.join('、')));
-    const cands = c.candidates || [];
-    if (cands.length) {
+    const opts = Array.isArray(c.options) ? c.options : [];
+    const cands = Array.isArray(c.candidates) ? c.candidates : [];
+    const suggs = Array.isArray(c.suggestions) ? c.suggestions : [];
+    const alreadyAnswered = !!(c._answered || rawItem._answered);
+    const selectedSet = new Set(Array.isArray(c._selected) ? c._selected : (Array.isArray(rawItem._selected) ? rawItem._selected : []));
+    const isMulti = !!c.multi_select;
+    const allChipBtns = [];
+    let confirmBtn = null;
+    let customInput = null;
+    let customBtn = null;
+
+    const markSubmitted = (values, replyText) => {
+      rawItem._answered = true;
+      rawItem._selected = values;
+      c._answered = true;
+      c._selected = values;
+      allChipBtns.forEach(b => {
+        const val = b.dataset.optVal || b.textContent;
+        b.disabled = true;
+        if (values.includes(val)) b.classList.add('is-selected');
+      });
+      if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '已提交'; }
+      if (customInput) customInput.disabled = true;
+      if (customBtn) customBtn.disabled = true;
+      save(); persist();
+      if (replyText && !busy) doAsk(replyText);
+    };
+
+    const makeOptionBtn = (label, value, hint) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'clarify-opt' + (selectedSet.has(value) ? ' is-selected' : '');
+      btn.dataset.optVal = value;
+      btn.disabled = alreadyAnswered;
+      btn.innerHTML = '<span class="clarify-opt-label">' + esc(label) + '</span>'
+        + (hint ? '<span class="clarify-opt-hint">' + esc(hint) + '</span>' : '');
+      btn.onclick = () => {
+        if (btn.disabled || busy) return;
+        if (isMulti) {
+          if (selectedSet.has(value)) { selectedSet.delete(value); btn.classList.remove('is-selected'); }
+          else { selectedSet.add(value); btn.classList.add('is-selected'); }
+          if (confirmBtn) {
+            confirmBtn.disabled = selectedSet.size === 0;
+            confirmBtn.textContent = selectedSet.size ? ('确认选择（' + selectedSet.size + '）') : '请至少选择一项';
+          }
+          return;
+        }
+        const reply = label === value ? label : (label + '（' + value + '）');
+        markSubmitted([value], reply);
+      };
+      allChipBtns.push(btn);
+      return btn;
+    };
+
+    if (opts.length) {
+      const row = node('agent-clarify-chips');
+      opts.slice(0, 12).forEach(opt => {
+        const label = typeof opt === 'string' ? opt : (opt.label || opt.value || '');
+        const value = typeof opt === 'string' ? opt : (opt.value != null ? String(opt.value) : label);
+        const hint = (opt && typeof opt === 'object' && opt.hint) ? String(opt.hint) : '';
+        if (label) row.appendChild(makeOptionBtn(label, value, hint));
+      });
+      box.appendChild(row);
+    } else if (cands.length) {
       const row = node('agent-clarify-chips');
       cands.slice(0, 8).forEach(cand => {
         const label = typeof cand === 'string' ? cand : (cand.label || cand.name || cand.number || JSON.stringify(cand));
-        const btn = document.createElement('button');
-        btn.type = 'button'; btn.className = 'ae-btn ae-btn-chip'; btn.textContent = label;
-        btn.onclick = () => prefillInput(label, btn);
-        row.appendChild(btn);
+        const val = typeof cand === 'string' ? cand : (cand.value != null ? String(cand.value) : label);
+        row.appendChild(makeOptionBtn(label, val, ''));
       });
       box.appendChild(row);
     }
-    const suggs = c.suggestions || [];
     if (suggs.length) {
       const row = node('agent-clarify-chips');
       suggs.slice(0, 6).forEach(sg => {
         const val = sg.value !== undefined ? sg.value : sg.suggested;
-        const txt = (sg.label || sg.field || '参考') + '：' + val + (sg.reason ? '（' + sg.reason + '）' : '');
-        const btn = document.createElement('button');
-        btn.type = 'button'; btn.className = 'ae-btn ae-btn-chip'; btn.textContent = '采用 ' + txt;
-        btn.onclick = () => prefillInput(String(val), btn);
-        row.appendChild(btn);
+        const lbl = (sg.label || sg.field || '参考') + '：' + val;
+        row.appendChild(makeOptionBtn('采用 ' + lbl, String(val), sg.reason || ''));
       });
       box.appendChild(row);
+    }
+    if (isMulti && (opts.length || cands.length || suggs.length)) {
+      const mfoot = node('clarify-multi-foot');
+      confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = 'btn btn-sm btn-primary';
+      confirmBtn.disabled = alreadyAnswered || selectedSet.size === 0;
+      confirmBtn.textContent = alreadyAnswered ? '已提交' : (selectedSet.size ? ('确认选择（' + selectedSet.size + '）') : '请至少选择一项');
+      confirmBtn.onclick = () => {
+        if (!selectedSet.size || busy) return;
+        const chosen = Array.from(selectedSet);
+        markSubmitted(chosen, '我选择：' + chosen.join('、'));
+      };
+      mfoot.appendChild(confirmBtn);
+      box.appendChild(mfoot);
+    }
+    if (c.allow_custom !== false && !alreadyAnswered) {
+      const crow = node('clarify-custom-row');
+      customInput = document.createElement('input');
+      customInput.type = 'text';
+      customInput.placeholder = '或直接输入其他补充内容…';
+      customInput.setAttribute('aria-label', '自定义补充内容');
+      customBtn = document.createElement('button');
+      customBtn.type = 'button';
+      customBtn.className = 'btn btn-sm btn-ghost';
+      customBtn.textContent = '发送';
+      const sendCustom = () => {
+        const val = (customInput.value || '').trim();
+        if (!val || busy) return;
+        markSubmitted([val], val);
+      };
+      customBtn.onclick = sendCustom;
+      customInput.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); sendCustom(); }
+      };
+      crow.append(customInput, customBtn);
+      box.appendChild(crow);
     }
     wrap.appendChild(box);
   });
   return wrap;
 }
 function buildTraceEl(t, allSteps) {
-  const trace = document.createElement('details');
-  trace.className = 'agent-trace';
-  const bad = allSteps.filter(s => isStepErr(s)).length;
-  trace.open = !!(t.error && bad);
-  const summary = document.createElement('summary');
-  const fixed = allSteps.filter(s => s.correction).length;
-  summary.innerHTML = '<span class="agent-trace-icon">✦</span><span class="agent-trace-label">取证 ' + allSteps.length + ' 步'
-    + (bad ? '（' + bad + ' 步异常）' : '') + (fixed ? '（自检 ' + fixed + ' 次）' : '')
-    + (t.elapsed ? ' · ' + t.elapsed + 's' : '') + '</span><span class="agent-trace-more" aria-hidden="true"></span>';
-  trace.appendChild(summary);
-  const box = node('agent-trace-list');
+  const evList = Array.isArray(t.evidence) && t.evidence.length ? t.evidence : [];
+  const items = allSteps && allSteps.length ? allSteps : evList.map(ev => ({
+    tool: ev.tool, label: ev.label, note: ev.summary, ok: ev.ok !== false, latency_ms: ev.latency_ms,
+  }));
+  const count = evList.length || items.length;
+  const bad = items.filter(s => isStepErr(s)).length;
+  const fixed = items.filter(s => s.correction).length;
+
+  const acc = node('trace-acc agent-trace' + (t.error && bad ? ' is-open' : ''));
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'trace-acc-toggle';
+  toggle.setAttribute('aria-expanded', t.error && bad ? 'true' : 'false');
+  const icon = bad ? '!' : '✓';
+  const headline = bad
+    ? ('已核验 ' + count + ' 项 · ' + bad + ' 项异常')
+    : ('已核验 ' + count + ' 项 ERP 数据');
+  toggle.innerHTML = '<span class="trace-acc-ico' + (bad ? ' is-bad' : '') + '">' + icon + '</span>'
+    + '<span class="trace-acc-label">' + esc(headline)
+    + (fixed ? ' · 自检 ' + fixed + ' 次' : '')
+    + (t.elapsed ? ' · <span class="trace-acc-time">' + Number(t.elapsed).toFixed(1) + 's</span>' : '')
+    + '</span><span class="trace-acc-chev" aria-hidden="true">▸</span>';
+  const panel = node('trace-acc-panel');
+  const inner = node('trace-acc-inner');
+  const list = node('agent-trace-list');
   if (t.plan && Array.isArray(t.plan.steps) && t.plan.steps.length && (!t.need_plan_confirm || t.plan_executed)) {
     const pnote = node('agent-trace-plan');
     pnote.innerHTML = '<span>协同路线：</span>' + t.plan.steps.map(s => esc(s.agent || s.domain || '')).join(' → ');
-    box.appendChild(pnote);
+    list.appendChild(pnote);
   }
-  allSteps.forEach((s, i) => box.appendChild(stepView(s, i + 1)));
-  trace.appendChild(box);
-  return trace;
+  items.forEach((s, i) => {
+    const stepObj = Object.assign({}, s);
+    if (!stepObj.note && evList[i] && evList[i].summary) stepObj.note = evList[i].summary;
+    list.appendChild(stepView(stepObj, i + 1));
+  });
+  inner.appendChild(list);
+  panel.appendChild(inner);
+  toggle.onclick = () => {
+    const open = !acc.classList.contains('is-open');
+    acc.classList.toggle('is-open', open);
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  acc.append(toggle, panel);
+  return acc;
+}
+function exportCardView(item) {
+  if (typeof window.extractExportArtifacts !== 'function') return null;
+  const info = window.extractExportArtifacts(item);
+  const files = info.files || [];
+  const validFiles = files.filter(f => f.rows !== 0);
+  if (!validFiles.length && !info.emptyWarning) return null;
+  const wrap = node('export-card-list');
+  if (validFiles.length) {
+    validFiles.forEach(f => {
+      const isCsv = f.format === 'csv';
+      const card = node('export-card' + (isCsv ? ' is-csv' : ' is-xlsx'));
+      const badge = node('export-card-badge ' + (isCsv ? 'is-csv' : 'is-xlsx'), isCsv ? 'CSV' : 'XLSX');
+      const body = node('export-card-body');
+      const name = node('export-card-name', f.filename || (isCsv ? 'export.csv' : 'export.xlsx'));
+      name.title = f.filename || '';
+      const subParts = [];
+      if (typeof f.rows === 'number' && f.rows > 0) subParts.push('共 ' + f.rows.toLocaleString('zh-CN') + ' 行');
+      subParts.push('可直接用 Excel / WPS / Numbers 打开');
+      const sub = node('export-card-sub', subParts.join(' · '));
+      body.append(name, sub);
+      const btn = document.createElement('a');
+      btn.className = 'export-card-btn';
+      btn.href = f.url;
+      btn.setAttribute('download', f.filename || '');
+      btn.textContent = '↓ 下载表格';
+      card.append(badge, body, btn);
+      wrap.appendChild(card);
+    });
+  } else if (info.emptyWarning) {
+    const warn = node('export-card is-empty');
+    warn.setAttribute('role', 'status');
+    const ico = node('export-card-warn-ico', '⚠');
+    const msg = node('export-card-warn-msg', info.emptyReason || '本次导出未包含有效数据（0 行），未生成可下载表格');
+    warn.append(ico, msg);
+    wrap.appendChild(warn);
+  }
+  return wrap;
 }
 function answerView(t, _idx, isFresh) {
   const row = node('agent-turn agent-turn-ai' + (isFresh ? ' is-fresh' : ''));
   const body = node('agent-answer'); if (t.error) body.classList.add('agent-error');
   const allSteps = t.steps || [];
-  if (!t.error && allSteps.length) {
+  const hasEvidence = Array.isArray(t.evidence) && t.evidence.length > 0;
+  if (!t.error && (allSteps.length || hasEvidence)) {
     body.appendChild(buildTraceEl(t, allSteps));
   }
   const ansText = t.answer || t.message || '这次没有完成，请换个说法再试。';
@@ -812,6 +1076,15 @@ function answerView(t, _idx, isFresh) {
   if (t.error) ansEl.textContent = ansText;
   else { ansEl.classList.add('is-md'); ansEl.innerHTML = renderMarkdown(ansText); }
   body.appendChild(ansEl);
+  if (!t.error) {
+    const expCards = exportCardView(t);
+    if (expCards) {
+      body.appendChild(expCards);
+      if (isFresh && window.V8Motion && !V8Motion.reduced) {
+        V8Motion.stagger(expCards, { step: 55, y: 8, duration: 280, blur: false });
+      }
+    }
+  }
   if (t.error) {
     const retry = document.createElement('button');
     retry.type = 'button'; retry.className = 'agent-retry'; retry.textContent = '↻ 重试';
@@ -832,8 +1105,9 @@ function answerView(t, _idx, isFresh) {
     const card = unifiedConfirmView(draftsList, acts, t);
     markSupersededDrafts(card);
     body.appendChild(card);
-  } else if (t.clarifications && t.clarifications.length) {
-    body.appendChild(clarificationCardView(t.clarifications));
+  }
+  if (t.clarifications && t.clarifications.length) {
+    body.appendChild(clarificationCardView(t.clarifications, t));
   }
   /* ---- 消息级次级操作：统一收进「⋯」菜单（每条消息只留一个主动作） ----
      复制 / 执行证据 / 回放轨迹 / 重试不再是散落的按钮；错误态的「重试」
@@ -887,7 +1161,7 @@ function answerView(t, _idx, isFresh) {
     const old = b.textContent; b.textContent = '✓ 已复制';
     setTimeout(() => { b.textContent = old; }, 1200);
   });
-  if (t.trace_id) menuItem('回放轨迹 ↗', () => openStageReplay(t.trace_id));
+  if (t.trace_id) menuItem('回放流程 ↗', () => openStageReplay(t.trace_id));
   if (t.error) menuItem('↻ 重试', () => retryTurn(t));
   moreBtn.onclick = e => {
     e.stopPropagation();
@@ -1088,6 +1362,7 @@ function actionCardView(payload, turn) {
   const btn = document.createElement('button');
   btn.className = 'btn btn-primary';
   const done = !!(payload && payload.committed);
+  if (done) { wrap.dataset.committed = '1'; wrap.classList.add('is-committed'); }
   btn.textContent = done ? '已写入 ERP' : '确认写入（' + riskZh(risk) + '）';
   btn.disabled = done || !tok;
   const st = node('agent-draft-status', done ? '✓ 已写入 ERP' : '等待人工确认');
@@ -1105,6 +1380,10 @@ function actionCardView(payload, turn) {
       });
       if (!r || !r.ok) throw new Error((r && r.message) || '执行失败');
       payload.committed = true;
+      wrap.dataset.committed = '1';
+      wrap.classList.add('is-committed');
+      const outer = wrap.closest('.agent-draft-card');
+      if (outer) { outer.dataset.committed = '1'; outer.classList.add('is-committed'); }
       btn.textContent = '已写入 ERP';
       st.textContent = '✓ 已写入 ERP' + (r.number ? ' · ' + r.number : '');
       save(); persist();
@@ -1140,6 +1419,10 @@ function draftView(payload, parent, embedded) {
   const foot = node('agent-draft-foot'), btn = document.createElement('button'); btn.className = 'btn btn-primary';
   const allCommitted = bills.length > 0 && bills.every(b => b.state === 'committed');
   const stored = allCommitted || (parent && parent.draftCommitted && parent.draftCommitted.batch_id === payload.batch_id && !parent.draftCommitted.hasOpen);
+  if (stored) {
+    wrap.dataset.committed = '1';
+    wrap.classList.add('is-committed');
+  }
   // 每张草稿卡只留一个主动作：「确认写入」打开核对工作区，二次确认后才真正落库
   btn.textContent = stored ? '已写入 ERP':'确认写入'; btn.disabled = !!stored;
   btn.setAttribute('aria-label', stored ? '草稿已写入 ERP' : '核对并确认写入 ERP');
@@ -1150,17 +1433,28 @@ function openDrafts(payload,parent,btn) {
   const bills = (payload.bills || []).map(b => Object.assign({},b,{state:b.state || 'open'})); if (!bills.length) { toast('草稿内容为空，请补充商品与数量','warn'); return; }
   const needToken = bills.filter(b => !b.confirm_token && b.state !== 'committed');
   if (needToken.length) {
-    // 刷新后的旧令牌不会进入会话存储；重新只读预览才能生成新的确认依据。
-    // 已提交的单绝不重新 resolve（服务端也按内容哈希拒绝重复签发）。
-    api('/api/sheet/resolve',{method:'POST',body:{drafts:needToken.map((b,i) => ({row_no:i + 1,draft:b.draft}))}})
-      .then(r => {
-        if (!r.ok) throw new Error(r.message || '重新预览失败');
-        const fresh = r.bills || [];
-        let k = 0;
-        payload.bills = bills.map(b => (b.state === 'committed' ? b : (fresh[k++] || b)));
-        openDrafts(payload,parent,btn);
-      })
-      .catch(e => { btn.disabled = false; toast(e.message,'bad'); });
+    // 刷新后的旧令牌不会进入会话存储；逐单调用 POST /api/resolve 重新只读预览换取新令牌
+    // 保留 source: 'ai'、附件 b.attach 与 AI 元信息 b.ai。
+    btn.disabled = true;
+    Promise.all(bills.map(async b => {
+      if (b.confirm_token || b.state === 'committed') return b;
+      const resolveDraft = Object.assign({}, b.draft || {});
+      const att = b.attach || [];
+      if (att.length) resolveDraft.file_name = att.map(x => x.path || x).filter(Boolean).join(',');
+      const r = await api('/api/resolve', { method: 'POST', body: { draft: resolveDraft, source: 'ai' } });
+      if (!r || !r.ok) throw new Error((r && r.message) || '重新预览失败');
+      return Object.assign({}, b, {
+        draft: r.draft || b.draft,
+        preview: r.preview || b.preview,
+        confirm_token: (r.preview && r.preview.confirm_token) || '',
+        attach: att,
+        ai: b.ai || (r.preview && r.preview.ai) || undefined,
+      });
+    })).then(updatedBills => {
+      payload.bills = updatedBills;
+      btn.disabled = false;
+      openDrafts(payload, parent, btn);
+    }).catch(e => { btn.disabled = false; toast(e.message || '重新预览失败', 'bad'); });
     return;
   }
   btn.disabled = true;
@@ -1176,6 +1470,10 @@ function openDrafts(payload,parent,btn) {
         if (parent) { parent.draftCommitted = {batch_id:payload.batch_id,count:committed.length,hasOpen:stillOpen.length > 0}; }
         if (!stillOpen.length) {
           btn.textContent = '已写入 ERP'; btn.disabled = true;
+          const cardEl = btn.closest('.agent-draft-card');
+          if (cardEl) { cardEl.dataset.committed = '1'; cardEl.classList.add('is-committed'); }
+          const secEl = btn.closest('.agent-draft-sec');
+          if (secEl) { secEl.dataset.committed = '1'; secEl.classList.add('is-committed'); }
           activeDraft = null; $id('draftState').textContent = '已写入 · 可以继续问经营';
         } else {
           btn.textContent = '继续核对（余 ' + stillOpen.length + ' 张）'; btn.disabled = false;
@@ -1220,6 +1518,7 @@ function enterChat(user) {
   const portrait = document.querySelector('.agent-welcome .am-portrait');
   heroRect = portrait ? portrait.getBoundingClientRect() : null;
   if (log.querySelector('.agent-welcome')) log.innerHTML = '';
+  if (typeof syncSopStrips === 'function') syncSopStrips();
   userView(user, turns.length - 1, true);
   const av = log.querySelector('.agent-turn-user:last-child .agent-avatar');
   popAvatar(av);
@@ -1230,12 +1529,20 @@ function workingView() {
   const card = node('agent-working-card');
   card.appendChild(node('agent-shimmer-bar'));
   const live = node('agent-working-line');
-  live.innerHTML = '<span class="agent-thinking"></span><span class="agent-live-text">正在理解你的需求</span><span class="agent-live-step"></span><time class="agent-live-time">0s</time>';
+  live.innerHTML = '<span class="agent-orb-dot" aria-hidden="true"></span><span class="agent-live-text">正在理解你的需求</span><span class="agent-live-step"></span><time class="agent-live-time">0.0s</time>';
   card.appendChild(live);
   const ctxBox = node('agent-live-ctx'); ctxBox.hidden = true; card.appendChild(ctxBox);
   const planBox = node('agent-live-plan'); planBox.hidden = true; card.appendChild(planBox);
   const pills = node('agent-live-pills'); card.appendChild(pills);
   body.appendChild(card);
+
+  // 实时流式输出气泡（收到 delta 事件时懒展开，rAF 批量渲染 Markdown）
+  const streamBox = node('agent-stream-bubble');
+  streamBox.hidden = true;
+  const streamEl = node('agent-answer-text is-md');
+  streamBox.appendChild(streamEl);
+  body.appendChild(streamBox);
+
   row.append(avatarEl('agent'), body);
   log.appendChild(row);
   revealFresh(row, true, card);
@@ -1245,9 +1552,37 @@ function workingView() {
   const started = Date.now();
   const tick = setInterval(() => {
     const el = row.querySelector('.agent-live-time');
-    if (el) el.textContent = Math.round((Date.now() - started) / 1000) + 's';
-  }, 400);
-  return {article:row,live,ctxBox,planBox,pills,steps:[],deferredLoaded:[],started,tick,stepNo:0};
+    if (el) el.textContent = ((Date.now() - started) / 1000).toFixed(1) + 's';
+  }, 150);
+  return {article:row,live,card,ctxBox,planBox,pills,streamBox,streamEl,streamBuf:'',streamRaf:0,steps:[],deferredLoaded:[],started,tick,stepNo:0};
+}
+function flushStreamRender(bubble) {
+  if (!bubble) return;
+  bubble.streamRaf = 0;
+  if (!bubble.streamBuf) {
+    bubble.streamEl.innerHTML = '';
+    bubble.streamBox.hidden = true;
+    return;
+  }
+  bubble.streamBox.hidden = false;
+  bubble.streamEl.innerHTML = renderMarkdown(bubble.streamBuf) + '<span class="stream-caret" aria-hidden="true"></span>';
+  const m = $id('main');
+  if (m && (m.scrollHeight - m.scrollTop - m.clientHeight) < 220) scrollEnd(false);
+}
+function appendStreamDelta(text) {
+  if (!currentBubble || !text) return;
+  currentBubble.streamBuf += text;
+  if (!currentBubble.streamRaf) {
+    const b = currentBubble;
+    b.streamRaf = requestAnimationFrame(() => flushStreamRender(b));
+  }
+}
+function resetStreamDelta() {
+  if (!currentBubble) return;
+  if (currentBubble.streamRaf) { cancelAnimationFrame(currentBubble.streamRaf); currentBubble.streamRaf = 0; }
+  currentBubble.streamBuf = '';
+  currentBubble.streamEl.innerHTML = '';
+  currentBubble.streamBox.hidden = true;
 }
 function setLivePlan(plan) {
   if (!currentBubble || !currentBubble.planBox || !plan || !Array.isArray(plan.steps) || !plan.steps.length) return;
@@ -1293,11 +1628,34 @@ function eventStep(s) {
   const inBrief = argBrief({args: s.args || s.params});
   const outBrief = briefObsText(s);
   const ioHint = [inBrief ? ('IN:' + inBrief.slice(0, 22)) : '', outBrief ? ('OUT:' + outBrief) : ''].filter(Boolean).join(' → ');
-  const pill = node('agent-live-pill' + (err ? ' is-error' : '') + (isLazy ? ' is-lazy' : ''));
+  const pill = document.createElement('button');
+  pill.type = 'button';
+  pill.className = 'agent-live-pill' + (err ? ' is-error' : '') + (isLazy ? ' is-lazy' : '');
+  pill.setAttribute('aria-expanded', 'false');
+  pill.title = '点击展开/收起本步详情';
   pill.innerHTML = '<i aria-hidden="true">' + (err ? '!' : '✓') + '</i><span>' + esc(label) + '</span>'
     + (isLazy ? '<em class="pill-lazy">按需</em>' : '')
     + (ioHint ? '<small class="pill-io">' + esc(ioHint) + '</small>' : '')
     + (s.latency_ms ? '<time>' + s.latency_ms + 'ms</time>' : '');
+  let detailEl = null;
+  pill.onclick = () => {
+    const open = pill.getAttribute('aria-expanded') !== 'true';
+    pill.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      if (!detailEl) {
+        const parts = [];
+        if (s.thought) parts.push('思路：' + s.thought);
+        if (s.note) parts.push('说明：' + s.note);
+        if (s.error) parts.push('错误：' + s.error);
+        const obs = stepObsPreview(s.observation);
+        if (obs) parts.push('摘要：\n' + obs.slice(0, 600));
+        detailEl = node('agent-live-pill-detail', parts.join('\n') || '已完成（无额外输出）');
+      }
+      pill.insertAdjacentElement('afterend', detailEl);
+    } else if (detailEl) {
+      detailEl.remove();
+    }
+  };
   currentBubble.pills.appendChild(pill);
   scrollEnd();
 }
@@ -1336,8 +1694,18 @@ function unifiedConfirmView(draftsList, acts, turn) {
   const totalBills = draftsList.reduce((n, p) => n + ((p && p.bills && p.bills.length) || 0), 0);
   const totalCount = totalBills + acts.length;
   const wrap = node('agent-draft-card agent-unified-card');
+  const allBillsCommitted = draftsList.every(p => {
+    const bs = (p && p.bills) || [];
+    return (bs.length > 0 && bs.every(b => b.state === 'committed'))
+      || (turn && turn.draftCommitted && turn.draftCommitted.batch_id === p.batch_id && !turn.draftCommitted.hasOpen);
+  });
+  const allActsCommitted = acts.every(a => !!(a && (a.committed || a.status === 'committed')));
+  if (totalCount > 0 && allBillsCommitted && allActsCommitted) {
+    wrap.dataset.committed = '1';
+    wrap.classList.add('is-committed');
+  }
   const head = node('agent-draft-head');
-  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>待确认草稿</strong><span>共 ' + totalCount + ' 项 · 核对后写入 ERP</span>';
+  head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>' + (wrap.dataset.committed === '1' ? '已写入 ERP' : '待确认草稿') + '</strong><span>共 ' + totalCount + ' 项 · 核对后写入 ERP</span>';
   wrap.appendChild(head);
   const inner = node('agent-unified-body');
   if (acts.length) {
@@ -1383,6 +1751,14 @@ function actionWorkspaceView(actList, turn, embedded) {
             else if (r && r.message) { toast(r.message, 'bad'); }
             return r;
           });
+      },
+      onCommitBatch: function (items) {
+        return api('/api/v2/action/commit/batch', {method: 'POST', body: {items: items}})
+          .then(function (r) {
+            if (r && r.ok) { toast('批量写入成功 ' + (r.committed || 0) + ' 张', 'ok'); }
+            else if (r && r.failed) { toast('成功 ' + (r.committed || 0) + ' 张，失败 ' + r.failed + ' 张', 'warn'); }
+            return r;
+          });
       }
     });
     function sync() {
@@ -1396,7 +1772,16 @@ function actionWorkspaceView(actList, turn, embedded) {
         });
       }
     }
-    ed.store.subscribe(function () { sync(); save(); persist(); });
+    ed.store.subscribe(function (evt) {
+      sync();
+      // 按键输入类事件走防抖保存，状态变更（提交/应用/刷新）立即持久化
+      if (evt === 'edit' || evt === 'edit:item' || evt === 'confirm:code' || evt === 'clarify:answer') {
+        save(true);
+      } else {
+        save();
+        persist();
+      }
+    });
     sync();
   }
   if (window.ActionEditor) mountEditor();
@@ -1413,7 +1798,7 @@ function deriveActiveFromTurns() {
   activeActions = [];
   const last = latestAnswerTurn();
   if (!last) { $id('draftState').textContent = '草稿确认后写入'; return; }
-  const slots = (last.action_slots && last.action_slots.length) ? last.action_slots : slotsFromActions(last.actions || []);
+  const slots = Array.isArray(last.action_slots) ? last.action_slots : slotsFromActions(last.actions || []);
   if (slots.length) syncActiveActions(slots);
   const drafts = last.drafts || [];
   if (drafts.length) {
@@ -1436,20 +1821,37 @@ function finishWorking(r,drafts,actions,plan,sourceText,clarifications) {
   if (!r || r.ok === false) throw new Error((r && r.message) || '这次请求没有完成');
   const elapsed = currentBubble ? Math.max(0.1, Math.round((Date.now() - currentBubble.started) / 100) / 10) : null;
   if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
+  if (currentBubble && currentBubble.streamRaf) { cancelAnimationFrame(currentBubble.streamRaf); currentBubble.streamRaf = 0; }
   const actList = (actions && actions.length) ? actions : (r.actions || []);
   const clarList = (r.clarifications && r.clarifications.length) ? r.clarifications : (clarifications || []);
+  const evList = Array.isArray(r.evidence) && r.evidence.length ? r.evidence : undefined;
   const planObj = plan || r.plan || null;
-  syncActiveActions((r.action_slots && r.action_slots.length) ? r.action_slots : slotsFromActions(actList));
-  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,trace_id:r.trace_id || '',steps:r.steps && r.steps.length ? r.steps : currentBubble.steps,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model,mode:r.meta.mode} : undefined,drafts:drafts.map(compactPayload),actions:actList,action_slots:r.action_slots || undefined,clarifications:clarList.length ? clarList : undefined,warnings:(r.warnings && r.warnings.length) ? r.warnings : undefined,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
+  const prevActiveCount = activeActions.length;
+  const nextSlots = Array.isArray(r.action_slots) ? r.action_slots : slotsFromActions(actList);
+  const shrunk = Array.isArray(r.action_slots) && nextSlots.length < prevActiveCount;
+  if (shrunk && !actList.length && nextSlots.length === 0) {
+    applyDiscardSlotsToUI({ all: true });
+  } else if (shrunk && !actList.length) {
+    const keepIdx = new Set(nextSlots.map(s => Number(s && s.slot_index)));
+    const dropped = activeActions.map(s => Number(s && s.slot_index)).filter(idx => !keepIdx.has(idx));
+    if (dropped.length) applyDiscardSlotsToUI({ slot_indices: dropped });
+  }
+  syncActiveActions(nextSlots);
+  const t = {kind:'answer',answer:r.answer,route:r.route,grounded:r.grounded,trace_id:r.trace_id || '',steps:r.steps && r.steps.length ? r.steps : (currentBubble ? currentBubble.steps : []),evidence:evList,tokens:r.tokens,elapsed,meta:r.meta && r.meta.model ? {model:r.meta.model,mode:r.meta.mode} : undefined,drafts:drafts.map(compactPayload),actions:actList,action_slots:Array.isArray(r.action_slots) ? r.action_slots : undefined,clarifications:clarList.length ? clarList : undefined,warnings:(r.warnings && r.warnings.length) ? r.warnings : undefined,plan:planObj,need_plan_confirm:!!r.need_plan_confirm,source_text:sourceText || ''};
   turns.push(t); save(); persist(); const next = answerView(t, turns.length - 1, true); currentBubble.article.replaceWith(next); currentBubble = null;
   const last = drafts[drafts.length - 1];
   if (last) { activeDraft = last; const missing = last.clarify && last.clarify.question; $id('draftState').textContent = missing || '可继续用自然语言修改这张草稿'; if (missing) toast(missing,'warn'); else toast('草稿已生成，点卡片核对','ok'); }
   else if (actList.length) { $id('draftState').textContent = '已生成 ' + actList.length + ' 项待确认操作 · 可直接编辑或口述修改'; }
+  else if (shrunk) { $id('draftState').textContent = nextSlots.length ? ('当前 ' + nextSlots.length + ' 项待确认操作 · 可直接编辑或口述修改') : '草稿已取消'; }
+  else if (!nextSlots.length) { $id('draftState').textContent = '草稿确认后写入'; }
   scrollEnd();
 }
 function currentDraftPayload() {
-  // 单张草稿时带上结构化草稿（模型可精准修改）；多单不猜，交给模型用自然语言重写
-  return (activeDraft && activeDraft.bills && activeDraft.bills.length === 1) ? activeDraft.bills[0].draft : null;
+  if (!activeDraft || !Array.isArray(activeDraft.bills) || !activeDraft.bills.length) return null;
+  const openBills = activeDraft.bills.filter(b => b && b.state !== 'committed');
+  if (!openBills.length) return null;
+  if (openBills.length === 1) return openBills[0].draft;
+  return { multi: true, bills: openBills.map(b => b.draft) };
 }
 function historyPayload() {
   const recent = turns.slice(-10).map(t => {
@@ -1482,37 +1884,49 @@ async function doAskWithFiles(text) {
   if (pendingImages.some(p => p.busy)) { toast('附件正在准备，请稍候','warn'); return; }
   const files = pendingImages.slice();
   const user = {kind:'user',text:text || '请识别这些附件并生成草稿',files:files.map(p => ({name:p.name,type:p.file.type || p.file.name.split('.').pop()})),images:files.filter(p => p.isImage && p.dataUrl).map(p => p.dataUrl)};
-  const histForRequest = historyPayload();   // 先取历史（不含本轮），避免当前问题在 prompt 里重复
+  const histForRequest = historyPayload();
   turns.push(user); save(); persist();
   emitStage({ type: 'user_input', text: user.text });
   enterChat(user);
   pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true);
   currentBubble = workingView();
   setLive('正在读取附件并规划…');
+  controller = new AbortController();
+  const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => controller && controller.abort(), 120000); };
+  resetWatchdog();
   const fd = new FormData();
   fd.append('text', text);
   fd.append('history', JSON.stringify(histForRequest));
   fd.append('draft', JSON.stringify(currentDraftPayload()));
+  fd.append('previous_actions', JSON.stringify(previousActionsPayload()));
   files.forEach((p, i) => fd.append('file' + i, p.file, p.name));
   try {
     const pass = localStorage.getItem('t2s_pass');
     const headers = pass ? {'X-T2S-Pass':pass} : {};
-    const resp = await fetch('/api/ask/files', {method:'POST',headers,body:fd});
-    const txt = await resp.text();
-    let r;
-    try { r = JSON.parse(txt); } catch (_) { throw new Error('服务返回异常：' + txt.slice(0,120)); }
+    const resp = await fetch('/api/ask/files', {method:'POST',headers,body:fd,signal:controller.signal});
+    resetWatchdog();
     if (resp.status === 401) { if (typeof askLogin === 'function') await askLogin(); throw new Error('登录已过期，请登录后重试'); }
+    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+    let r;
+    if (ctype.includes('application/json')) {
+      r = await resp.json();
+    } else {
+      const txt = await resp.text();
+      try { r = JSON.parse(txt); } catch (_) { throw new Error('服务返回异常：' + txt.slice(0,120)); }
+    }
     if (!r.ok) throw new Error(r.message || '附件处理失败');
     emitStage({ type: 'done', result: r });
-    finishWorking(r, r.drafts || []);
+    finishWorking(r, r.drafts || [], r.actions || [], r.plan || null, text, r.clarifications || []);
   } catch (e) {
     if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
     if (currentBubble) currentBubble.article.remove();
     currentBubble = null;
-    turns.push({kind:'answer',answer:e.message || '附件处理失败',error:true,steps:[]});
+    const stopped = controller && controller._stopped;
+    const msg = stopped ? '已停止。已生成的内容不会自动写入。' : e.name === 'AbortError' ? '附件处理超时，请重试或拆小文件。' : (e.message || '附件处理失败');
+    turns.push({kind:'answer',answer:msg,error:true,steps:[]});
     save(); persist(); renderHistory();
   } finally {
-    setBusy(false); q.focus({preventScroll:true});
+    clearTimeout(watchdog); controller = null; setBusy(false); q.focus({preventScroll:true});
   }
 }
 async function doAsk(text, planOverride) {
@@ -1521,32 +1935,25 @@ async function doAsk(text, planOverride) {
   if (!text) return;
   const user = {kind:'user',text:planOverride ? ('确认执行计划：' + text) : (text || '识别这张单据')};
   if (pendingImages.length) { user.images = pendingImages.map(p => p.dataUrl).filter(Boolean); user.imageCount = pendingImages.length; }
-  const histForRequest = historyPayload();   // 先取历史（不含本轮），避免当前问题在 prompt 里重复
+  const histForRequest = historyPayload();
   turns.push(user); save(); persist(); emitStage({ type: 'user_input', text: user.text }); enterChat(user);
   const images = pendingImages.map(p => p.dataUrl).filter(Boolean); pendingImages = []; renderThumbs(); q.value = ''; resizeInput(); setBusy(true); currentBubble = workingView();
   controller = new AbortController(); let gotAny = false, completed = false; const drafts = [], actions = [], clarifications = []; let activePlan = null;
   const timer = () => { clearTimeout(watchdog); watchdog = setTimeout(() => controller && controller.abort(),120000); }; timer();
   try {
-    const headers = {'Content-Type':'application/json'}, pass = localStorage.getItem('t2s_pass'); if (pass) headers['X-T2S-Pass'] = pass;
     const reqBody = {text:text || '识别图片并生成单据草稿',images,history:histForRequest,draft:currentDraftPayload()};
     reqBody.previous_actions = previousActionsPayload();
     if (planOverride) reqBody.plan_override = planOverride;
-    const resp = await fetch('/api/ask/stream',{method:'POST',headers,body:JSON.stringify(reqBody),signal:controller.signal});
-    if (resp.status === 401) { if (typeof askLogin === 'function') await askLogin(); throw new Error('登录已过期，请登录后重试'); }
-    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
-    if (ctype.includes('application/json')) {
-      const jr = await resp.json();
-      if (!jr.ok) throw new Error(jr.message || '请求未完成');
-      emitStage({ type: 'done', result: jr });
-      finishWorking(jr, jr.drafts || [], jr.actions || [], jr.plan || null, text); completed = true;
-    } else {
-    if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
-    const reader = resp.body.getReader(), decoder = new TextDecoder(); let buffer = '';
-    while (true) {
-      const read = await reader.read(); timer(); if (read.done) break; buffer += decoder.decode(read.value,{stream:true}); let idx;
-      while ((idx = buffer.indexOf('\n\n')) >= 0) {
-        const chunk = buffer.slice(0,idx); buffer = buffer.slice(idx + 2); const line = chunk.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
-        let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; } gotAny = true; emitStage(ev);
+    const res = await streamSSE('/api/ask/stream', reqBody, {
+      onChunk: timer,
+      onJson: jr => {
+        if (!jr.ok) throw new Error(jr.message || '请求未完成');
+        emitStage({ type: 'done', result: jr });
+        finishWorking(jr, jr.drafts || [], jr.actions || [], jr.plan || null, text, jr.clarifications || []);
+        completed = true;
+      },
+      onEvent: ev => {
+        gotAny = true; emitStage(ev);
         if (ev.type === 'start') setLive('v8 领域智能启动中…');
         else if (ev.type === 'span_start') {
           if (ev.matched_skill && ev.matched_skill.name) addLiveCtxPill('⚡ SOP · ' + ev.matched_skill.name, 'is-sop');
@@ -1562,29 +1969,41 @@ async function doAsk(text, planOverride) {
         else if (ev.type === 'action') { const brief = argBrief({args: ev.args}); setLive((TOOL_VERB[ev.tool] || TOOL_LABEL[ev.tool] || ('正在执行 ' + (ev.tool || '工具'))) + (brief ? ' · ' + brief : '') + '…', ++currentBubble.stepNo); }
         else if (ev.type === 'step') eventStep(ev.step);
         else if (ev.type === 'escalate_routing') setLive('正在切换专家域重新核对…');
-        else if (ev.type === 'clarification') { clarifications.push(ev.payload || {}); setLive('发现缺失字段，整理补充提示…'); }
+        else if (ev.type === 'clarification') { clarifications.push(ev.payload || {}); setLive('发现需确认细节，整理选项中…'); }
         else if (ev.type === 'draft') { if (!drafts.some(p => p.batch_id && p.batch_id === (ev.payload || {}).batch_id)) drafts.push(ev.payload || {}); setLive('草稿已整理好…'); }
+        else if (ev.type === 'discard_slots') { applyDiscardSlotsToUI(ev.payload || {}); setLive('已取消对应草稿…'); }
         else if (ev.type === 'action_draft') { actions.push(ev.payload || {}); setLive('操作确认卡已生成…'); }
-        else if (ev.type === 'done') { const r = ev.result || {}; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, r.actions && r.actions.length ? r.actions : actions, r.plan || activePlan, text, clarifications); completed = true; }
+        else if (ev.type === 'delta') { appendStreamDelta(ev.text || ''); setLive('正在生成回复…'); }
+        else if (ev.type === 'delta_reset') { resetStreamDelta(); setLive('正在核对业务数据…'); }
+        else if (ev.type === 'done') { const r = ev.result || {}; const doneActs = Array.isArray(r.actions) ? r.actions : actions; finishWorking(r, r.drafts && r.drafts.length ? r.drafts : drafts, doneActs, r.plan || activePlan, text, clarifications); completed = true; }
         else if (ev.type === 'error') throw new Error(ev.message || '请求未完成');
-      }
-    }
-    if (!completed) throw new Error('连接中断，这次没有写入数据');
-    }
+      },
+    }, controller.signal);
+    if (res.mode === 'sse' && !completed) throw new Error('连接中断，这次没有写入数据');
   } catch (e) {
     if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
     if (currentBubble) currentBubble.article.remove(); currentBubble = null;
     const stopped = controller && controller._stopped;
     const msg = stopped ? '已停止。已生成的内容不会自动写入。' : e.name === 'AbortError' ? '等待超时。可重试，或缩小这次任务。' : e.message;
-    turns.push({kind:'answer',answer:msg,error:true,steps:[]}); save(); persist(); emitStage({ type: 'error', message: msg });
-    if (!gotAny && !stopped && e.name !== 'AbortError' && !images.length && !/登录|未配置 AI 模型/.test(msg || '')) {
-      try { const fbBody = {text,images,history:histForRequest,draft:currentDraftPayload(),previous_actions:previousActionsPayload()}; if (planOverride) fbBody.plan_override = planOverride; const r = await api('/api/ask',{method:'POST',body:fbBody}); turns.pop(); currentBubble = workingView(); emitStage({ type: 'done', result: r }); finishWorking(r,r.drafts || [], r.actions || [], r.plan || null, text); }
-      catch (fallback) {
+    const shouldFallback = !gotAny && !stopped && e.name !== 'AbortError' && !images.length && !/登录|未配置 AI 模型/.test(msg || '');
+    if (shouldFallback) {
+      try {
+        const fbBody = {text,images,history:histForRequest,draft:currentDraftPayload(),previous_actions:previousActionsPayload()};
+        if (planOverride) fbBody.plan_override = planOverride;
+        const r = await api('/api/ask',{method:'POST',body:fbBody});
+        currentBubble = workingView();
+        emitStage({ type: 'done', result: r });
+        finishWorking(r, r.drafts || [], r.actions || [], r.plan || null, text, r.clarifications || []);
+      } catch (fallback) {
         if (currentBubble && currentBubble.tick) clearInterval(currentBubble.tick);
         if (currentBubble) currentBubble.article.remove(); currentBubble = null;
-        turns.push({kind:'answer',answer:fallback.message,error:true,steps:[]}); persist(); renderHistory();
+        turns.push({kind:'answer',answer:fallback.message || msg,error:true,steps:[]});
+        save(); persist(); emitStage({ type: 'error', message: fallback.message || msg }); renderHistory();
       }
-    } else renderHistory();
+    } else {
+      turns.push({kind:'answer',answer:msg,error:true,steps:[]});
+      save(); persist(); emitStage({ type: 'error', message: msg }); renderHistory();
+    }
   } finally { clearTimeout(watchdog); controller = null; setBusy(false); q.focus({preventScroll:true}); }
 }
 function setBusy(v) { busy = v; send.classList.toggle('is-stop',v); send.innerHTML = '<span>' + (v ? '■':'↑') + '</span>'; send.title = v ? '停止生成':'发送'; syncSendState(); }
@@ -1611,7 +2030,7 @@ if ($id('main')) {
 if (scrollDownBtn) scrollDownBtn.onclick = () => scrollEnd(true);
 function renderThumbs() {
   const el = $id('thumbs'); el.hidden = !pendingImages.length;
-  el.innerHTML = pendingImages.map((p,i) => '<span class="agent-thumb" title="' + esc(p.name || '') + '">' + (p.isImage && p.dataUrl ? '<img src="' + p.dataUrl + '" alt="待识别图片">' : '<span class="agent-thumb-doc">' + esc((p.name || '文件').split('.').pop().toUpperCase().slice(0,5)) + '</span>') + '<button data-remove="' + i + '" aria-label="移除附件">×</button></span>').join('');
+  el.innerHTML = pendingImages.map((p,i) => '<span class="agent-thumb" title="' + esc(p.name || '') + '">' + (p.isImage && p.dataUrl ? '<img src="' + p.dataUrl + '" alt="待识别图片">' : '<span class="agent-thumb-doc">' + esc((p.name || '文件').split('.').pop().toUpperCase().slice(0,5)) + '</span>') + '<button type="button" data-remove="' + i + '" aria-label="移除附件">×</button></span>').join('');
   syncSendState();
 }
 async function addImages(files) {
@@ -1631,12 +2050,20 @@ async function addImages(files) {
 }
 function attachmentMenu() {
   const old = $id('attachMenu'); if (old) { old.remove(); $id('plus').setAttribute('aria-expanded','false'); return; }
-  const menu = node('agent-attach-menu'); menu.id = 'attachMenu'; menu.innerHTML = '<button id="chooseImage"><span>▧</span><div><b>附件与单据照片</b><small>多选图片、PDF、Word、Excel</small></div></button><button id="chooseSheet"><span>▦</span><div><b>表格导入与修复</b><small>先核对字段，再生成草稿</small></div></button><a href="/new?mode=form"><span>▤</span><div><b>手动填写</b><small>逐字段录入</small></div></a>';
+  const menu = node('agent-attach-menu'); menu.id = 'attachMenu';
+  menu.innerHTML = '<button id="chooseImage"><span>▧</span><div><b>附件与单据照片</b><small>多选图片、PDF、Word、Excel</small></div></button>'
+    + '<button id="chooseSheet"><span>▦</span><div><b>表格导入与修复</b><small>Excel / CSV 批量导入，先核对再入草稿</small></div></button>';
   $id('composer').appendChild(menu); $id('plus').setAttribute('aria-expanded','true');
   $id('chooseImage').onclick = () => { menu.remove(); $id('imageFile').click(); };
   $id('chooseSheet').onclick = () => { menu.remove(); openImportTool(); };
 }
-function renderHistory() { log.innerHTML = ''; if (!turns.length) { welcome(); return; } turns.forEach((t, i) => t.kind === 'user' ? userView(t, i) : t.kind === 'answer' ? answerView(t, i) : null); scrollEnd(false); }
+function renderHistory() {
+  log.innerHTML = '';
+  if (!turns.length) { welcome(); return; }
+  turns.forEach((t, i) => t.kind === 'user' ? userView(t, i) : t.kind === 'answer' ? answerView(t, i) : null);
+  if (typeof syncSopStrips === 'function') syncSopStrips();
+  scrollEnd(false);
+}
 function newChat() {
   clearTimeout(saveTimer);
   if (busy && controller) { controller._stopped = true; controller.abort(); }
@@ -1700,6 +2127,8 @@ if ($id('headerNew')) $id('headerNew').onclick = newChat;
 if ($id('headerCmd')) $id('headerCmd').onclick = () => { if (typeof commandPalette === 'function') commandPalette(); };
 if ($id('sideAcct')) $id('sideAcct').onclick = () => { closeSide(); if (typeof accountSheet === 'function') accountSheet(); };
 if ($id('navSettings')) $id('navSettings').onclick = () => { closeSide(); if (typeof openSettingsDrawer === 'function') openSettingsDrawer(); else location.href = '/settings'; };
+if ($id('tabSettings')) $id('tabSettings').onclick = () => { closeSide(); if (typeof openSettingsDrawer === 'function') openSettingsDrawer(); else location.href = '/settings'; };
+if ($id('tabAcct')) $id('tabAcct').onclick = () => { closeSide(); if (typeof accountSheet === 'function') accountSheet(); };
 sideMask.onclick = closeSide;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSide(); });
 try { if (localStorage.getItem('t2s_side_collapsed') === '1') document.querySelector('.chat-app').classList.add('side-collapsed'); } catch (_) {}
@@ -1717,6 +2146,7 @@ window.addEventListener('t2s:settings-closed', () => { refreshPresence(); refres
 // 内嵌舞台模式：由舞台页 postMessage 控制新对话/聚焦草稿，复用同一套聊天与确认逻辑
 if (EMBED) {
   window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin) return;
     const d = e.data;
     if (!d || typeof d !== 'object') return;
     if (d.type === 't2s:new-chat') { newChat(); }
@@ -1748,34 +2178,61 @@ function runSopSkill(sk) {
 }
 
 function renderWelcomeSops() {
-  const host = $id('welcomeSopWrap');
+  const host = $id('sopQuickStrip');
   if (!host) return;
-  if (!cachedSkills.length) { host.hidden = true; return; }
+  if (EMBED || !cachedSkills.length) { host.hidden = true; host.innerHTML = ''; return; }
   host.hidden = false;
-  host.innerHTML = '<div class="welcome-sop-head"><span>⚡ 经营 SOP 一键执行</span><small>v8 可复用标准作业流程</small></div>'
-    + '<div class="welcome-sop-grid">' + cachedSkills.slice(0, 4).map((sk, i) =>
-      '<button type="button" class="welcome-sop-btn" data-sop-idx="' + i + '">'
-      + '<span class="ws-ico">' + esc(sk.icon || '⚡') + '</span>'
-      + '<span class="ws-body"><b>' + esc(sk.name) + '</b><small>' + esc((sk.description || sk.prompt || sk.prompt_template || '').slice(0, 34)) + '…</small></span>'
-      + '</button>'
-    ).join('') + '</div>';
+  host.innerHTML = '<span class="sop-bar-lbl">⚡ 快捷 SOP</span>'
+    + cachedSkills.slice(0, 6).map((sk, i) =>
+      '<button type="button" class="sop-chip welcome-sop-pill" data-sop-idx="' + i + '" title="' + esc(sk.description || sk.prompt || sk.prompt_template || '') + '">'
+      + '<span class="ws-ico" aria-hidden="true">' + esc(sk.icon || '⚡') + '</span>'
+      + '<b>' + esc(sk.name) + '</b></button>'
+    ).join('');
   host.querySelectorAll('[data-sop-idx]').forEach(btn => {
     btn.onclick = () => runSopSkill(cachedSkills[Number(btn.dataset.sopIdx)]);
   });
+  if (window.V8Motion && !V8Motion.reduced) {
+    V8Motion.stagger(host, { selector: '.sop-chip', delay: 60, step: 36, duration: 240, y: 6, blur: false });
+  }
+}
+
+function syncSopStrips() {
+  const activeStrip = $id('sopActiveStrip');
+  if (!activeStrip) return;
+  const onWelcome = !!log.querySelector('.agent-welcome');
+  const showActive = !EMBED && cachedSkills.length > 0 && !onWelcome;
+  activeStrip.hidden = !showActive;
 }
 
 function renderSopBar() {
+  const wrap = $id('sopWrap');
   const bar = $id('sopBar');
-  if (!bar) return;
-  if (EMBED || !cachedSkills.length) { bar.hidden = true; return; }
-  bar.hidden = false;
-  bar.innerHTML = '<span class="sop-bar-lbl">⚡ SOP</span>' + cachedSkills.slice(0, 6).map((sk, i) =>
+  const activeStrip = $id('sopActiveStrip');
+  const html = '<span class="sop-bar-lbl">⚡ SOP</span>' + cachedSkills.slice(0, 6).map((sk, i) =>
     '<button type="button" class="sop-chip" data-sop-bar="' + i + '" title="' + esc(sk.prompt || sk.prompt_template || '') + '">'
     + '<span>' + esc(sk.icon || '⚡') + '</span><b>' + esc(sk.name) + '</b></button>'
   ).join('');
-  bar.querySelectorAll('[data-sop-bar]').forEach(btn => {
-    btn.onclick = () => runSopSkill(cachedSkills[Number(btn.dataset.sopBar)]);
-  });
+  if (wrap) wrap.hidden = true;
+  if (bar) {
+    if (EMBED || !cachedSkills.length) { bar.hidden = true; bar.innerHTML = ''; }
+    else {
+      bar.hidden = false;
+      bar.innerHTML = html;
+      bar.querySelectorAll('[data-sop-bar]').forEach(btn => {
+        btn.onclick = () => runSopSkill(cachedSkills[Number(btn.dataset.sopBar)]);
+      });
+    }
+  }
+  if (activeStrip) {
+    if (EMBED || !cachedSkills.length) { activeStrip.hidden = true; activeStrip.innerHTML = ''; }
+    else {
+      activeStrip.innerHTML = html;
+      activeStrip.querySelectorAll('[data-sop-bar]').forEach(btn => {
+        btn.onclick = () => runSopSkill(cachedSkills[Number(btn.dataset.sopBar)]);
+      });
+    }
+  }
+  syncSopStrips();
 }
 
 async function loadSkills() {
@@ -1832,6 +2289,8 @@ function renderMemList() {
           cachedMemories = cachedMemories.filter(x => x.id !== id);
           updateMemBadge(); renderMemList();
           toast('已删除该条业务记忆', 'ok');
+        } else {
+          toast((r && r.message) || '删除失败', 'bad');
         }
       } catch (e) { toast(e.message || '删除失败', 'bad'); }
     };
@@ -1861,19 +2320,30 @@ function toggleMemDrawer(open) {
   if (!d || !m) return;
   if (open) {
     memLastFocus = document.activeElement;
+    d.removeAttribute('data-closing');
+    m.removeAttribute('data-closing');
     d.hidden = false; m.hidden = false;
     loadMemories();
     memTrap = trapFocus(d, () => toggleMemDrawer(false));
     setTimeout(() => { const inp = $id('memRule'); if (inp) inp.focus(); }, 60);
   } else {
-    d.hidden = true; m.hidden = true;
+    if (d.hidden) return;
     if (memTrap) { memTrap(); memTrap = null; }
-    if (memLastFocus && document.contains(memLastFocus)) { try { memLastFocus.focus(); } catch (_) {} }
-    memLastFocus = null;
+    m.setAttribute('data-closing', '');
+    const finish = () => {
+      d.hidden = true; m.hidden = true;
+      m.removeAttribute('data-closing');
+      if (memLastFocus && document.contains(memLastFocus)) { try { memLastFocus.focus(); } catch (_) {} }
+      memLastFocus = null;
+    };
+    if (window.closeTopLayer) closeTopLayer(d, finish);
+    else finish();
   }
 }
 
 if ($id('headerMemBtn')) $id('headerMemBtn').onclick = () => toggleMemDrawer(true);
+if ($id('sideMemBtn')) $id('sideMemBtn').onclick = () => { closeSide(); toggleMemDrawer(true); };
+window.toggleMemDrawer = toggleMemDrawer;
 if ($id('memClose')) $id('memClose').onclick = () => toggleMemDrawer(false);
 if ($id('memMask')) $id('memMask').onclick = () => toggleMemDrawer(false);
 if ($id('memForm')) {
@@ -1898,10 +2368,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $id('memDrawer') && !$id('memDrawer').hidden) toggleMemDrawer(false);
 });
 
-// 启动：默认停留在干净欢迎页；历史对话仍加载到左侧边栏，仅显式带 ?conv= 时打开对应会话
+// 启动：默认停留在干净欢迎页；历史对话仍加载到左侧边栏，支持 ?conv= / ?prompt= / ?open=memory|import
 (async function boot() {
   try { await loadConvs(); } catch (_) { renderSide(); }
-  const urlConv = new URLSearchParams(location.search).get('conv');
+  const params = new URLSearchParams(location.search);
+  const urlConv = params.get('conv');
+  const urlPrompt = (params.get('prompt') || '').trim();
+  const urlOpen = params.get('open');
   if (urlConv) {
     try {
       const r = await api('/api/conversations?id=' + encodeURIComponent(urlConv));
@@ -1910,7 +2383,25 @@ document.addEventListener('keydown', (e) => {
   }
   renderHistory(); deriveActiveFromTurns(); ctxNote(); renderSide();
   refreshAccount();
-  resizeInput(); if (!matchMedia('(pointer:coarse)').matches) q.focus({preventScroll:true});
+  loadSkills();
+  if (typeof refreshTasksBadge === 'function') refreshTasksBadge();
+  resizeInput();
+  if (urlOpen === 'memory' || urlOpen === 'import') {
+    params.delete('open');
+    const cleanUrl = location.pathname + (params.toString() ? '?' + params.toString() : '') + location.hash;
+    try { history.replaceState(null, '', cleanUrl); } catch (_) {}
+    if (urlOpen === 'memory') setTimeout(() => toggleMemDrawer(true), 80);
+    else setTimeout(() => openImportTool(), 80);
+  } else if (urlPrompt && !urlConv) {
+    params.delete('prompt');
+    const cleanUrl = location.pathname + (params.toString() ? '?' + params.toString() : '') + location.hash;
+    try { history.replaceState(null, '', cleanUrl); } catch (_) {}
+    q.value = urlPrompt;
+    resizeInput();
+    setTimeout(() => { if (!busy) doAsk(urlPrompt); }, 120);
+  } else if (!matchMedia('(pointer:coarse)').matches) {
+    q.focus({preventScroll:true});
+  }
 })();
 })();
 </script>

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f1e8">
-<title>任务中心 · Talk2Stock</title>
+<meta name="theme-color" content="#F7F5F0">
+<title>待办中心 · Talk2Stock</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -40,11 +40,11 @@
 </div>
 
 <script src="/common.js"></script>
-<script src="/motion.js" defer></script>
+<script src="/motion.js"></script>
 <script src="/action_editor_core.js"></script>
 <script>
 shell('/tasks');
-$('#ph').innerHTML = pageHead('TASKS', '任务中心', '主动巡检队列 · 待确认操作 · 事件与通知');
+$('#ph').innerHTML = pageHead('TASKS', '待办中心', '主动巡检队列 · 待确认操作 · 事件与通知');
 
 let curStatus = 'pending';
 let isAdmin = false;
@@ -92,6 +92,7 @@ function renderTasks(tasks) {
   box.innerHTML = '';
   tasks.forEach(t => {
     const a = t.action_draft || {};
+    let curDraft = a;
     const risk = String(t.risk || a.risk || 'L1').toUpperCase();
     const card = document.createElement('div');
     card.className = 'prof-item';
@@ -242,14 +243,29 @@ function renderTasks(tasks) {
             method: 'POST', body: {task_id: t.task_id, payload_override: req.edits},
           }).then(rf => {
             if (!rf || !rf.ok) return {ok: false, message: (rf && rf.message) || '刷新任务失败'};
-            const nd = (rf.task && rf.task.action_draft) || a;
+            const nd = (rf.task && rf.task.action_draft) || curDraft;
+            curDraft = nd;
+            t.action_draft = nd;
+            refreshedState = { action: nd, token: rf.confirm_token || '' };
+            const newRisk = String(nd.risk || risk).toUpperCase();
+            if (newRisk === 'L3' && !codeInput) {
+              codeInput = document.createElement('input');
+              codeInput.type = 'text';
+              codeInput.placeholder = nd.confirm_code ? ('输入 ' + nd.confirm_code + ' 确认') : '输入确认码';
+              codeInput.style.maxWidth = '180px';
+              bar.insertBefore(codeInput, okBtn);
+            }
             if (rf.changed && rf.changed.length) toast('已按修改重新签发，' + rf.changed.length + ' 项有变化', 'warn');
             return {ok: true, status: 'patched', action: nd, confirm_token: rf.confirm_token || ''};
           }),
           onRefresh: req => api('/api/v2/tasks/refresh', {method: 'POST', body: {task_id: t.task_id}}).then(rf => {
             if (!rf || !rf.ok) return {ok: false, message: (rf && rf.message) || '刷新任务失败'};
+            const nd = (rf.task && rf.task.action_draft) || curDraft;
+            curDraft = nd;
+            t.action_draft = nd;
+            refreshedState = { action: nd, token: rf.confirm_token || '' };
             return {ok: true, merge_status: 'no_concurrent_change',
-                    action: (rf.task && rf.task.action_draft) || a, confirm_token: rf.confirm_token || ''};
+                    action: nd, confirm_token: rf.confirm_token || ''};
           }),
           onCommit: req => api('/api/v2/action/commit', {
             method: 'POST',
@@ -357,10 +373,12 @@ async function loadAll() {
   ]);
   isAdmin = me && me.role === 'admin';
   const enabled = !!(st && st.omni && st.omni.enabled);
-  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'} · 16 领域工具`;
+  const toolCount = (st && (st.tool_count || (st.omni && st.omni.tool_count))) || null;
+  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'}` + (toolCount ? ` · ${toolCount} 领域工具` : '');
   curJobs = (tk && tk.jobs) || [];
   renderJobs(curJobs);
   renderTasks((tk && tk.tasks) || []);
+  if (typeof refreshTasksBadge === 'function') refreshTasksBadge();
   if (window.V8Motion && !V8Motion.reduced && ((tk && tk.tasks) || []).length) {
     V8Motion.stagger($('#taskList'), { step: 40, y: 8, duration: 240, blur: false });
   }

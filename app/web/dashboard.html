@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f1e8">
+<meta name="theme-color" content="#F7F5F0">
 <title>经营看板 · Talk2Stock</title>
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -12,10 +12,13 @@
 
   <div class="db-head">
     <div>
-      <div class="db-title" id="mTitle">经营概况</div>
+      <div class="db-title" id="mTitle">经营驾驶舱</div>
       <div class="db-subtitle">老板视角 · 只读 · 数据更新于 <span id="updAt">—</span></div>
     </div>
-    <button class="btn btn-sm" id="refresh">↻ 刷新</button>
+    <div class="db-head-acts">
+      <a class="btn btn-sm db-handoff-btn" href="/ask?prompt=%E5%B8%AE%E6%88%91%E5%81%9A%E4%B8%80%E6%AC%A1%E4%BB%8A%E6%97%A5%E4%B8%8E%E6%9C%AC%E6%9C%88%E7%BB%8F%E8%90%A5%E4%BD%93%E6%A3%80">交给助手体检 →</a>
+      <button class="btn btn-sm" id="refresh">↻ 刷新</button>
+    </div>
   </div>
 
   <div class="kpi-grid" id="kpiRow"></div>
@@ -78,7 +81,10 @@
     </div>
 
     <div class="card">
-      <h2><span class="bar"></span>库存预警</h2>
+      <h2><span class="bar"></span>库存预警
+        <span class="flex-1"></span>
+        <a class="db-handoff-link" href="/ask?prompt=%E5%B8%AE%E6%88%91%E6%A3%80%E6%9F%A5%E4%BD%8E%E5%BA%93%E5%AD%98%E5%95%86%E5%93%81%E5%B9%B6%E8%B5%B7%E8%8D%89%E8%A1%A5%E8%B4%A7%E9%87%87%E8%B4%AD%E5%8D%95">交给助手处理 →</a>
+      </h2>
       <div id="stockSum" class="muted" style="margin-bottom:8px"></div>
       <div id="stockBox"></div>
     </div>
@@ -91,7 +97,10 @@
     </div>
 
     <div class="card">
-      <h2><span class="bar"></span>往来欠款</h2>
+      <h2><span class="bar"></span>往来欠款
+        <span class="flex-1"></span>
+        <a class="db-handoff-link" href="/ask?prompt=%E5%88%86%E6%9E%90%E5%BD%93%E5%89%8D%E5%AE%A2%E6%88%B7%E5%BA%94%E6%94%B6%E8%B4%A6%E6%AC%BE%E6%98%8E%E7%BB%86%E5%B9%B6%E5%88%97%E5%87%BA%E9%87%8D%E7%82%B9%E5%82%AC%E6%94%B6%E5%90%8D%E5%8D%95">交给助手处理 →</a>
+      </h2>
       <div id="debtBox"><div class="skel skel-bar"></div><div class="skel skel-bar w-40"></div></div>
     </div>
   </div>
@@ -115,14 +124,20 @@
 </div>
 
 <script src="/common.js"></script>
-<script src="/motion.js" defer></script>
+<script src="/motion.js"></script>
 <script>
 shell('/dashboard');
 
-// 首屏 KPI 错峰入场：走共享动效层 V8Motion（GPU transform/opacity，≤400ms，reduced-motion 自动跳过）
+// 首屏 KPI 错峰入场 + 数字滚动：走共享动效层 V8Motion（GPU transform/opacity，reduced-motion 自动跳过）
 function v8RevealKPI() {
   if (!window.V8Motion || V8Motion.reduced) return;
   V8Motion.stagger($('#kpiRow'), { step: 50, y: 10, duration: 280, blur: false });
+  $('#kpiRow').querySelectorAll('.val[data-countup]').forEach(el => {
+    const target = Number(el.dataset.countup);
+    if (Number.isFinite(target)) {
+      V8Motion.countUp(el, target, { decimals: 2, prefix: '￥', duration: 680 });
+    }
+  });
 }
 
 let D = null;          // 最新一次 /api/dashboard 数据
@@ -197,8 +212,10 @@ function trendSVG(buy, sell) {
       </linearGradient>
     </defs>
     ${grid}${xl}
-    ${ap(pb, T + ih)}<path d="${lp(pb)}" fill="none" stroke="#c29a3b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    ${ap(ps, T + ih)}<path d="${lp(ps)}" fill="none" stroke="#1e7d5a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${ap(pb, T + ih)}" fill="url(#gb)"/>
+    <path d="${lp(pb)}" fill="none" stroke="#c29a3b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${ap(ps, T + ih)}" fill="url(#gs)"/>
+    <path d="${lp(ps)}" fill="none" stroke="#1e7d5a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
     ${pb.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="3.2" fill="#fff" stroke="#c29a3b" stroke-width="2"/>`).join('')}
     ${ps.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="3.2" fill="#fff" stroke="#1e7d5a" stroke-width="2"/>`).join('')}
     <g id="tHov" style="display:none">
@@ -210,31 +227,55 @@ function trendSVG(buy, sell) {
   </svg>
   ${allZero ? '<div class="muted center" style="margin-top:6px">近 6 个月暂无发生额，录单后会自动出现在这里</div>' : ''}`;
 
-  // 悬停十字线 + 提示（先清掉上次渲染残留的提示层）
+  // 悬停十字线 + 玻璃浮层提示（支持鼠标、触控及键盘左右键切换日期）
   $$('.db-tip', $('#trendChart')).forEach(t => t.remove());
   const svg = box.querySelector('svg'), hit = $('#tHit', svg), hov = $('#tHov', svg);
+  if (window.V8Motion && typeof V8Motion.drawStroke === 'function') {
+    V8Motion.drawStroke(svg, { duration: 860, stagger: 120 });
+  }
+  svg.setAttribute('tabindex', '0');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', '近 6 个月采购与销售趋势图，使用方向键查看各月数据');
   const tip = document.createElement('div');
   tip.className = 'db-tip';
   $('#trendChart').appendChild(tip);
-  const move = e => {
-    const r = svg.getBoundingClientRect(), sc = W / r.width;
-    const mx = (e.clientX - r.left) * sc;
-    let i = Math.round((mx - L) / (iw / Math.max(1, buy.length - 1)));
+  let activeIdx = buy.length - 1;
+  const showAt = i => {
     i = Math.max(0, Math.min(buy.length - 1, i));
-    const b = +buy[i].y || 0, s = +(sell[i] || {}).y || 0;
+    activeIdx = i;
+    const b = +buy[i].y || 0, s = +(sell[i] || {}).y || 0, diff = s - b;
+    const r = svg.getBoundingClientRect(), sc = r.width ? W / r.width : 1;
     hov.style.display = '';
     $('#tHovLine', svg).setAttribute('x1', X(i)); $('#tHovLine', svg).setAttribute('x2', X(i));
     $('#tHovB', svg).setAttribute('cx', X(i)); $('#tHovB', svg).setAttribute('cy', Y(b));
     $('#tHovS', svg).setAttribute('cx', X(i)); $('#tHovS', svg).setAttribute('cy', Y(s));
-    tip.style.opacity = 1;
-    tip.innerHTML = `<b>${esc(String(buy[i].x).slice(0, 7))}</b><br>采购 ￥${money(b)}<br>销售 ￥${money(s)}`;
+    tip.classList.add('is-visible');
+    tip.innerHTML = `<div class="db-tip-date">${esc(String(buy[i].x).slice(0, 7))}</div>`
+      + `<div class="db-tip-row"><i style="background:#c29a3b"></i><span>采购额</span><b>￥${money(b)}</b></div>`
+      + `<div class="db-tip-row"><i style="background:#17684a"></i><span>销售额</span><b>￥${money(s)}</b></div>`
+      + `<div class="db-tip-row is-net"><span>差额</span><b>${diff >= 0 ? '+' : ''}￥${money(diff)}</b></div>`;
     const box2 = $('#trendChart').getBoundingClientRect();
-    tip.style.left = Math.max(4, Math.min(box2.width - tip.offsetWidth - 4, X(i) / sc - tip.offsetWidth / 2)) + 'px';
-    tip.style.top = '8px';
+    const px = X(i) / sc;
+    const left = px + 14 + tip.offsetWidth < box2.width - 4 ? px + 14 : Math.max(4, px - tip.offsetWidth - 14);
+    tip.style.left = left + 'px';
+    tip.style.top = '12px';
   };
-  const leave = () => { hov.style.display = 'none'; tip.style.opacity = 0; };
-  hit.addEventListener('mousemove', move);
-  hit.addEventListener('mouseleave', leave);
+  const move = e => {
+    const r = svg.getBoundingClientRect(), sc = W / r.width;
+    const mx = (e.clientX - r.left) * sc;
+    const i = Math.round((mx - L) / (iw / Math.max(1, buy.length - 1)));
+    showAt(i);
+  };
+  const leave = () => { hov.style.display = 'none'; tip.classList.remove('is-visible'); };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', leave);
+  svg.addEventListener('focus', () => showAt(activeIdx));
+  svg.addEventListener('blur', leave);
+  svg.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); showAt(activeIdx - 1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); showAt(activeIdx + 1); }
+  });
 }
 
 /* ---------- 每日柱状图 ---------- */
@@ -269,10 +310,54 @@ function dailySVG(daily, month) {
   });
 
   box.innerHTML = `
-  <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+  <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" tabindex="0" role="img" aria-label="本月每日采购与销售柱状图，使用方向键查看各日数据">
     ${grid}${bars}${xl}
+    <g id="dHov" style="display:none"><line id="dHovLine" y1="${T}" y2="${T + ih}" stroke="rgba(154,114,26,.45)" stroke-dasharray="3 3"/></g>
+    <rect x="${L}" y="${T}" width="${iw}" height="${ih}" fill="transparent" id="dHit"/>
   </svg>
   <div class="muted center" style="margin-top:6px">含未审核草稿单；退货按负向冲减</div>`;
+  $$('.db-tip', $('#trendChart')).forEach(t => t.remove());
+  const svg = box.querySelector('svg'), hit = $('#dHit', svg), hov = $('#dHov', svg);
+  if (window.V8Motion && typeof V8Motion.drawStroke === 'function') {
+    V8Motion.drawStroke(svg, { duration: 640 });
+  }
+  const tip = document.createElement('div');
+  tip.className = 'db-tip';
+  $('#trendChart').appendChild(tip);
+  let activeIdx = daily.length - 1;
+  const showAt = i => {
+    i = Math.max(0, Math.min(daily.length - 1, i));
+    activeIdx = i;
+    const p = daily[i], b = +p.buy || 0, s = +p.sell || 0, diff = s - b;
+    const cx = L + gw * i + gw / 2;
+    const r = svg.getBoundingClientRect(), sc = r.width ? W / r.width : 1;
+    hov.style.display = '';
+    $('#dHovLine', svg).setAttribute('x1', cx); $('#dHovLine', svg).setAttribute('x2', cx);
+    tip.classList.add('is-visible');
+    tip.innerHTML = `<div class="db-tip-date">${esc(month + '-' + String(p.x).padStart(2, '0'))}</div>`
+      + `<div class="db-tip-row"><i style="background:#c29a3b"></i><span>采购额</span><b>￥${money(b)}</b></div>`
+      + `<div class="db-tip-row"><i style="background:#17684a"></i><span>销售额</span><b>￥${money(s)}</b></div>`
+      + `<div class="db-tip-row is-net"><span>差额</span><b>${diff >= 0 ? '+' : ''}￥${money(diff)}</b></div>`;
+    const box2 = $('#trendChart').getBoundingClientRect();
+    const px = cx / sc;
+    tip.style.left = (px + 14 + tip.offsetWidth < box2.width - 4 ? px + 14 : Math.max(4, px - tip.offsetWidth - 14)) + 'px';
+    tip.style.top = '12px';
+  };
+  const move = e => {
+    const r = svg.getBoundingClientRect(), sc = W / r.width;
+    const mx = (e.clientX - r.left) * sc;
+    showAt(Math.floor((mx - L) / gw));
+  };
+  const leave = () => { hov.style.display = 'none'; tip.classList.remove('is-visible'); };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', leave);
+  svg.addEventListener('focus', () => showAt(activeIdx));
+  svg.addEventListener('blur', leave);
+  svg.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); showAt(activeIdx - 1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); showAt(activeIdx + 1); }
+  });
 }
 
 /* ---------- KPI ---------- */
@@ -292,13 +377,10 @@ function renderKPI() {
 
   $('#mTitle').textContent = D.month + ' 经营概况';
   $('#kpiRow').innerHTML =
-    kpi('', '本月采购', '￥' + money(m.buy),
-        `${t.buy_n || 0} 张单 · 今日 ￥${money(t.buy)}`) +
-    kpi('g', '本月销售', '￥' + money(m.sell),
-        `${t.sell_n || 0} 张单 · 今日 ￥${money(t.sell)}`) +
-    kpi(m.profit >= 0 ? 'b' : 'r', '本月毛利（销售 − 采购）', '￥' + money(m.profit), '') +
-    kpi('o', '库存货值（成本价）', '￥' + money(sm.total_value),
-        `${sm.total_stock || 0} 件 · ${(D.stock || {}).kinds || 0} 种商品`);
+    kpi('', '本月采购', m.buy, `${t.buy_n || 0} 张单 · 今日 ￥${money(t.buy)}`) +
+    kpi('g', '本月销售', m.sell, `${t.sell_n || 0} 张单 · 今日 ￥${money(t.sell)}`) +
+    kpi(m.profit >= 0 ? 'b' : 'r', '本月毛利（销售 − 采购）', m.profit, '') +
+    kpi('o', '库存货值（成本价）', sm.total_value, `${sm.total_stock || 0} 件 · ${(D.stock || {}).kinds || 0} 种商品`);
 
   // 环比 chip 塞进 KPI（销售/毛利着色，采购中性）
   const cards = $('#kpiRow').children;
@@ -313,9 +395,10 @@ function renderKPI() {
 }
 
 function kpi(cls, label, val, subTxt) {
+  const numVal = Number(val) || 0;
   return `<div class="kpi ${cls}">
     <div class="lbl">${esc(label)}</div>
-    <div class="val">${val}</div>
+    <div class="val" data-countup="${numVal}">￥${money(numVal)}</div>
     <div class="sub">${esc(subTxt || '')}</div>
   </div>`;
 }
@@ -382,7 +465,7 @@ function renderGoods() {
   const g = D.goods || {};
   const rows = g.rows || [];
   const box = $('#goodsBox');
-  if (!rows.length) { box.innerHTML = '<div class="empty"><div class="e-ico">📦</div><div class="e-t">还没有商品出入库记录</div><div class="e-d">第一张单录入后，这里会出现商品进销榜。</div><div class="e-act"><a class="btn btn-primary" href="/new?mode=ai">去录单 →</a></div></div>'; return; }
+  if (!rows.length) { box.innerHTML = '<div class="empty"><div class="e-ico">📦</div><div class="e-t">还没有商品出入库记录</div><div class="e-d">第一张单录入后，这里会出现商品进销榜。</div><div class="e-act"><a class="btn btn-primary" href="/ask">去工作台录单 →</a></div></div>'; return; }
   const maxV = Math.max(1, ...rows.map(r => r.value));
   box.innerHTML = `
     <div class="db-chips" style="margin-bottom:10px">
@@ -532,8 +615,8 @@ function renderRecent() {
   });
 
   const emptyHtml = '<div class="empty"><div class="e-ico">📄</div><div class="e-t">还没有单据</div>' +
-    '<div class="e-d">去「对话录单」说一句话就能开单，写入后会出现在这里。</div>' +
-    '<div class="e-act"><a class="btn btn-primary" href="/new?mode=ai">去录第一单 →</a></div></div>';
+    '<div class="e-d">去「智能工作台」说一句话就能开单，写入后会出现在这里。</div>' +
+    '<div class="e-act"><a class="btn btn-primary" href="/ask">去录第一单 →</a></div></div>';
 
   // 筛选 chips 桌面和窄屏都渲染（功能不因设备割裂），只有"折叠"是窄屏专属：
   // 桌面表格本身有吸顶表头 + 460px 内部滚动，一屏能扫完，不需要折叠。
@@ -682,19 +765,17 @@ const BILL_DETAIL_OPTIONAL = new Set(
   ['discount', 'discount_money', 'tax_rate', 'other_money', 'creator', 'salesman',
    'contacts', 'phone', 'account_money', 'remark', 'create_time', 'account']);
 // 折后金额只在真有折扣时才出现（无折扣时它等于合计，列出来是冗余）
-const BILL_DETAIL_HIDE_WHEN = { discount_money: () => !row0.discount };
-let row0 = null;
+const BILL_DETAIL_HIDE_WHEN = { discount_money: r => !r || !r.discount };
 
 function showBillDetail(row) {
   if (!row) return;
-  row0 = row;
   const old = $('#__billMask');
   if (old) old.remove();
 
   const rows = BILL_DETAIL_FIELDS
-    .filter(([k, , get]) =>
+    .filter(([k]) =>
       (BILL_DETAIL_OPTIONAL.has(k) ? (row[k] !== '' && row[k] != null && row[k] !== 0) : true) &&
-      (!BILL_DETAIL_HIDE_WHEN[k] || !BILL_DETAIL_HIDE_WHEN[k]()))
+      (!BILL_DETAIL_HIDE_WHEN[k] || !BILL_DETAIL_HIDE_WHEN[k](row)))
     .map(([, label, get, wide]) =>
       `<div class="bd-row${wide ? ' wide' : ''}"><span class="bd-k">${esc(label)}</span><span class="bd-v">${esc(get(row))}</span></div>`)
     .join('');
@@ -714,14 +795,26 @@ function showBillDetail(row) {
     </div>`;
   document.body.appendChild(mask);
   const close = () => {
+    if (mask._done) return;
+    mask._done = true;
     if (detachBd) detachBd();
-    mask.remove();
+    if (window.closeTopLayer) closeTopLayer(mask, () => mask.remove());
+    else mask.remove();
   };
   const detachBd = trapFocus(mask, close);
   mask.querySelector('.modal-x').onclick = close;
   mask.addEventListener('mousedown', e => { if (e.target === mask) close(); });
 }
 
+function getSortedRecentRows() {
+  const c = RECENT_COLS[recentSort.col];
+  return filterRows(((D && D.recent) || []).slice().sort((a, b) => {
+    const x = a[c.key], y = b[c.key];
+    const r = c.type === 'n' ? (Number(x) || 0) - (Number(y) || 0)
+      : String(x || '').localeCompare(String(y || ''), 'zh-CN');
+    return recentSort.desc ? -r : r;
+  }));
+}
 // 绑定：窄屏点卡片、宽屏点表格行（表头点击仍是排序，不弹详情）
 function bindBillDetail() {
   const cards = $('#recentCards');
@@ -729,7 +822,7 @@ function bindBillDetail() {
     if (e.target.closest('.fchip') || e.target.closest('#recentMore')) return;
     const card = e.target.closest('.bill-card');
     if (!card) return;
-    showBillDetail(filterRows((D && D.recent) || [])[+card.dataset.idx]);
+    showBillDetail(getSortedRecentRows()[+card.dataset.idx]);
   };
 }
 
@@ -744,14 +837,7 @@ $('#recentTbl').addEventListener('click', e => {
   // 点数据行 → 弹单据详情（与窄屏点卡片同一弹层，体验不割裂）
   const tr = e.target.closest('tbody tr');
   if (!tr || !D) return;
-  const trows = filterRows((D.recent || []).slice().sort((a, b) => {
-    const c = RECENT_COLS[recentSort.col];
-    const x = a[c.key], y = b[c.key];
-    const r = c.type === 'n' ? (Number(x) || 0) - (Number(y) || 0)
-      : String(x || '').localeCompare(String(y || ''), 'zh-CN');
-    return recentSort.desc ? -r : r;
-  }));
-  showBillDetail(trows[+tr.dataset.idx]);
+  showBillDetail(getSortedRecentRows()[+tr.dataset.idx]);
 });
 
 /* ---------- 页脚 ---------- */
@@ -785,12 +871,16 @@ async function load() {
   } catch (e) {
     toast(e.message, 'bad');
     if (!D) {
-      // 首次加载失败：清掉所有骨架屏，给统一的错误卡 + 重试（原来只填 trendBox，其余骨架永远挂着）
-      document.querySelectorAll('.skel, .skel-line, [class*="skel"]').forEach(el => { el.outerHTML = ''; });
+      // 首次加载失败：仅清理主看板区域的骨架屏（不误伤独立拉取的洞察/采购建议模块）
       const card = `<div class="empty"><div class="e-ico">📡</div><div class="e-t">看板没连上</div><div class="e-d">${esc(e.message)}</div><div class="e-act"><button class="btn btn-primary" onclick="load()">重试</button></div></div>`;
-      ['#kpi', '#fund', '#goods', '#stock', '#party', '#trendBox'].forEach(sel => {
-        const el = $(sel); if (el) el.innerHTML = card;
+      ['#kpiRow', '#fundBox', '#goodsBox', '#stockBox', '#partyBox', '#debtBox', '#trendBox'].forEach(sel => {
+        const el = $(sel);
+        if (el) el.innerHTML = card;
       });
+      const ss = $('#stockSum'); if (ss) ss.innerHTML = '';
+      const rt = $('#recentTbl tbody'); if (rt) rt.innerHTML = '';
+      const rc = $('#recentCards'); if (rc) rc.innerHTML = '';
+      $('#updAt').textContent = '连接失败';
     }
   } finally {
     btn.disabled = false; btn.textContent = '↻ 刷新';
@@ -919,36 +1009,14 @@ async function genDiag() {
   box.hidden = false;
   box.innerHTML = '<div class="diag-live" id="diagLive">正在读取经营数据…</div><div class="diag-steps" id="diagSteps"></div>';
   try {
-    const pass = localStorage.getItem('t2s_pass');
-    const resp = await fetch('/api/diagnose/stream', {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, pass ? { 'X-T2S-Pass': pass } : {}),
-      body: '{}'
-    });
-    if (resp.status === 401) {
-      if (typeof askLogin === 'function') await askLogin();
-      throw new Error('请重新登录后再试');
-    }
-    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
-    if (ctype.includes('application/json')) {
-      const j = await resp.json();
-      if (!j.ok) throw new Error(j.message || '诊断不可用');
-      renderDiag(j);
-      return;
-    }
-    if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
-    const reader = resp.body.getReader(), decoder = new TextDecoder();
-    let buffer = '', result = null;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx;
-      while ((idx = buffer.indexOf('\n\n')) >= 0) {
-        const chunk = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
-        const line = chunk.split('\n').find(l => l.startsWith('data:'));
-        if (!line) continue;
-        let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; }
+    let result = null;
+    const res = await streamSSE('/api/diagnose/stream', {}, {
+      onJson: j => {
+        if (!j.ok) throw new Error(j.message || '诊断不可用');
+        renderDiag(j);
+        result = j;
+      },
+      onEvent: ev => {
         if (ev.type === 'action') {
           const live = $('#diagLive'); if (live) live.textContent = (DIAG_VERB[ev.tool] || '正在调查') + '…';
         } else if (ev.type === 'step') {
@@ -959,10 +1027,12 @@ async function genDiag() {
         } else if (ev.type === 'error') {
           throw new Error(ev.message || '诊断失败');
         }
-      }
+      },
+    });
+    if (res.mode === 'sse') {
+      if (!result) throw new Error('诊断没有返回结果');
+      renderDiag(result);
     }
-    if (!result) throw new Error('诊断没有返回结果');
-    renderDiag(result);
   } catch (e) {
     box.innerHTML = `<div class="muted">诊断失败：${esc(e.message)}</div>`;
   } finally {

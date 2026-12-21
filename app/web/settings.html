@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f1e8">
-<title>设置 · Talk2Stock</title>
+<meta name="theme-color" content="#F7F5F0">
+<title>系统设置 · Talk2Stock</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -48,7 +48,7 @@
       <span class="flex-1"></span>
       <span id="omniBadge"></span>
     </h2>
-    <div class="hint" style="margin:-6px 0 14px">开启后主助手使用 v8 领域智能（16 个领域工具），写操作须人工确认，高危操作永久禁止。</div>
+    <div class="hint" id="omniDesc" style="margin:-6px 0 14px">开启后主助手使用 v8 领域智能，写操作须人工确认，高危操作永久禁止。</div>
     <div class="field" style="margin-bottom:10px">
       <label for="o_enabled" style="display:flex;align-items:center;gap:8px;cursor:pointer">
         <input id="o_enabled" type="checkbox" style="width:18px;height:18px">
@@ -201,7 +201,7 @@
 </div>
 
 <script src="/common.js"></script>
-<script src="/motion.js" defer></script>
+<script src="/motion.js"></script>
 <script>
 // 设置页双形态：整页（/settings 深链，带 shell 导航）与抽屉内嵌态（/settings?embed=1，无导航）。
 // 助手/看板导航里的「设置」就地打开抽屉；深链旧链接仍然直达整页。
@@ -210,12 +210,12 @@ if (SETTINGS_EMBED) {
   document.body.classList.add('settings-embed');
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      try { window.parent.postMessage({ type: 't2s:close-settings' }, '*'); } catch (_) {}
+      try { window.parent.postMessage({ type: 't2s:close-settings' }, location.origin); } catch (_) {}
     }
   });
 } else {
   shell('/settings');
-  $('#ph').innerHTML = pageHead('SETTINGS', '设置', 'ERP 连接 · 共享模型 · 我的模型');
+  $('#ph').innerHTML = pageHead('SETTINGS', '系统设置', 'ERP 连接 · 共享模型 · 我的模型');
 }
 
 let CFG = null, ME = null, editKey = null, myEditKey = null;
@@ -263,9 +263,13 @@ async function renderOmni() {
   try {
     const st = await api('/api/v2/omni/status');
     const on = !!(st && st.omni && st.omni.enabled);
+    const tc = (st && (st.tool_count || (st.omni && st.omni.tool_count))) || null;
+    const tcTxt = tc ? ` · ${tc} 领域工具` : '';
+    const desc = $('#omniDesc');
+    if (desc && tc) desc.textContent = `开启后主助手使用 v8 领域智能（${tc} 个领域工具），写操作须人工确认，高危操作永久禁止。`;
     $('#omniBadge').innerHTML = on
-      ? `<span class="tag tag-ok">已启用 · 16 领域工具</span>`
-      : `<span class="tag">基础模式 · 16 领域工具就绪</span>`;
+      ? `<span class="tag tag-ok">已启用${tcTxt}</span>`
+      : `<span class="tag">基础模式${tcTxt ? tcTxt + '就绪' : ''}</span>`;
   } catch (_) {}
 }
 

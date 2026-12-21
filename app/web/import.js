@@ -115,9 +115,18 @@ function open(options) {
   }
   async function adopt(i,btn) {
     const f = ((st.repair || {}).suggestions || [])[i], row = ((st.result || {}).drafts || [])[f && f.row_index]; if (!f || !row) return;
-    if (f.field === 'party') row.draft.party = String(f.value || '');
-    else { const item = (row.draft.items || [])[+(f.item_index || 0)]; if (!item) return; item.name = String(f.value || ''); if (f.material_id) item.material_id = f.material_id; }
-    f.old = f.old || (f.field === 'party' ? row.draft.party : item.name); f._adopted = true; row.problems = problemAfter(row,f); btn.disabled = true; renderRows();
+    let item = null, prevVal = '';
+    if (f.field === 'party') {
+      prevVal = row.draft.party || '';
+      row.draft.party = String(f.value || '');
+    } else {
+      item = (row.draft.items || [])[+(f.item_index || 0)];
+      if (!item) return;
+      prevVal = item.name || '';
+      item.name = String(f.value || '');
+      if (f.material_id) item.material_id = f.material_id;
+    }
+    f.old = f.old || prevVal; f._adopted = true; row.problems = problemAfter(row,f); btn.disabled = true; renderRows();
   }
   async function resolve() {
     if (st.busy) return; const ready = ((st.result || {}).drafts || []).filter(x => !(x.problems || []).length);

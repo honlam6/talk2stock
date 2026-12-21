@@ -47,7 +47,14 @@ function askInline(opt) {
       </div>`;
     document.body.appendChild(mask);
     const input = mask.querySelector('#__askInlineInput');
-    const done = v => { if (mask._done) return; mask._done = true; if (untrap) untrap(); mask.remove(); resolve(v); };
+    const done = v => {
+      if (mask._done) return;
+      mask._done = true;
+      if (untrap) untrap();
+      if (window.closeTopLayer) closeTopLayer(mask, () => mask.remove());
+      else mask.remove();
+      resolve(v);
+    };
     const ok = () => done(input ? input.value : '');
     mask.querySelector('#__askInlineOk').onclick = ok;
     mask.querySelector('#__askInlineCancel').onclick = () => done(null);
@@ -121,7 +128,14 @@ function loginModal(prefPass) {
       $id('#__lgMode').textContent = mode === 'erp' ? '用管理员口令登录' : '用 ERP 账号登录';
       (mode === 'erp' ? user : pass).focus();
     };
-    const done = v => { if (mask._done) return; mask._done = true; if (untrap) untrap(); mask.remove(); resolve(v); };
+    const done = v => {
+      if (mask._done) return;
+      mask._done = true;
+      if (untrap) untrap();
+      if (window.closeTopLayer) closeTopLayer(mask, () => mask.remove());
+      else mask.remove();
+      resolve(v);
+    };
     const submit = async () => {
       if (mode === 'pass') { done({ mode: 'pass', pass: pass.value }); return; }
       if (!user.value.trim() || !pwd.value) { toast('请输入账号和密码', 'warn'); return; }
@@ -201,7 +215,8 @@ async function accountSheet() {
     if (mask._done) return;
     mask._done = true;
     if (untrap) untrap();
-    mask.remove();
+    if (window.closeTopLayer) closeTopLayer(mask, () => mask.remove());
+    else mask.remove();
   };
   const untrap = trapFocus(mask.querySelector('.modal'), done);
   mask.querySelector('.modal-x').onclick = done;
@@ -311,7 +326,7 @@ window.ensureImportDialog = function () {
   return loadScriptOnce('/import.js').then(() => window.ImportDialog);
 };
 
-// ---------- 原版 ERP 链接：单一来源 /api/config 的 erp.base（API :9999 → 原生 UI :8080） ----------
+// ---------- 原版 ERP 链接与公共元数据：使用 /api/meta（任意已登录角色可读，避免非管理员 403） ----------
 function deriveErpUrl(base) {
   const fallback = location.protocol + '//' + location.hostname + ':8080/';
   if (!base) return fallback;
@@ -325,6 +340,7 @@ function deriveErpUrl(base) {
 }
 let ERP_URL = deriveErpUrl('');
 let _erpUrlPromise = null;
+let _metaPromise = null;
 function applyErpLinks() {
   document.querySelectorAll('[data-erp-link]').forEach(a => {
     a.href = ERP_URL;
@@ -336,18 +352,404 @@ function setErpBase(base) {
   applyErpLinks();
   return ERP_URL;
 }
+function loadMeta(force) {
+  if (_metaPromise && !force) return _metaPromise;
+  _metaPromise = api('/api/meta').then(r => {
+    if (r && r.ok && r.erp_ui_url) setErpBase(r.erp_ui_url);
+    return r;
+  }).catch(() => api('/api/auth/me').catch(() => null));
+  return _metaPromise;
+}
 function loadErpUrl() {
   if (_erpUrlPromise) return _erpUrlPromise;
-  _erpUrlPromise = api('/api/config').then(r => {
-    const cfg = r && (r.config || r);
-    if (cfg && cfg.erp && cfg.erp.base) setErpBase(cfg.erp.base);
+  _erpUrlPromise = loadMeta().then(r => {
+    if (r && r.erp_ui_url) setErpBase(r.erp_ui_url);
     return ERP_URL;
   }).catch(() => ERP_URL);
   return _erpUrlPromise;
 }
+window.loadMeta = loadMeta;
 window.setErpBase = setErpBase;
 window.loadErpUrl = loadErpUrl;
 window.applyErpLinks = applyErpLinks;
+
+// ---------- 共享 SSE 流式读取器（CRLF 归一化 + 多行 data: + 401 重试 + Abort 安全） ----------
+async function streamSSE(url, body, handlers, signal, _retried) {
+  const h = handlers || {};
+  const headers = { 'Content-Type': 'application/json' };
+  const cred = localStorage.getItem('t2s_pass');
+  if (cred) headers['X-T2S-Pass'] = cred;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: typeof body === 'string' ? body : JSON.stringify(body || {}),
+    signal,
+  });
+  if (resp.status === 401) {
+    if (!_retried && typeof askLogin === 'function') {
+      const c = await askLogin();
+      if (c) {
+        localStorage.setItem('t2s_pass', c);
+        if (typeof renderUserChip === 'function') renderUserChip();
+        return streamSSE(url, body, handlers, signal, true);
+      }
+    }
+    throw new Error('登录已过期，请登录后重试');
+  }
+  const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+  if (ctype.includes('application/json')) {
+    const jr = await resp.json();
+    if (h.onJson) await h.onJson(jr);
+    return { mode: 'json', data: jr };
+  }
+  if (!resp.ok || !resp.body) throw new Error('连接未完成（HTTP ' + resp.status + '）');
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let count = 0;
+  try {
+    while (true) {
+      const read = await reader.read();
+      if (h.onChunk) h.onChunk();
+      if (read.done) break;
+      buffer += decoder.decode(read.value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) >= 0) {
+        const chunk = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        const dataLines = chunk.split('\n')
+          .filter(l => l.startsWith('data:'))
+          .map(l => l.slice(5).trimStart());
+        if (!dataLines.length) continue;
+        const payloadStr = dataLines.join('\n').trim();
+        if (!payloadStr || payloadStr === '[DONE]') continue;
+        let ev;
+        try { ev = JSON.parse(payloadStr); } catch (_) { continue; }
+        count++;
+        if (h.onEvent) await h.onEvent(ev);
+      }
+    }
+    const tail = buffer.trim();
+    if (tail) {
+      const dataLines = tail.split('\n')
+        .filter(l => l.startsWith('data:'))
+        .map(l => l.slice(5).trimStart());
+      if (dataLines.length) {
+        const payloadStr = dataLines.join('\n').trim();
+        if (payloadStr && payloadStr !== '[DONE]') {
+          try {
+            const ev = JSON.parse(payloadStr);
+            count++;
+            if (h.onEvent) await h.onEvent(ev);
+          } catch (_) {}
+        }
+      }
+    }
+  } finally {
+    try { reader.releaseLock(); } catch (_) {}
+  }
+  if (h.onClose) h.onClose(count);
+  return { mode: 'sse', count };
+}
+window.streamSSE = streamSSE;
+
+// ---------- 顶层弹层 / 抽屉退场动画助手（Modern Web Guidance fallback） ----------
+let _supportsDisplayTransition;
+function canTransitionDisplay() {
+  if (_supportsDisplayTransition !== undefined) return _supportsDisplayTransition;
+  if (!window.CSS || !CSS.supports || !CSS.supports('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  _supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return _supportsDisplayTransition;
+}
+function supportsTopLayerExit() {
+  return !!(window.CSS && CSS.supports && CSS.supports('overlay', 'auto') && canTransitionDisplay());
+}
+async function closeTopLayer(element, onDone) {
+  if (!element) { if (onDone) onDone(); return; }
+  const isNativeDialog = typeof HTMLDialogElement !== 'undefined' && element instanceof HTMLDialogElement;
+  const isPopover = element.hasAttribute && element.hasAttribute('popover');
+  const finish = () => {
+    if (isNativeDialog && element.open && typeof element.close === 'function') element.close();
+    else if (isPopover && typeof element.hidePopover === 'function') { try { element.hidePopover(); } catch (_) {} }
+    if (onDone) onDone();
+  };
+  if ((isNativeDialog || isPopover) && supportsTopLayerExit()) {
+    finish();
+    return;
+  }
+  element.setAttribute('data-closing', '');
+  const animations = typeof element.getAnimations === 'function' ? element.getAnimations({ subtree: true }) : [];
+  if (animations.length > 0) {
+    await Promise.race([
+      Promise.allSettled(animations.map(a => a.finished)),
+      new Promise(r => setTimeout(r, 320)),
+    ]);
+  }
+  if (!element.hasAttribute('data-closing')) return;
+  element.removeAttribute('data-closing');
+  finish();
+}
+window.closeTopLayer = closeTopLayer;
+
+// ---------- 零依赖安全 Markdown 渲染器（GFM 表格 / 代码复制 / 下载按钮无嵌套 <a>） ----------
+function mdInline(s) {
+  let out = esc(s);
+  const codes = [];
+  out = out.replace(/`([^`\n]+)`/g, (_, c) => {
+    const i = codes.length;
+    codes.push('<code class="md-code">' + c + '</code>');
+    return '\x00C' + i + '\x00';
+  });
+  const links = [];
+  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
+    if (!/^(\/api\/|https?:\/\/)/i.test(href)) return label;
+    const isExp = /^\/api\/(?:v2\/)?exports\//i.test(href);
+    const i = links.length;
+    links.push('<a class="' + (isExp ? 'md-download' : 'md-link') + '" href="' + href + '"' + (isExp ? ' download' : ' target="_blank" rel="noopener noreferrer"') + '>' + (isExp ? '⬇ ' : '') + label + '</a>');
+    return '\x00L' + i + '\x00';
+  });
+  out = out.replace(/(^|[\s（(：:])(\/api\/(?:v2\/)?exports\/[^\s）),，。；;<>"]+)/g, (_, pre, href) => {
+    const rawName = href.split('/').pop() || '下载报表';
+    let fname = rawName;
+    try { fname = decodeURIComponent(rawName); } catch (_) { fname = rawName; }
+    const i = links.length;
+    links.push('<a class="md-download" href="' + href + '" download="' + esc(fname) + '">⬇ ' + esc(fname) + '</a>');
+    return pre + '\x00L' + i + '\x00';
+  });
+  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/(^|[\s（(「【，,；;：:])\*([^\s*][^*\n]*?[^\s*])\*(?=$|[\s）)」】，,。；;：:!?！？])/g, '$1<em>$2</em>');
+  out = out.replace(/\x00L(\d+)\x00/g, (_, i) => links[+i] || '');
+  out = out.replace(/\x00C(\d+)\x00/g, (_, i) => codes[+i] || '');
+  return out;
+}
+function _mdSplitTableRow(line) {
+  let t = (line || '').trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|')) t = t.slice(0, -1);
+  return t.split('|').map(c => c.trim());
+}
+function _mdIsTableSep(line) {
+  return /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line || '');
+}
+function _mdParseTableAligns(line) {
+  return _mdSplitTableRow(line).map(c => {
+    const l = c.startsWith(':'), r = c.endsWith(':');
+    return l && r ? 'center' : (r ? 'right' : 'left');
+  });
+}
+function renderMarkdown(raw) {
+  const src = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  if (!src) return '';
+  const blocks = [];
+  const fenced = [];
+  const text = src.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const i = fenced.length;
+    const body = code.replace(/\n$/, '');
+    fenced.push('<div class="md-pre-wrap"><button type="button" class="md-copy-btn" data-copy-code="1">复制</button><pre class="md-pre"><code>' + esc(body) + '</code></pre></div>');
+    return '\n\x00F' + i + '\x00\n';
+  });
+  const lines = text.split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fm = line.trim().match(/^\x00F(\d+)\x00$/);
+    if (fm) { blocks.push(fenced[+fm[1]] || ''); i++; continue; }
+    const hm = line.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      const lvl = Math.min(4, Math.max(2, hm[1].length + 1));
+      blocks.push('<h' + lvl + ' class="md-h md-h' + hm[1].length + '">' + mdInline(hm[2].trim()) + '</h' + lvl + '>');
+      i++; continue;
+    }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { blocks.push('<hr class="md-hr">'); i++; continue; }
+    if (line.includes('|') && i + 1 < lines.length && _mdIsTableSep(lines[i + 1])) {
+      const head = _mdSplitTableRow(line);
+      const aligns = _mdParseTableAligns(lines[i + 1]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(_mdSplitTableRow(lines[i]));
+        i++;
+      }
+      const cleanCell = v => String(v || '').replace(/\*\*/g, '').replace(/`/g, '').trim();
+      const isDateOrId = s => /^\d{4}[-/]\d{1,2}/.test(s) || /^0\d{4,}$/.test(s) || /^[A-Za-z]{1,6}[-_]?\d{4,}$/.test(s) || /^1[3-9]\d{9}$/.test(s);
+      const parseNum = s => {
+        if (!s || isDateOrId(s)) return null;
+        const m = s.match(/^([¥￥+-]?)\s*(\d[\d,]*(?:\.\d+)?)\s*[%元卷箱瓶件个单次条台盒包袋套组笔天]?$/);
+        if (!m) return null;
+        const n = Number(m[2].replace(/,/g, ''));
+        return Number.isFinite(n) ? (m[1] === '-' ? -n : n) : null;
+      };
+      const colStats = head.map((h, ci) => {
+        if (rows.length < 3) return null;
+        if (/(日期|时间|单号|编号|编码|条码|电话|手机|账号|\bid\b|序号|年份|月份|排名)/i.test(cleanCell(h))) return null;
+        let nonEmpty = 0, numCnt = 0, maxAbs = 0;
+        for (let ri = 0; ri < rows.length; ri++) {
+          const s = cleanCell(rows[ri][ci]);
+          if (!s || s === '—' || s === '-' || s === '--' || /^n\/a$/i.test(s)) continue;
+          nonEmpty++;
+          if (isDateOrId(s)) return null;
+          const v = parseNum(s);
+          if (v !== null) {
+            numCnt++;
+            if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+          }
+        }
+        if (nonEmpty < 3 || (numCnt / nonEmpty) < 0.6 || maxAbs <= 0) return null;
+        return { maxAbs };
+      });
+      const ths = head.map((c, ci) => '<th style="text-align:' + (aligns[ci] || 'left') + '">' + mdInline(c) + '</th>').join('');
+      const trs = rows.map(r => '<tr>' + head.map((_, ci) => {
+        const rawCell = r[ci] || '';
+        const cleaned = cleanCell(rawCell);
+        const isNum = /^[¥￥+-]?\d[\d,]*(?:\.\d+)?[%元卷箱瓶件个单次条台盒包袋套组笔天]?$/.test(cleaned);
+        const align = aligns[ci] && aligns[ci] !== 'left' ? aligns[ci] : (isNum ? 'right' : 'left');
+        const st = colStats[ci];
+        const parsed = st ? parseNum(cleaned) : null;
+        if (st && parsed !== null) {
+          const pct = Math.max(4, Math.min(96, Math.round((Math.abs(parsed) / st.maxAbs) * 96)));
+          return '<td class="md-num md-bar" style="text-align:' + align + ';--bar-pct:' + pct + '%">' + mdInline(rawCell) + '</td>';
+        }
+        return '<td class="' + (isNum ? 'md-num' : '') + '" style="text-align:' + align + '">' + mdInline(rawCell) + '</td>';
+      }).join('') + '</tr>').join('');
+      blocks.push('<div class="md-table-wrap"><table class="md-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>');
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push('<li>' + mdInline(lines[i].replace(/^\s*[-*•]\s+/, '')) + '</li>');
+        i++;
+      }
+      blocks.push('<ul class="md-list">' + items.join('') + '</ul>');
+      continue;
+    }
+    if (/^\s*\d+[.、]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.、]\s+/.test(lines[i])) {
+        items.push('<li>' + mdInline(lines[i].replace(/^\s*\d+[.、]\s+/, '')) + '</li>');
+        i++;
+      }
+      blocks.push('<ol class="md-list">' + items.join('') + '</ol>');
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const qLines = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        qLines.push(mdInline(lines[i].replace(/^\s*>\s?/, '')));
+        i++;
+      }
+      blocks.push('<blockquote class="md-quote">' + qLines.join('<br>') + '</blockquote>');
+      continue;
+    }
+    const pLines = [];
+    while (i < lines.length && lines[i].trim()
+      && !/^(#{1,4})\s+/.test(lines[i])
+      && !/^\s*([-*_])\1{2,}\s*$/.test(lines[i])
+      && !/^\s*[-*•]\s+/.test(lines[i])
+      && !/^\s*\d+[.、]\s+/.test(lines[i])
+      && !/^\s*>\s?/.test(lines[i])
+      && !/^\x00F\d+\x00$/.test(lines[i].trim())
+      && !(lines[i].includes('|') && i + 1 < lines.length && _mdIsTableSep(lines[i + 1]))) {
+      pLines.push(mdInline(lines[i]));
+      i++;
+    }
+    blocks.push('<p class="md-p">' + pLines.join('<br>') + '</p>');
+  }
+  return blocks.join('');
+}
+window.renderMarkdown = renderMarkdown;
+window.mdInline = mdInline;
+
+// ---------- 提取回答与取证中的报表导出信息（供 elevated 导出下载卡使用） ----------
+function extractExportArtifacts(item) {
+  const it = item || {};
+  const map = new Map();
+  let emptyWarning = false;
+  let emptyReason = '';
+  const cleanUrl = u => String(u || '').replace(/[),，。；;<>`"'\]】）]+$/g, '').trim();
+  const safeDecode = s => { try { return decodeURIComponent(s); } catch (_) { return s; } };
+  const addUrl = (url, meta) => {
+    const u = cleanUrl(url);
+    if (!/^\/api\/(?:v2\/)?exports\//i.test(u)) return;
+    const rawName = u.split('/').pop() || 'report.xlsx';
+    const fname = (meta && meta.filename) || safeDecode(rawName);
+    const ext = ((meta && meta.format) || (fname.split('.').pop() || '')).toLowerCase();
+    const fmt = ext === 'csv' ? 'csv' : 'xlsx';
+    const prev = map.get(u);
+    const rows = (meta && typeof meta.rows === 'number' && Number.isFinite(meta.rows)) ? meta.rows : (prev ? prev.rows : null);
+    map.set(u, { url: u, filename: fname, format: fmt, rows });
+  };
+  const scanText = txt => {
+    if (!txt) return;
+    const s = String(txt);
+    if (/EMPTY_EXPORT_ROWS/i.test(s) || /(?:导出|报表).{0,16}(?:0\s*行|为空|无有效数据)/i.test(s)) {
+      emptyWarning = true;
+      if (!emptyReason) emptyReason = '本次查询结果为空（0 行），未生成可下载的有效报表';
+    }
+    const re = /\/api\/(?:v2\/)?exports\/[^\s）),，。；;<>`"'\]】]+/gi;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      addUrl(m[0], null);
+    }
+  };
+  const inspectObj = obj => {
+    if (!obj) return;
+    if (typeof obj === 'string') {
+      scanText(obj);
+      const t = obj.trim();
+      if (t.startsWith('{') || t.startsWith('[')) {
+        try { inspectObj(JSON.parse(t)); } catch (_) {}
+      }
+      return;
+    }
+    if (typeof obj !== 'object') return;
+    if (obj.error_code === 'EMPTY_EXPORT_ROWS' || obj.code === 'EMPTY_EXPORT_ROWS' || obj.reason === 'EMPTY_EXPORT_ROWS') {
+      emptyWarning = true;
+      if (obj.message) emptyReason = String(obj.message);
+    }
+    if (obj.download_url) {
+      const rNum = typeof obj.rows === 'number' ? obj.rows : (typeof obj.row_count === 'number' ? obj.row_count : null);
+      if (rNum === 0) {
+        emptyWarning = true;
+        if (!emptyReason) emptyReason = '本次导出共 0 行，请调整筛选条件后重试';
+      }
+      addUrl(obj.download_url, { filename: obj.filename, format: obj.format, rows: rNum });
+    }
+    if (obj.summary) scanText(obj.summary);
+    if (obj.note) scanText(obj.note);
+    if (obj.error) scanText(obj.error);
+    if (obj.message && /导出|EMPTY_EXPORT_ROWS|0\s*行/i.test(String(obj.message))) scanText(obj.message);
+    if (Array.isArray(obj.files)) obj.files.forEach(inspectObj);
+    if (Array.isArray(obj.exports)) obj.exports.forEach(inspectObj);
+    if (obj.data && typeof obj.data === 'object') inspectObj(obj.data);
+  };
+  scanText(it.answer || it.message || '');
+  (Array.isArray(it.steps) ? it.steps : []).forEach(st => {
+    if (!st) return;
+    if (st.observation) inspectObj(st.observation);
+    if (st.note) scanText(st.note);
+    if (st.error) scanText(st.error);
+    if (st.tool === 'export_report' && st.ok === false) {
+      emptyWarning = true;
+      if (!emptyReason && st.error) emptyReason = String(st.error);
+    }
+  });
+  (Array.isArray(it.evidence) ? it.evidence : []).forEach(ev => inspectObj(ev));
+  (Array.isArray(it.warnings) ? it.warnings : []).forEach(w => scanText(w));
+  const files = Array.from(map.values());
+  return { files, emptyWarning, emptyReason };
+}
+window.extractExportArtifacts = extractExportArtifacts;
 
 // ---------- 工具 ----------
 const money = n => (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -493,10 +895,11 @@ function openSettingsDrawer() {
   if (__settingsDrawer) {
     const d = __settingsDrawer;
     d.lastFocus = document.activeElement;
+    d.mask.removeAttribute('data-closing');
+    d.el.removeAttribute('data-closing');
     d.mask.hidden = false;
     d.el.hidden = false;
-    d.trap = trapFocus(d.frame, d.close);
-    d.frame.focus();
+    d.trap = trapFocus(d.el, d.close);
     return;
   }
   const mask = document.createElement('div');
@@ -520,22 +923,24 @@ function openSettingsDrawer() {
       <button type="button" class="mem-close settings-close" id="__settingsClose" aria-label="关闭设置">×</button>
     </div>
     <div class="settings-drawer-body">
-      <iframe class="settings-drawer-frame" id="__settingsFrame" src="/settings?embed=1" title="设置面板" tabindex="0"></iframe>
+      <iframe class="settings-drawer-frame" id="__settingsFrame" src="/settings?embed=1" title="设置面板"></iframe>
     </div>`;
   document.body.appendChild(mask);
   document.body.appendChild(el);
-  const frame = el.querySelector('#__settingsFrame');
-  const drawer = { mask, el, frame, trap: null, lastFocus: null };
+  const drawer = { mask, el, trap: null, lastFocus: null };
   __settingsDrawer = drawer;
   function closeSettingsDrawer() {
     if (!drawer || drawer.el.hidden) return;
-    drawer.el.hidden = true;
-    drawer.mask.hidden = true;
     if (drawer.trap) { drawer.trap(); drawer.trap = null; }
-    if (drawer.lastFocus && document.contains(drawer.lastFocus)) { try { drawer.lastFocus.focus(); } catch (_) {} }
-    drawer.lastFocus = null;
-    // 通知宿主页面：设置可能已改（ERP 连接/模型），页面据此重查状态，不必手动刷新
-    try { window.dispatchEvent(new CustomEvent('t2s:settings-closed')); } catch (_) {}
+    drawer.mask.setAttribute('data-closing', '');
+    closeTopLayer(drawer.el, () => {
+      drawer.el.hidden = true;
+      drawer.mask.hidden = true;
+      drawer.mask.removeAttribute('data-closing');
+      if (drawer.lastFocus && document.contains(drawer.lastFocus)) { try { drawer.lastFocus.focus(); } catch (_) {} }
+      drawer.lastFocus = null;
+      try { window.dispatchEvent(new CustomEvent('t2s:settings-closed')); } catch (_) {}
+    });
   }
   drawer.close = closeSettingsDrawer;
   el.querySelector('#__settingsClose').onclick = closeSettingsDrawer;
@@ -546,33 +951,30 @@ function openSettingsDrawer() {
       closeSettingsDrawer();
     }
   });
-  // 抽屉里的设置页（iframe）按 Esc 时通过 postMessage 请求关闭
+  // 抽屉里的设置页（iframe）按 Esc 时通过 postMessage 请求关闭（校验同源）
   window.addEventListener('message', e => {
+    if (e.origin !== location.origin) return;
     if (e && e.data && e.data.type === 't2s:close-settings') closeSettingsDrawer();
   });
-  // 打开
   drawer.lastFocus = document.activeElement;
   el.hidden = false;
   mask.hidden = false;
-  drawer.trap = trapFocus(el.querySelector('.settings-drawer-frame'), closeSettingsDrawer);
-  frame.focus();
+  drawer.trap = trapFocus(el, closeSettingsDrawer);
   return drawer;
 }
 window.openSettingsDrawer = openSettingsDrawer;
 window.closeSettingsDrawer = function () { if (__settingsDrawer) __settingsDrawer.close(); };
 
 // ---------- 命令面板（⌘K / Ctrl+K） ----------
-/** 只做导航与填入输入框，绝不触发解析/提交（沿用用户「少一步」偏好）。
- *  入口收敛后，录单 / 导入 / 任务 / 原版 ERP 等能力统一收进这里与助手卡片，不再占据侧边导航。 */
+/** 只做导航与触发就地抽屉/工具，绝不触发解析/提交。 */
 const CMD_ITEMS = [
-  { sec: '主入口', ico: '❝', t: 'ERP Agent · 助手', d: '查账随口问；录单直接说，草稿确认后写入', go: () => '/ask' },
-  { sec: '主入口', ico: '◫', t: '经营看板', d: '趋势 / 账龄 / 预警，一页看完', go: () => '/dashboard' },
-  { sec: '录单与导入', ico: '✎', t: '对话录单', d: '说一句话，AI 拆成草稿', go: () => '/new?mode=ai' },
-  { sec: '录单与导入', ico: '▤', t: '表单录单', d: '逐字段精确控制，不依赖 AI', go: () => '/new?mode=form' },
-  { sec: '录单与导入', ico: '▦', t: '表格导入与修复', d: 'Excel / CSV 批量导入，先核对再入草稿', go: () => '/new?mode=import' },
-  { sec: '运营', ico: '☑', t: '任务中心', d: '巡检队列、待确认任务与事件通知', go: () => '/tasks' },
-  { sec: '系统', ico: '❞', t: '演示舞台', d: '输入 → 取证 → 结论，五幕全程可视', go: () => '/demo' },
-  { sec: '系统', ico: '⚙', t: '设置', d: 'ERP 连接 · 共享模型 · 我的模型', go: () => (typeof openSettingsDrawer === 'function' ? (openSettingsDrawer(), null) : '/settings') },
+  { sec: '工作区', ico: '❝', t: '智能工作台', d: '查账随口问；录单直接说，草稿确认后写入', go: () => '/ask' },
+  { sec: '工作区', ico: '◫', t: '经营驾驶舱', d: '趋势 / 账龄 / 预警 / 智能补货，一页看完', go: () => '/dashboard' },
+  { sec: '工作区', ico: '☑', t: '待办中心', d: '巡检队列、待确认任务与事件通知', go: () => '/tasks' },
+  { sec: '效率工具', ico: '▦', t: '表格导入与修复', d: 'Excel / CSV 批量导入，先核对再入草稿', go: () => (typeof window.openImportTool === 'function' ? (window.openImportTool(), null) : '/ask?open=import') },
+  { sec: '效率工具', ico: '◈', t: '业务记忆', d: '维护常驻经营规则、往来别名与价格政策', go: () => (typeof window.toggleMemDrawer === 'function' ? (window.toggleMemDrawer(true), null) : '/ask?open=memory') },
+  { sec: '系统', ico: '✦', t: '演示舞台', d: '输入 → 取证 → 结论，实时轨迹与回放', go: () => '/stage' },
+  { sec: '系统', ico: '⚙', t: '系统设置', d: 'ERP 连接 · 共享模型 · 我的模型', go: () => (typeof openSettingsDrawer === 'function' ? (openSettingsDrawer(), null) : '/settings') },
   { sec: '系统', ico: '↗', t: '原版 ERP', d: '新标签页打开 jshERP 本体', go: () => { window.open(ERP_URL, '_blank', 'noopener'); return null; } },
 ];
 
@@ -645,9 +1047,12 @@ function commandPalette() {
   }
 
   function close() {
+    if (mask._closing) return;
+    mask._closing = true;
     if (untrap) untrap();
     document.removeEventListener('keydown', onGlobal, true);
-    mask.remove();
+    if (window.closeTopLayer) closeTopLayer(mask, () => mask.remove());
+    else mask.remove();
   }
 
   const onGlobal = e => {
@@ -710,17 +1115,28 @@ document.addEventListener('keydown', e => {
 })();
 
 // ---------- 侧边导航骨架 ----------
-// 入口收敛（用户硬性要求）：左侧导航只剩「助手 / 看板 / 设置」三项。
-// 录单、导入、任务、导出、原版 ERP 等能力收进 ⌘K 命令面板与助手能力卡片；
-// 「设置」不在导航里整页跳转，而是就地打开抽屉（/settings 深链仍然可用）。
+// 统一 3 项清晰工作区视图：智能工作台 / 经营驾驶舱 / 待办中心（带实时待确认角标）。
+// 底部固定触发器：业务记忆 / 系统设置（就地抽屉） / 账号。
 const NAV_ITEMS = [
-  ['/ask', '助手', '❝', '助手'],
-  ['/dashboard', '看板', '◫', '看板'],
+  ['/ask', '智能工作台', '❝', '工作台'],
+  ['/dashboard', '经营驾驶舱', '◫', '驾驶舱'],
+  ['/tasks', '待办中心', '☑', '待办'],
 ];
-const NAV_SETTINGS_TITLE = '设置';
+const NAV_SETTINGS_TITLE = '系统设置';
 const NAV_SETTINGS_ICO = '⚙';
 const NAV_SETTINGS_SHORT = '设置';
-const PAGE_TITLE = { '/ask': '助手', '/stage': '演示舞台', '/dashboard': '经营看板', '/tasks': '任务中心', '/new': '录单工具', '/settings': '设置', '/': '工作台' };
+const PAGE_TITLE = { '/ask': '智能工作台', '/stage': '演示舞台', '/dashboard': '经营驾驶舱', '/tasks': '待办中心', '/settings': '系统设置', '/': '智能工作台' };
+
+function refreshTasksBadge() {
+  api('/api/v2/tasks?status=pending').then(r => {
+    const n = (r && r.ok && Array.isArray(r.tasks)) ? r.tasks.length : 0;
+    document.querySelectorAll('[data-tasks-badge]').forEach(el => {
+      el.textContent = n > 99 ? '99+' : String(n);
+      el.hidden = n <= 0;
+    });
+  }).catch(() => {});
+}
+window.refreshTasksBadge = refreshTasksBadge;
 
 function shell(active) {
   document.body.classList.add('has-shell');
@@ -730,21 +1146,24 @@ function shell(active) {
   nav.setAttribute('aria-label', '主导航');
   const onSettingsPage = active === '/settings';
   const settingsEntry = onSettingsPage
-    ? `<a class="nav-item on" href="/settings" aria-current="page"><span class="ico">${NAV_SETTINGS_ICO}</span>${NAV_SETTINGS_TITLE}</a>`
-    : `<button type="button" class="nav-item" id="__navSettings" aria-haspopup="dialog" title="就地打开设置"><span class="ico">${NAV_SETTINGS_ICO}</span>${NAV_SETTINGS_TITLE}</button>`;
+    ? `<a class="nav-item on" href="/settings" aria-current="page"><span class="ico">${NAV_SETTINGS_ICO}</span><span>${NAV_SETTINGS_TITLE}</span></a>`
+    : `<button type="button" class="nav-item" id="__navSettings" aria-haspopup="dialog" title="就地打开系统设置"><span class="ico">${NAV_SETTINGS_ICO}</span><span>${NAV_SETTINGS_TITLE}</span></button>`;
   nav.innerHTML = `
     <div class="chat-side-top">
       <div class="side-brand">
         <span class="agent-mark"><img src="/avatars/agent-cat-v3.jpg" alt=""></span>
-        <div class="side-brand-txt"><strong>Talk2Stock</strong><small>对话式进销存</small></div>
+        <div class="side-brand-txt"><strong>Talk2Stock</strong><small>智能进销存</small></div>
       </div>
       <button type="button" class="chat-side-fold" id="__shellFold" title="收起侧栏" aria-label="收起侧栏">«</button>
     </div>
-    <div class="nav-sec">主要入口</div>
+    <div class="nav-sec">工作空间</div>
     ${NAV_ITEMS.map(([h, t, i]) =>
-      `<a class="nav-item${h === active ? ' on' : ''}" href="${h}"${h === active ? ' aria-current="page"' : ''}><span class="ico">${i}</span>${t}</a>`).join('')}
-    ${settingsEntry}
+      `<a class="nav-item${h === active ? ' on' : ''}" href="${h}"${h === active ? ' aria-current="page"' : ''}><span class="ico">${i}</span><span>${t}</span>${h === '/tasks' ? '<em class="nav-badge" data-tasks-badge hidden>0</em>' : ''}</a>`).join('')}
     <div class="nav-foot">
+      <div class="shell-foot-triggers">
+        <a class="nav-item nav-item-sub" href="/ask?open=memory" title="管理持久业务记忆"><span class="ico">◈</span><span>业务记忆</span></a>
+        ${settingsEntry}
+      </div>
       <div class="nav-status"><span class="nav-dot" id="__navDot"></span><span id="__navStat">连接检查中…</span></div>
       <div class="nav-foot-row">
         <div id="__navUser" class="me-chip"></div>
@@ -773,21 +1192,22 @@ function shell(active) {
       <span class="agent-presence" id="__hdrPresence">正在连接 ERP</span>
     </div>
     <div class="agent-header-actions">
-      <a href="/ask" class="hdr-ask-pill" title="前往 ERP Agent 对话"><span class="ha-ico">❝</span><span class="ha-txt">问 Agent</span></a>
+      <a href="/ask" class="hdr-ask-pill" title="前往智能工作台"><span class="ha-ico">❝</span><span class="ha-txt">工作台</span></a>
       <button type="button" class="header-cmd-btn" id="__hdrCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button>
     </div>`;
   main.prepend(hdr);
   document.body.appendChild(main);
 
-  // 手机底部 Tab（统一双端主导航：助手 · 看板 · 设置 · 账号；设置就地开抽屉）
-  const tab = document.createElement('div');
+  // 手机底部 Tab（统一双端主导航：工作台 · 驾驶舱 · 待办 · 设置 · 账号）
+  const tab = document.createElement('nav');
   tab.className = 'tabbar';
+  tab.setAttribute('aria-label', '快捷导航');
   tab.innerHTML = NAV_ITEMS.map(([h, t, i, s]) =>
-    `<a href="${h}" class="${h === active ? 'on' : ''}"><span class="ico">${i}</span>${s || t}</a>`).join('')
+    `<a href="${h}" class="${h === active ? 'on' : ''}"${h === active ? ' aria-current="page"' : ''}><span class="ico">${i}</span><span>${s || t}</span>${h === '/tasks' ? '<em class="tab-badge" data-tasks-badge hidden>0</em>' : ''}</a>`).join('')
     + (onSettingsPage
-      ? `<a href="/settings" class="on"><span class="ico">${NAV_SETTINGS_ICO}</span>${NAV_SETTINGS_SHORT}</a>`
-      : `<button type="button" id="__tabSettings" aria-haspopup="dialog"><span class="ico">${NAV_SETTINGS_ICO}</span>${NAV_SETTINGS_SHORT}</button>`)
-    + '<a href="javascript:void 0" id="__tabAcct"><span class="ico">◉</span>账号</a>';
+      ? `<a href="/settings" class="on" aria-current="page"><span class="ico">${NAV_SETTINGS_ICO}</span><span>${NAV_SETTINGS_SHORT}</span></a>`
+      : `<button type="button" id="__tabSettings" aria-haspopup="dialog"><span class="ico">${NAV_SETTINGS_ICO}</span><span>${NAV_SETTINGS_SHORT}</span></button>`)
+    + '<button type="button" id="__tabAcct"><span class="ico">◉</span><span>账号</span></button>';
   document.body.appendChild(tab);
   const tabAcct = $('#__tabAcct');
   if (tabAcct) tabAcct.onclick = () => accountSheet();
@@ -865,7 +1285,9 @@ function shell(active) {
 
   // 登录者徽章（401 时 api() 会先弹登录框，成功后再回来刷新）
   renderUserChip();
-  // 原版 ERP 单一链接：设置页自己会从 /api/config 取，其余页在此统一派生
+  // 待办徽章（静默拉取待确认任务数）
+  refreshTasksBadge();
+  // 原版 ERP 单一链接：设置页自己会从 /api/config 取，其余页走公共 /api/meta
   if (active !== '/settings') loadErpUrl();
 
   return main;

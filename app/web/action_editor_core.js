@@ -37,12 +37,12 @@
     'bill.void': {risk: 'L3', header: ['reason'], items: [], ops: false, locator: 'number'},
     'order.close': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
     'finance.create': {risk: 'L1', header: ['party', 'account_id', 'bill_time', 'remark', 'total_price',
-      'change_amount'], items: ['account_name', 'amount', 'remark'], ops: false},
+      'change_amount'], items: ['inOutItemId', 'accountId', 'billNumber', 'eachAmount', 'remark'], ops: false},
     'finance.update': {risk: 'L2', header: HEADER_FIELDS_FINANCE, items: ['amount', 'remark'], ops: true, locator: 'number'},
     'finance.audit': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
     'finance.unaudit': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
     'finance.void': {risk: 'L3', header: ['reason'], items: [], ops: false, locator: 'number'},
-    'master.create': {risk: 'L1', header: ['entity', 'changes'], items: [], ops: false},
+    'master.create': {risk: 'L1', header: ['entity', 'fields'], items: [], ops: false},
     'master.update': {risk: 'L2', header: ['entity', 'changes', 'reason'], items: [], ops: false, locator: 'id'},
     'master.toggle': {risk: 'L2', header: ['entity', 'enabled', 'reason'], items: [], ops: false, locator: 'id'}
   };
@@ -266,7 +266,7 @@
         }
         var spec = kindSpec(s.kind);
         if (spec.ops) {
-          /* 变更类（bill.update / finance.update）只发结构化 ops，行级绑定 id */
+          /* 变更类（bill.update / finance.update）发结构化 ops，同时保留澄清回答 answers */
           var headerOps = Object.keys(s.edits).map(function (f) { return {field: f, value: s.edits[f]}; });
           var itemOps = [];
           Object.keys(s.itemEdits).forEach(function (id) {
@@ -274,11 +274,20 @@
           });
           s.itemAdds.forEach(function (row) { itemOps.push({op: 'add', fields: clone(row)}); });
           Object.keys(s.itemDeletes).forEach(function (id) { itemOps.push({id: id, op: 'delete'}); });
-          edits = {};
+          var preserved = {};
+          if (s.clarification && isObject(s.answers)) {
+            Object.keys(s.answers).forEach(function (k) {
+              if (s.answers[k] !== undefined && s.answers[k] !== '') {
+                preserved[k] = s.answers[k];
+              }
+            });
+          }
+          edits = preserved;
           if (headerOps.length) { edits.header_ops = headerOps; }
           if (itemOps.length) { edits.item_ops = itemOps; }
         } else if (s.itemAdds.length || Object.keys(s.itemEdits).length || Object.keys(s.itemDeletes).length) {
-          edits.items = buildItemsPayload(s);
+          if (s.kind === 'finance.create') { edits.rows = buildItemsPayload(s); }
+          else { edits.items = buildItemsPayload(s); }
         }
         return edits;
       },
@@ -377,12 +386,28 @@
           emit('refresh:conflict');
           return {applied: true, status: MERGE_CONFLICT, conflicts: s.conflicts.length};
         }
+        if (resp.status === 'needs_clarification' || isObject(resp.clarification)) {
+          s.clarification = resp.clarification || null;
+          s.status = 'clarifying';
+          s.confirm_token = '';
+          s.conflicts = null;
+          s.dirty = false;
+          s.error = null;
+          emit('refresh:clarification');
+          return {applied: true, status: 'needs_clarification'};
+        }
         if (isObject(resp.action)) {
           s.action_draft = resp.action;
+          s.kind = str(resp.action.kind || s.kind);
+          s.domain = str(resp.action.domain || s.domain);
           s.confirm_token = str(resp.confirm_token || '');
           s.ops = {header_ops: (resp.action.ops && resp.action.ops.header_ops) || [],
                    item_ops: (resp.action.ops && resp.action.ops.item_ops) || []};
           s.merge_status = str(resp.merge_status || MERGE_CLEAN);
+          s.status = s.status === 'committed' ? 'committed' : 'draft';
+          s.clarification = null;
+          s.edits = {}; s.itemEdits = {}; s.itemAdds = []; s.itemDeletes = {};
+          s.dirty = false;
           s.conflicts = null;
           s.error = null;
           s.obsolete = false;
@@ -432,7 +457,8 @@
         var c = cands[candidateIndex];
         if (!c) { return {ok: false, reason: 'bad_index'}; }
         s.chosen_candidates.push(candidateIndex);
-        var field = str((s.clarification.missing_fields || [])[0] || 'candidate');
+        var mf = (s.clarification.missing_fields || [])[0];
+        var field = (mf && typeof mf === 'object') ? str(mf.field || mf.name || 'candidate') : str(mf || 'candidate');
         s.answers[field] = c;
         emit('clarify:candidate');
         return {ok: true, candidate: c};
@@ -539,6 +565,58 @@
     return rows;
   }
 
+  /* ---------- 实时金额计算（纯函数，不改服务端字段） ---------- */
+  function toNum(v) {
+    var n = parseFloat(v);
+    return isFinite(n) ? n : 0;
+  }
+  function slotTotal(s) {
+    if (!s) { return 0; }
+    var d = s.action_draft || {};
+    var p = d.payload || {};
+    var edits = s.edits || {};
+    var rows = (p.items || p.rows);
+    var hasItems = Array.isArray(rows) && rows.length > 0;
+    var hasAdds = Array.isArray(s.itemAdds) && s.itemAdds.length > 0;
+    if (hasItems || hasAdds) {
+      var sum = 0;
+      if (hasItems) {
+        rows.forEach(function (row, idx) {
+          var id = row && row.id !== undefined ? row.id : idx;
+          var key = str(id);
+          if (s.itemDeletes && s.itemDeletes[key]) { return; }
+          var ed = (s.itemEdits && s.itemEdits[key]) || {};
+          if (s.kind === 'finance.create' || s.kind === 'finance.update') {
+            var amt = ed.eachAmount !== undefined ? ed.eachAmount : (ed.amount !== undefined ? ed.amount : (row.eachAmount !== undefined ? row.eachAmount : row.amount));
+            sum += toNum(amt);
+          } else {
+            var q = ed.qty !== undefined ? ed.qty : row.qty;
+            var pr = ed.price !== undefined ? ed.price : row.price;
+            sum += toNum(q) * toNum(pr);
+          }
+        });
+      }
+      if (hasAdds) {
+        s.itemAdds.forEach(function (row) {
+          if (s.kind === 'finance.create' || s.kind === 'finance.update') {
+            sum += toNum(row.eachAmount !== undefined ? row.eachAmount : row.amount);
+          } else {
+            sum += toNum(row.qty) * toNum(row.price);
+          }
+        });
+      }
+      var disc = edits.discount_money !== undefined ? toNum(edits.discount_money) : toNum(p.discount_money);
+      return Math.max(0, Math.round((sum - disc) * 100) / 100);
+    }
+    var direct = edits.total_price !== undefined ? edits.total_price
+      : (edits.change_amount !== undefined ? edits.change_amount
+        : (edits.pay_amount !== undefined ? edits.pay_amount
+          : (p.total_price !== undefined ? p.total_price
+            : (p.change_amount !== undefined ? p.change_amount
+              : (p.pay_amount !== undefined ? p.pay_amount : d.amount)))));
+    return Math.max(0, Math.round(toNum(direct) * 100) / 100);
+  }
+
   return {
     ACTION_KINDS: ACTION_KINDS,
     RISK_LEVELS: RISK_LEVELS,
@@ -561,6 +639,7 @@
     editableFields: editableFields,
     isFieldEditable: isFieldEditable,
     riskOf: riskOf,
-    needsConfirmCode: needsConfirmCode
+    needsConfirmCode: needsConfirmCode,
+    slotTotal: slotTotal
   };
 }));

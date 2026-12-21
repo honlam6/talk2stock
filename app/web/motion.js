@@ -95,6 +95,8 @@
       target.style.opacity = '';
       target.style.transform = '';
       target.style.filter = '';
+      target.style.transition = '';
+      target.style.willChange = '';
       return Promise.resolve();
     }
     target.style.willChange = 'transform, opacity, filter';
@@ -108,6 +110,9 @@
           if (done) return;
           done = true;
           target.removeEventListener('transitionend', finish);
+          target.style.opacity = '';
+          target.style.transform = '';
+          target.style.transition = '';
           target.style.willChange = '';
           target.style.filter = '';
           resolve();
@@ -178,7 +183,11 @@
     var from = o.from == null ? 0.72 : o.from;
     var to = o.to == null ? 1 : o.to;
     var dur = o.duration == null ? 520 : o.duration;
-    if (reduced) { target.style.transform = 'scale(' + to + ')'; target.style.opacity = '1'; return Promise.resolve(); }
+    if (reduced) {
+      if (to === 1) { target.style.transform = ''; target.style.opacity = ''; }
+      else { target.style.transform = 'scale(' + to + ')'; target.style.opacity = '1'; }
+      return Promise.resolve();
+    }
     return new Promise(function (resolve) {
       var t0 = 0;
       var off = onFrame(function (now) {
@@ -187,7 +196,12 @@
         var k = ease.spring(p);
         target.style.transform = 'scale(' + (from + (to - from) * k) + ')';
         target.style.opacity = String(Math.min(1, p * 2.2));
-        if (p >= 1) { off(); target.style.transform = 'scale(' + to + ')'; target.style.opacity = '1'; resolve(); }
+        if (p >= 1) {
+          off();
+          if (to === 1) { target.style.transform = ''; target.style.opacity = ''; }
+          else { target.style.transform = 'scale(' + to + ')'; target.style.opacity = '1'; }
+          resolve();
+        }
       });
     });
   }
@@ -243,6 +257,8 @@
     if (reduced) {
       target.style.opacity = '';
       target.style.transform = '';
+      target.style.transition = '';
+      target.style.transformOrigin = '';
       target.style.willChange = '';
       return Promise.resolve();
     }
@@ -256,6 +272,10 @@
         if (done) return;
         done = true;
         target.removeEventListener('transitionend', finish);
+        target.style.opacity = '';
+        target.style.transform = '';
+        target.style.transition = '';
+        target.style.transformOrigin = '';
         target.style.willChange = '';
         resolve();
       }
@@ -268,6 +288,98 @@
       });
       setTimeout(finish, dur + 120);            // 兜底：transitionend 丢失也不卡流程
     });
+  }
+
+  // ---- SVG 曲线绘入（stroke-dashoffset + 面积淡入，供驾驶舱趋势图使用） ----
+  function drawStroke(svgNode, opts) {
+    var svg = el(svgNode);
+    if (!svg) return Promise.resolve();
+    var o = opts || {};
+    var dur = o.duration == null ? 820 : o.duration;
+    var step = o.stagger == null ? 110 : o.stagger;
+    var delay0 = o.delay || 0;
+    var paths = Array.prototype.slice.call(
+      svg.querySelectorAll(o.selector || 'path[stroke]:not([stroke="none"]), polyline[stroke]:not([stroke="none"])')
+    );
+    var fills = Array.prototype.slice.call(svg.querySelectorAll('path[fill^="url("]'));
+    var dots = Array.prototype.slice.call(svg.querySelectorAll('circle[stroke]:not(#tHovB):not(#tHovS)'));
+    var clearPath = function (p) {
+      p.style.strokeDasharray = '';
+      p.style.strokeDashoffset = '';
+      p.style.transition = '';
+      p.style.willChange = '';
+    };
+    var clearSimple = function (n) {
+      n.style.opacity = '';
+      n.style.transform = '';
+      n.style.transition = '';
+      n.style.willChange = '';
+    };
+    if (reduced) {
+      paths.forEach(clearPath);
+      fills.forEach(clearSimple);
+      dots.forEach(clearSimple);
+      return Promise.resolve();
+    }
+    var jobs = paths.map(function (p, i) {
+      var len = 0;
+      try { len = typeof p.getTotalLength === 'function' ? p.getTotalLength() : 0; } catch (_) { len = 0; }
+      if (!len || !isFinite(len)) return Promise.resolve();
+      p.style.willChange = 'stroke-dashoffset';
+      p.style.strokeDasharray = String(len);
+      p.style.strokeDashoffset = String(len);
+      return wait(delay0 + i * step).then(function () {
+        return new Promise(function (resolve) {
+          var done = false;
+          function finish() {
+            if (done) return;
+            done = true;
+            p.removeEventListener('transitionend', finish);
+            clearPath(p);
+            resolve();
+          }
+          p.addEventListener('transitionend', finish);
+          p.style.transition = 'stroke-dashoffset ' + dur + 'ms var(--ease-silk, cubic-bezier(.22,1,.36,1))';
+          requestAnimationFrame(function () {
+            p.style.strokeDashoffset = '0';
+          });
+          setTimeout(finish, dur + 160);
+        });
+      });
+    });
+    fills.forEach(function (f, i) {
+      f.style.opacity = '0';
+      wait(delay0 + i * step + Math.round(dur * 0.25)).then(function () {
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          f.removeEventListener('transitionend', finish);
+          clearSimple(f);
+        }
+        f.addEventListener('transitionend', finish);
+        f.style.transition = 'opacity ' + Math.round(dur * 0.55) + 'ms var(--ease-silk, cubic-bezier(.22,1,.36,1))';
+        requestAnimationFrame(function () { f.style.opacity = '1'; });
+        setTimeout(finish, Math.round(dur * 0.55) + 160);
+      });
+    });
+    dots.forEach(function (d, i) {
+      d.style.opacity = '0';
+      wait(delay0 + Math.round(dur * 0.45) + (i % 8) * 35).then(function () {
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          d.removeEventListener('transitionend', finish);
+          clearSimple(d);
+        }
+        d.addEventListener('transitionend', finish);
+        d.style.transition = 'opacity 260ms var(--ease-spring, cubic-bezier(.16,1,.3,1))';
+        requestAnimationFrame(function () { d.style.opacity = '1'; });
+        setTimeout(finish, 400);
+      });
+    });
+    return Promise.all(jobs);
   }
 
   // ---- 串行编排（可取消） ----
@@ -287,7 +399,7 @@
   }
 
   global.V8Motion = {
-    version: '1.1',
+    version: '1.2',
     get reduced() { return reduced; },
     ease: ease,
     onFrame: onFrame,
@@ -299,6 +411,7 @@
     pulse: pulse,
     type: type,
     popIn: popIn,
+    drawStroke: drawStroke,
     sequence: sequence
   };
 })(window);
