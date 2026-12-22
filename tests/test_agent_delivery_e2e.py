@@ -783,8 +783,22 @@ class TestAuditA1ToA12Regressions(unittest.TestCase):
         miss_out = abase.missing_hard_fields("bill.create", {"biz": "other_out", "items": [{"name": "垃圾袋", "qty": 5}]})
         self.assertNotIn("party", miss_in)
         self.assertNotIn("party", miss_out)
-        draft_in = billact.resolve_bill_create({"biz": "other_in", "depot": "总仓", "items": [{"name": "维达抽纸", "qty": 2, "price": 42}]}, erp=None)
-        draft_out = billact.resolve_bill_create({"biz": "other_out", "depot": "总仓", "items": [{"name": "垃圾袋", "qty": 5}]}, erp=None)
+        class _StubErp:
+            def find_depot(self, name):
+                return ({"id": 1, "name": str(name or "总仓")}, "exact")
+            def depots(self):
+                return [{"id": 1, "name": "总仓", "isDefault": True}]
+            def find_material(self, name):
+                return ({"id": 10, "name": str(name or "商品"), "unit": "个", "purchaseDecimal": 10}, "exact")
+            def materials(self):
+                return [{"id": 10, "name": "维达抽纸", "unit": "箱"}, {"id": 11, "name": "垃圾袋", "unit": "卷"}]
+            def suppliers(self, *_a, **_kw):
+                return []
+            def accounts(self):
+                return [{"id": 1, "name": "微信对公", "isDefault": True}]
+        stub = _StubErp()
+        draft_in = billact.resolve_bill_create({"biz": "other_in", "depot": "总仓", "items": [{"name": "维达抽纸", "qty": 2, "price": 42}]}, erp=stub)
+        draft_out = billact.resolve_bill_create({"biz": "other_out", "depot": "总仓", "items": [{"name": "垃圾袋", "qty": 5}]}, erp=stub)
         self.assertFalse(any("缺少" in e and ("供应商" in e or "客户" in e) for e in draft_in.get("errors") or []))
         self.assertFalse(any("缺少" in e and ("供应商" in e or "客户" in e) for e in draft_out.get("errors") or []))
 

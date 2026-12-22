@@ -16,6 +16,7 @@ from .base import (
     snapshot_hash,
     validate_action_draft,
 )
+from . import bill as _billmod
 from .bill import execute_bill_action, resolve_bill_create, resolve_bill_update
 from .finance import execute_finance_action, resolve_finance_create, resolve_finance_update
 from .master import execute_master_action, resolve_master_create, resolve_master_toggle, resolve_master_update
@@ -58,7 +59,7 @@ def resolve_action(kind, payload, erp=None, omni_cfg=None):
     if clar is not None:
         return clar
     if kind == "bill.create":
-        act = resolve_bill_create(payload, erp)
+        act = _billmod.resolve_bill_create(payload, erp)
     elif kind == "bill.update":
         act = resolve_bill_update(payload, erp)
     elif kind == "finance.create":
