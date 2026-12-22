@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#F7F5F0">
-<title>待办中心 · Talk2Stock</title>
+<title>待办中心 · Talk2Stock v9</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -74,7 +74,7 @@ function taskEmptyCopy() {
   if (curStatus === 'pending') {
     if (isAdmin && curJobs.length) {
       const job = JOB_LABELS[curJobs[0]] || '巡检任务';
-      return { title: `当前「${label}」状态没有任务`, desc: `管理员可点击右上角「${job}」等巡检按钮生成待确认任务。` };
+      return { title: `当前「${label}」状态没有任务`, desc: `管理员可点击上方「${job}」等巡检按钮生成待确认任务。` };
     }
     if (isAdmin) return { title: `当前「${label}」状态没有任务`, desc: '暂无可运行的巡检任务；新的待确认操作会出现在这里。' };
     return { title: `当前「${label}」状态没有任务`, desc: '管理员运行巡检任务后，待确认任务会出现在这里；你仍可查看其他状态的任务。' };

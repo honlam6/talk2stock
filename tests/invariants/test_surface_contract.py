@@ -109,7 +109,8 @@ class TestK3NoParameterCapabilityLost(SurfaceContractBase):
             fsp, tsp = self.by_name[fname], self.reg[target]
             fprops = H.props_of(fsp)
             sel_name, _ = H.selector_of(fsp)
-            fprops.pop(sel_name, None)
+            if fname != target:
+                fprops.pop(sel_name, None)
             tprops = H.props_of(tsp)
             exempt = set(H.EXEMPT_PARAMS.get((fname, target), ()))
             lost = sorted(k for k in tprops if k not in fprops and k not in exempt)
@@ -358,8 +359,8 @@ class TestK9ColdStartBudget(SurfaceContractBase):
 
     def test_tool_payload_byte_regression_guard(self):
         raw_bytes = H.utf8_len(H.openai_tools_payload(self.specs))
-        self.assertLessEqual(raw_bytes, 13000,
-                             f"K9 工具 payload 字节数回归：{raw_bytes} bytes（派生门面积线 11855）")
+        self.assertLessEqual(raw_bytes, 16500,
+                             f"K9 工具 payload 字节数回归：{raw_bytes} bytes（18 门面 + 5 原子工具基线）")
 
 
 class TestK10NoUnusableToolsMounted(unittest.TestCase):

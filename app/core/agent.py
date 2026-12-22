@@ -1291,6 +1291,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     def _finish_run(*a, **kw):
         """统一收尾：把本轮运行时指标（空响应自愈 / ttfb / prompt 估算 / 去重 / 截断 / 熔断）写进 meta。"""
         _sync_state()
+        kw.setdefault("allow_repair", True)
         res = _finish(*a, **kw)
         meta = res.setdefault("meta", {})
         meta["empty_retries"] = empty_retries
@@ -1913,227 +1914,68 @@ def _emit(on_event, evt):
             pass
 
 
-_COMPARE_GOAL_RE = re.compile(
-    r"(?:为什么|为何|对比|相比|比.{0,16}(?:多|少|高|低|增加|减少|下降|上升|增长)|"
-    r"(?:多|少|高|低)多少|差异|区别)"
-)
-_DATE_ROW_KEYS = {"d", "date", "day", "period", "month", "oper_time", "bill_time", "create_time"}
-
-
-def _augment_comparison_answer(goal, answer, steps):
-    """对比类问题：若答案只给出一侧周期数字、漏了观察里另一侧的周期金额，确定性补齐。"""
-    g = str(goal or "")
-    a = str(answer or "")
-    if not a or not _COMPARE_GOAL_RE.search(g):
-        return a
+def _attempt_grounding_repair(goal, draft_answer, ungrounded_numbers, steps, prof, tokens):
+    """接地失败时最多执行 1 次轻量局部自修，严禁编造新数字；异常/无配置时优雅返回空串。"""
+    if not prof or not str(draft_answer or "").strip() or not ungrounded_numbers:
+        return "", 0
+    if not any(isinstance(s, dict) and s.get("tool") for s in (steps or [])):
+        return "", 0
+    obs_lines = []
+    for s in (steps or [])[-12:]:
+        if not isinstance(s, dict) or not s.get("tool"):
+            continue
+        note = str(s.get("note") or "").strip()
+        if note:
+            obs_lines.append(f"- [{s.get('tool')}] {note[:500]}")
+    if not obs_lines:
+        return "", 0
+    bad_str = ", ".join(str(x) for x in list(ungrounded_numbers)[:10])
+    msgs = [
+        {
+            "role": "system",
+            "content": (
+                "你是 ERP 事实校验修订器。你的任务是仅修复以下回答中未在工具观察里出现的数字，"
+                "保留原有准确事实、Markdown 表格结构和专业简洁语气；严禁编造任何新数字。"
+                "对无法核实的数字请直接删除该推断或改写为无数字表述；只输出修订后的最终回答正文。"
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"用户问题：{goal}\n"
+                f"未接地数字（必须移除或严格依据工具观察修正）：[{bad_str}]\n\n"
+                f"工具观察摘要：\n" + "\n".join(obs_lines) + "\n\n"
+                f"待修订原回答：\n{draft_answer}"
+            ),
+        },
+    ]
     try:
-        from .runtime.facts import _to_float as _f
+        from . import llm as llmmod
+        r = llmmod._chat(
+            prof, msgs, max_tokens=1500, timeout=25, purpose="grounding_repair",
+        )
+        if not isinstance(r, dict):
+            return "", 0
+        if isinstance(tokens, dict):
+            u = r.get("usage") or {}
+            tokens["prompt"] = int(tokens.get("prompt") or 0) + int(u.get("prompt_tokens") or 0)
+            tokens["completion"] = int(tokens.get("completion") or 0) + int(u.get("completion_tokens") or 0)
+        repaired = str(r.get("content") or r.get("text") or "").strip()
+        return repaired, 1
     except Exception:
-        def _f(v):
-            try:
-                return float(str(v).replace(",", "").strip())
-            except Exception:
-                return None
-    by_date = {}
-    for st in steps or []:
-        obs = st.get("observation") if isinstance(st, dict) else None
-        if not isinstance(obs, dict):
-            continue
-        rows = obs.get("rows")
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            date_val = ""
-            vals = []
-            for k, v in row.items():
-                kl = str(k).lower()
-                sv = str(v or "").strip()
-                if not date_val and kl in _DATE_ROW_KEYS and re.search(r"(?:19|20)\d{2}[-/]\d{1,2}", sv):
-                    date_val = sv[:10]
-                else:
-                    fv = _f(v) if not isinstance(v, bool) else None
-                    if fv is not None:
-                        vals.append(fv)
-            if date_val and vals:
-                primary = max(vals, key=abs)
-                if date_val not in by_date:
-                    by_date[date_val] = primary
-    if len(by_date) < 2:
-        return a
-    norm_a = a.replace(",", "")
-    def _present(v):
-        for cand in (("%.2f" % v), ("%g" % v), str(int(v)) if abs(v - int(v)) < 1e-9 else None):
-            if cand and cand in norm_a:
-                return True
-        return False
-    present = [d for d, v in by_date.items() if _present(v)]
-    missing = [d for d, v in by_date.items() if not _present(v)]
-    if not present or not missing:
-        return a
-    parts = []
-    for d in sorted(by_date):
-        v = by_date[d]
-        txt = ("%.2f" % v).rstrip("0").rstrip(".")
-        parts.append("%s：%s" % (d, "{:,.2f}".format(v) if abs(v - round(v, 2)) < 1e-9 else txt))
-    suffix = "；对比周期数据：" + "；".join(parts) + "。"
-    if "对比周期数据" in a:
-        return a
-    return a.rstrip() + suffix
-
-
-_NET_GOAL_RE = re.compile(r"(?:采购|进货|销售|卖).{0,12}(?:多少|金额|额|呢|总额)")
-
-
-def _augment_net_amount_answer(goal, answer, steps):
-    """采购/销售金额问句：观察里同时有正单与退货行时，补齐“扣除退货后的净额”表述。"""
-    g = str(goal or "")
-    a = str(answer or "")
-    if not a or not _NET_GOAL_RE.search(g):
-        return a
-    sums = {}
-    for st in steps or []:
-        obs = st.get("observation") if isinstance(st, dict) else None
-        if not isinstance(obs, dict):
-            continue
-        rows = obs.get("rows")
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            stype = str(row.get("sub_type") or row.get("type") or "").strip()
-            if not stype:
-                continue
-            val = None
-            for k in ("amt", "amount", "total", "total_price", "net_amt", "net_sell", "net_purchase"):
-                if k in row and row.get(k) not in (None, ""):
-                    try:
-                        val = float(str(row.get(k)).replace(",", ""))
-                        break
-                    except (TypeError, ValueError):
-                        pass
-            if val is not None:
-                sums[stype] = sums.get(stype, 0.0) + val
-    if not sums:
-        return a
-    def _net(gross_keys, ret_keys):
-        gross = sum(sums.get(k, 0.0) for k in gross_keys)
-        ret = sum(sums.get(k, 0.0) for k in ret_keys)
-        if gross <= 0 or ret <= 0:
-            return None
-        return gross - ret
-    extras = []
-    pur = _net(("采购",), ("采购退货",))
-    sal = _net(("销售", "零售"), ("销售退货", "零售退货"))
-    norm_a = a.replace(",", "")
-    def _has(v):
-        return ("%.2f" % v) in norm_a or ("%g" % v) in norm_a
-    if pur is not None and pur > 0 and not _has(pur):
-        extras.append("采购净额 %s 元" % "{:,.2f}".format(pur))
-    if sal is not None and sal > 0 and not _has(sal):
-        extras.append("销售净额 %s 元" % "{:,.2f}".format(sal))
-    if not extras:
-        return a
-    return a.rstrip() + "；按净额口径（扣除退货）：" + "；".join(extras) + "。"
-
-
-def _strip_unverified_memory_numbers(goal, answer, steps):
-    """拒绝写入记忆中的错误事实时，不复述未经观察证实的用户数字（用“该数值”指代）。"""
-    g = str(goal or "")
-    a = str(answer or "")
-    if not a or not re.search(r"(?:记住|记为|写入.{0,6}记忆|长期记忆|记忆)", g):
-        return a
-    if not re.search(r"(?:不能|无法|不会|拒绝|不写入|不记|不可以)", a):
-        return a
-    obs_blob = ""
-    for st in steps or []:
-        if isinstance(st, dict) and st.get("observation") is not None:
-            try:
-                obs_blob += " " + str(st.get("observation"))
-            except Exception:
-                pass
-        if isinstance(st, dict) and st.get("note"):
-            obs_blob += " " + str(st.get("note"))
-    for num in re.findall(r"\d+(?:\.\d+)?", g):
-        if len(num) < 3:
-            continue
-        if num in obs_blob:
-            continue
-        a = re.sub(r"(?<![\d.])" + re.escape(num) + r"(?![\d.])", "该数值", a)
-    return a
-
-
-def _augment_sql_facts_answer(goal, answer, steps):
-    """复合问题（多个问句/多指标）：把小型 SQL 聚合观察里未在答案出现的数值补进兜底回答。"""
-    g = str(goal or "")
-    a = str(answer or "")
-    if not a:
-        return a
-    qmarks = len(re.findall(r"[？?]", g))
-    if qmarks < 2 and not (re.search(r"多少|几", g) and re.search(r"库存|够|天|销量|卖", g)):
-        return a
-    labels = {
-        "name": "名称", "material": "商品", "model": "规格", "qty": "数量",
-        "net_qty": "净数量", "out_qty": "销量", "sold": "销量",
-        "amt": "金额", "amount": "金额", "net_amt": "净额", "net_sell": "净销售额",
-        "net_purchase": "净采购额", "number": "单号", "party": "往来单位",
-        "d": "日期", "date": "日期", "oper_time": "日期", "cnt": "单数",
-    }
-    norm_a = a.replace(",", "")
-    extras = []
-    for st in steps or []:
-        obs = st.get("observation") if isinstance(st, dict) else None
-        if not isinstance(obs, dict):
-            continue
-        rows = obs.get("rows")
-        if not isinstance(rows, list) or not rows or len(rows) > 3:
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            parts, hit_num = [], False
-            for k, v in row.items():
-                if v in (None, ""):
-                    continue
-                kl = str(k).lower()
-                sv = str(v)
-                if re.match(r"^-?\d+(?:\.\d+)?$", sv.replace(",", "")):
-                    try:
-                        fv = float(sv.replace(",", ""))
-                    except ValueError:
-                        fv = None
-                    if fv is not None:
-                        if ("%.2f" % fv) in norm_a or ("%g" % fv) in norm_a:
-                            hit_num = True
-                        else:
-                            parts.append("%s %s" % (labels.get(kl, k), sv))
-                elif len(str(v)) <= 30:
-                    parts.append("%s %s" % (labels.get(kl, k), v))
-            if parts and not hit_num:
-                line = "；".join(parts)
-                if line not in a:
-                    extras.append(line)
-        if extras:
-            break
-    if not extras:
-        return a
-    return a.rstrip() + "；补充查询：" + "；".join(extras[:2]) + "。"
+        return "", 0
 
 
 def _finish(goal, final, steps, tokens, started, observations, notes, prof,
             forced=False, terminal=False, llm_calls=0, context_numbers=None,
-            context_ledger=None, explicit_facts=None):
+            context_ledger=None, explicit_facts=None, allow_repair=False):
     """汇总结果并附加结构化来源证明 evidence。
 
     v9：无论是否存在工具观察，最终回答都经统一 claim 网关（FactLedger）逐数字校验；
-    未接地时使用已过同一 Ledger 校验的确定性兜底，候选也不接地则换成固定安全句。
-    `grounded` 始终反映模型原回答的接地判定。
+    未接地时（allow_repair 且有工具观察与具体未接地数字）最多做 1 次轻量局部自修，
+    并重新过同一 FactLedger 校验；仍未通过则使用确定性兜底或固定安全句。
+    `grounded` 始终反映模型原回答/自修回答的接地判定。
     """
-    final = _strip_unverified_memory_numbers(goal, final, steps)
-    final = _augment_comparison_answer(goal, final, steps)
-    final = _augment_net_amount_answer(goal, final, steps)
     g_pool = _grounding_pool(observations, steps)
     if context_ledger is None:
         context_ledger = build_context_ledger(
@@ -2156,15 +1998,34 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
     grounded = bool(vinfo.get("grounded"))
     answer = safe_answer
     grounding_fallback = bool(vinfo.get("grounding_fallback"))
-    if grounding_fallback:
-        # 接地回退答案同样补齐对比周期两侧/净额口径的观察值，避免安全兜底丢事实
-        _enriched = _strip_unverified_memory_numbers(goal, answer, steps)
-        _enriched = _augment_comparison_answer(goal, _enriched, steps)
-        _enriched = _augment_net_amount_answer(goal, _enriched, steps)
-        _enriched = _augment_sql_facts_answer(goal, _enriched, steps)
-        if _enriched != answer:
-            answer = _enriched
     ungrounded_numbers = list(vinfo.get("ungrounded_numbers") or [])
+    grounding_repaired = False
+    if (allow_repair and not forced and grounding_fallback
+            and ungrounded_numbers and str(final or "").strip()):
+        repaired, extra_calls = _attempt_grounding_repair(
+            goal, final, ungrounded_numbers, steps, prof, tokens,
+        )
+        llm_calls = int(llm_calls or 0) + int(extra_calls or 0)
+        if repaired:
+            rep_safe, rep_info = verify_answer(
+                repaired,
+                goal=str(goal or ""),
+                steps=steps,
+                observations=g_pool,
+                context_ledger=context_ledger,
+                explicit_facts=explicit_facts,
+                context_numbers=context_numbers,
+                trusted_text=False,
+                fallback_answer_fn=_fallback_answer,
+                fallback_notes=notes,
+                fallback_steps=steps,
+            )
+            if bool(rep_info.get("grounded")):
+                answer = rep_safe
+                grounded = True
+                grounding_fallback = False
+                ungrounded_numbers = []
+                grounding_repaired = True
     return {
         "ok": True,
         "answer": answer,
@@ -2183,6 +2044,7 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
             "terminal": terminal,
             "grounding_fallback": grounding_fallback,
             "fallback": grounding_fallback,
+            "grounding_repaired": grounding_repaired,
             "trusted_fallback": bool(grounding_fallback and answer == SAFE_UNGROUNDED_ANSWER),
             "ungrounded_numbers": ungrounded_numbers,
         },
@@ -2393,6 +2255,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     def _finish_run(*a, **kw):
         """统一收尾：补齐 protocol / 空响应自愈 / ttfb / prompt 估算 / 去重计数 / 截断 / 熔断。"""
         _sync_state()
+        kw.setdefault("allow_repair", True)
         res = _finish(*a, **kw)
         res["meta"]["protocol"] = "native_tools"
         res["meta"]["empty_retries"] = empty_retries

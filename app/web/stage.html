@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Talk2Stock · ERP Omni Agent 智能经营中枢</title>
+  <title>Talk2Stock v9 · 确定性智能经营中枢</title>
   <!-- Tailwind 运行时本地化：断网/内网演示不再整页崩掉（原来依赖 CDN） -->
   <script src="/vendor/tailwindcss.js"></script>
-  <!-- v8 全站共享动效层：首屏错峰入场 / 中枢 flare / 聚焦卡 reveal 全走这里 -->
+  <!-- 全站共享动效层：首屏错峰入场 / 中枢 flare / 聚焦卡 reveal 全走这里 -->
   <script src="/motion.js" defer></script>
   <style>
     :root {
@@ -183,13 +183,15 @@
     }
 
     .constellation-layer.is-softened {
-      opacity: 0.66;
-      transform: translate3d(0, 0, 0) scale(0.988);
+      opacity: 0.42;
+      filter: blur(2px);
+      transform: translate3d(0, 0, 0) scale(0.985);
     }
 
     .constellation-layer.is-receded {
-      /* 聚焦时星盘不熄灭：光点继续在背景里流动（0.11 会把整个舞台褪成空白） */
-      opacity: 0.3;
+      /* 聚焦推演时柔和退后并虚化，避免与前景宣纸实底卡片文字重叠穿帮 */
+      opacity: 0.1;
+      filter: blur(6px);
       transform: translate3d(0, 0, 0) scale(0.945);
       pointer-events: none;
     }
@@ -197,6 +199,8 @@
     /* Floating Sculptural Agent Pavilion */
     .agent-pavilion {
       position: relative;
+      min-width: 0;
+      box-sizing: border-box;
       background: linear-gradient(160deg, rgba(255, 254, 250, 0.94) 0%, rgba(251, 247, 238, 0.88) 100%);
       backdrop-filter: blur(10px);
       border: 1px solid rgba(196, 155, 59, 0.25);
@@ -220,8 +224,13 @@
     }
 
     .agent-pavilion.is-faded {
-      opacity: 0.12;
-      transform: translate3d(0, 0, 0) scale(0.93);
+      opacity: 0.18 !important;
+      filter: saturate(0.28) !important;
+      transform: translate3d(0, 0, 0) scale(0.95) !important;
+      transition:
+        opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+        filter 0.36s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .agent-pavilion.is-awakened {
@@ -280,38 +289,93 @@
 
     .prompt-ribbon.is-hidden {
       opacity: 0;
-      transform: translate3d(-50%, -18px, 0) scale(0.96);
+      transform: translate3d(0, -18px, 0) scale(0.96);
       pointer-events: none;
     }
 
     .prompt-ribbon.is-visible {
       opacity: 1;
-      transform: translate3d(-50%, 0, 0) scale(1);
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+
+    @keyframes macGenieInhale {
+      0% {
+        opacity: 1;
+        filter: blur(0px);
+        clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
+        transform: translate3d(0px, 0px, 0) scale(1, 1);
+      }
+      32% {
+        opacity: 1;
+        filter: blur(0px);
+        clip-path: polygon(4% 0%, 96% 0%, 74% 100%, 26% 100%);
+        transform: translate3d(calc(var(--suck-dx, 0px) * 0.22), calc(var(--suck-dy, 200px) * 0.26), 0) scale(0.84, 0.86);
+      }
+      68% {
+        opacity: 0.94;
+        filter: blur(0.6px);
+        clip-path: polygon(16% 0%, 84% 0%, 58% 100%, 42% 100%);
+        transform: translate3d(calc(var(--suck-dx, 0px) * 0.72), calc(var(--suck-dy, 200px) * 0.74), 0) scale(0.36, 0.46);
+      }
+      100% {
+        opacity: 0;
+        filter: blur(2px);
+        clip-path: polygon(40% 0%, 60% 0%, 52% 100%, 48% 100%);
+        transform: translate3d(var(--suck-dx, 0px), var(--suck-dy, 200px), 0) scale(0.06, 0.08);
+      }
     }
 
     .prompt-ribbon.is-condensing {
-      opacity: 0;
-      transform: translate3d(-50%, 14px, 0) scale(0.86);
+      transform-origin: 50% 50%;
+      animation: macGenieInhale 0.65s cubic-bezier(0.5, 0.04, 0.2, 1) forwards;
+      transition: none !important;
       pointer-events: none;
+    }
+
+    @keyframes coreSuctionImpact {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(196, 155, 59, 0.65); }
+      40% { transform: scale(1.07); box-shadow: 0 0 0 18px rgba(196, 155, 59, 0.14); }
+      72% { transform: scale(0.985); box-shadow: 0 0 0 26px rgba(196, 155, 59, 0); }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(196, 155, 59, 0); }
+    }
+    #routerCoreNode.is-receiving {
+      animation: coreSuctionImpact 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .prompt-ribbon.is-condensing,
+      #routerCoreNode.is-receiving,
+      .agent-pavilion.is-faded {
+        animation: none !important;
+        transition-duration: 0.12s !important;
+        filter: none !important;
+      }
     }
 
     /* Centered Cinema Spotlight Overlay (60fps Spring) */
     .spotlight-layer {
       transition:
-        opacity 0.48s var(--ease-spring),
-        transform 0.56s var(--ease-spring);
+        opacity 0.42s var(--ease-spring),
+        transform 0.5s var(--ease-spring),
+        background-color 0.36s ease;
       will-change: transform, opacity;
+      z-index: 35;
     }
 
     .spotlight-layer.is-hidden {
       opacity: 0;
       transform: translate3d(0, 14px, 0) scale(0.95);
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
       pointer-events: none;
     }
 
     .spotlight-layer.is-visible {
       opacity: 1;
       transform: translate3d(0, 0, 0) scale(1);
+      background: rgba(244, 240, 230, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       pointer-events: auto;
     }
 
@@ -320,10 +384,11 @@
       overflow-y: auto;
       overscroll-behavior: contain;
       justify-content: flex-start !important;
+      padding-top: 20px;
     }
-    #spotlightLayer > #spotlightTrailBar { margin-top: auto; flex: 0 0 auto; }
-    #spotlightLayer > #spotlightHost { margin-bottom: auto; flex: 0 0 auto; }
-    #spotThoughtsHost, #spotToolsHost { max-height: 44vh; overflow-y: auto; padding-right: 2px; }
+    #spotlightLayer > #spotlightTrailBar { margin-top: auto; flex: 0 0 auto; position: relative; z-index: 42; }
+    #spotlightLayer > #spotlightHost { margin-bottom: auto; flex: 0 0 auto; position: relative; z-index: 41; }
+    #spotThoughtsHost, #spotToolsHost { max-height: 44vh; overflow-y: auto; padding: 6px 4px 10px 2px; }
     @media (min-width: 1024px) {
       html, body { height: 100%; }
       body { height: 100vh; overflow: hidden; }
@@ -670,7 +735,7 @@
       border: 1px solid rgba(196, 155, 59, 0.22);
     }
 
-    /* === v8 头部布局与移动端抽屉（390px 全功能可达） === */
+    /* === 头部布局与移动端抽屉（390px 全功能可达） === */
     header h1 { white-space: nowrap; }
     .stage-menu-btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -751,8 +816,8 @@
         <div id="brandSealSlot" class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-[#fffdf8] border border-[#c49b3b]/45 shadow-sm"></div>
         <div class="flex items-baseline gap-2 shrink-0">
           <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] whitespace-nowrap">Talk2Stock</h1>
-          <span id="stageToolBadge" class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v9 · 确定性内核</span>
-          <span id="liveStatusPill" class="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-[#156b4f]">
+          <span id="stageToolBadge" class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v9 · 确定性中枢</span>
+          <span id="liveStatusPill" class="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-[#156b4f] whitespace-nowrap shrink-0">
             <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>
             <span id="liveStatusText">正在连接 ERP 引擎…</span>
           </span>
@@ -925,13 +990,13 @@
               </div>
               <div class="text-left">
                 <div class="flex items-center gap-2">
-                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">v8 领域智能中枢</span>
+                  <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">Talk2Stock v9 · 确定性中枢</span>
                   <span id="routerStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#156246] border border-[#1b7a58]/20">
-                    领域工具
+                    门面工具
                   </span>
                 </div>
                 <p id="routerSubText" class="text-[11px] text-[#4f584b] mt-0.5">
-                  领域工具 · 业务记忆与 SOP · 权限过滤 · 人工确认
+                  门面工具 · 业务记忆与 SOP · 权限过滤 · 人工确认
                 </p>
               </div>
             </div>
@@ -942,8 +1007,8 @@
         </div>
 
         <!-- Layer 2: FLOATING CALLIGRAPHY TYPEWRITER RIBBON -->
-        <div id="promptRibbon" class="prompt-ribbon is-hidden absolute top-6 left-1/2 z-40 w-[90%] max-w-[660px]">
-          <div class="rounded-[24px] bg-[#fffdf8]/96 backdrop-blur-xl border border-[#c49b3b]/65 shadow-[0_28px_64px_-18px_rgba(12,29,23,0.3)] px-6 py-4">
+        <div id="promptRibbon" class="prompt-ribbon is-hidden absolute top-5 left-0 right-0 mx-auto z-50 w-[92%] max-w-[600px]">
+          <div class="rounded-[24px] bg-[#fdfaf3] border-2 border-[#c49b3b]/70 shadow-[0_0_0_4px_rgba(196,155,59,0.12),0_28px_68px_-16px_rgba(12,29,23,0.36)] px-6 py-4.5 min-h-[82px]">
             <div class="flex items-center justify-between mb-2">
               <span class="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider text-[#7a5a14]">
                 <span class="w-1.5 h-1.5 rounded-full bg-[#c49b3b] animate-pulse"></span>
@@ -1222,7 +1287,7 @@
           tagTone: 'gold',
           title: '客户欠款核查与收款起草',
           prompt: '查一下永辉超市现在还欠我们多少钱，顺便帮我起草一张 100 元支付宝收款单',
-          modeLabel: 'Mode C · 销售 + 财务协同',
+          modeLabel: 'v9 确定性中枢 · 销售 + 财务协同',
           activatedDomains: ['sales', 'finance'],
           activatedTools: ['so_query', 'ar_ap_debt', 'account_balance', 'receipt_draft'],
           activeToolCount: 10,
@@ -1268,7 +1333,7 @@
           tagTone: 'blue',
           title: '送货单拍照识别与核价入库',
           prompt: '帮我把这张玖龙纸业的送货单识别成采购入库草稿，并核对历史单价',
-          modeLabel: 'Mode B · 视觉取证 + 采购录单',
+          modeLabel: 'v9 确定性中枢 · 视觉取证 + 采购录单',
           activatedDomains: ['purchase', 'inventory'],
           activatedTools: ['vision_ocr', 'price_evidence', 'po_draft', 'stock_query'],
           activeToolCount: 9,
@@ -1570,7 +1635,9 @@
           draft_finance_update: '财务改单', draft_master: '主数据新建',
           draft_master_update: '主数据维护', draft_workflow: '单据流转',
           draft_void: '单据作废', memory: '长期记忆', session_search: '历史会话',
-          ask_user: '向你确认细节', cancel_draft: '取消待确认草稿'
+          ask_user: '向你确认细节', cancel_draft: '取消待确认草稿',
+          bill_detail: '单据详情', draft_bill_update: '起草改单', draft_bill_audit: '起草审核',
+          master_search: '档案检索', draft_stocktake: '起草盘点单'
         };
         if (V8[name]) return V8[name];
         if (map[name]) return map[name];
@@ -1604,14 +1671,14 @@
         const erpDot = document.getElementById('erpConnDot');
         const erpLbl = document.getElementById('erpConnLabel');
         if (online) {
-          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#156246]';
-          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse';
-          if (label) label.textContent = text || 'ERP 在线 · 双屏实时同步';
+          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#156246] whitespace-nowrap shrink-0';
+          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse shrink-0';
+          if (label) label.textContent = text || 'ERP 在线 · 双屏同步';
           if (erpDot) erpDot.className = 'w-2 h-2 rounded-full bg-[#1b7a58] shrink-0';
           if (erpLbl) { erpLbl.textContent = '实时连接'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#e3f2eb] text-[#156246] font-medium shrink-0'; }
         } else {
-          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#7a5a14]';
-          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#c49b3b]';
+          if (pill) pill.className = 'hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#7a5a14] whitespace-nowrap shrink-0';
+          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-[#c49b3b] shrink-0';
           if (label) label.textContent = text || '离线演示模式';
           if (erpDot) erpDot.className = 'w-2 h-2 rounded-full bg-[#c49b3b] shrink-0';
           if (erpLbl) { erpLbl.textContent = '离线演示'; erpLbl.className = 'text-[10px] px-1.5 py-0.5 rounded-full bg-[#f8f0dc] text-[#7a5a14] font-medium shrink-0'; }
@@ -1658,10 +1725,51 @@
         if (!entries.length) {
           return '<span class="io-kv"><span class="io-kv-k">params</span><span class="io-kv-v">默认参数</span></span>';
         }
-        return entries.slice(0, 6).map(([k, v]) => {
-          let vs = typeof v === 'object' ? JSON.stringify(v) : String(v);
-          if (vs.length > 44) vs = vs.slice(0, 44) + '…';
-          return `<span class="io-kv"><span class="io-kv-k">${escHtml(k)}</span><span class="io-kv-v">${escHtml(vs)}</span></span>`;
+        const ARG_KEY_ZH = {
+          action: '操作', kind: '类型', biz: '单据', material: '商品', name: '商品',
+          keyword: '关键词', query: '查询', q: '查询', depot: '仓库', to_depot: '调入仓',
+          party: '往来单位', supplier: '供应商', customer: '客户', qty: '数量',
+          price: '单价', amount: '金额', total: '合计', days: '近天数', limit: '条数',
+          start: '开始', end: '结束', month: '月份', date: '日期', oper_time: '日期',
+          pay_amount: '实付', items: '明细', bills: '多单', sql: 'SQL',
+          remark: '备注', number: '单号', bill_no: '单号', status: '状态', domain: '业务域',
+          category: '类别', rule: '规则', question: '确认项', options: '选项', slot_index: '槽位'
+        };
+        const ARG_VAL_ZH = {
+          stock: '查库存', low_stock: '安全库存预警', warning: '库存预警', stock_value: '库存货值',
+          trace: '出入库流水', allocation: '调拨记录', assemble: '组装单', disassemble: '拆卸单',
+          today: '今日经营', month: '本月经营', bills: '单据查询', query: '明细查询',
+          detail: '单据详情', recent: '近期单据', purchase_orders: '采购订单', sales_orders: '销售订单',
+          debts: '往来欠款', balance: '账户余额', unpaid: '未结清单据', statement: '往来对账',
+          profit: '毛利核算', inout: '进销存汇总', rank: '往来排行', export: '导出报表',
+          create: '新建草稿', update: '修改草稿', audit: '审核单据', void: '作废单据',
+          order: '单据起草', batch: '批量起草', transfer: '调拨单', stocktake: '盘点单',
+          sale_out: '销售出库', sale_order: '销售订单', sale_return: '销售退货',
+          purchase_in: '采购入库', purchase_order: '采购订单', purchase_apply: '请购单',
+          purchase_return: '采购退货', retail_out: '零售出库', retail_back: '零售退货',
+          other_in: '其他入库', other_out: '其他出库', allocation_out: '调拨出库',
+          list: '查看列表', save: '保存', search: '检索', count: '统计'
+        };
+        return entries.slice(0, 5).map(([k, v]) => {
+          const kLabel = ARG_KEY_ZH[k] || k;
+          let vs = '';
+          if (Array.isArray(v)) {
+            if (v.length && v[0] && typeof v[0] === 'object' && (v[0].name || v[0].material || v[0].title)) {
+              const first = v[0];
+              const nm = String(first.name || first.material || first.title).slice(0, 18);
+              const q = first.qty != null ? ` ×${first.qty}${first.unit || ''}` : '';
+              vs = v.length === 1 ? `${nm}${q}` : `${nm}${q} 等 ${v.length} 项`;
+            } else {
+              vs = `共 ${v.length} 项`;
+            }
+          } else if (v && typeof v === 'object') {
+            vs = v.name || v.label || v.title || '已填写参数';
+          } else {
+            vs = String(v);
+            if (typeof v === 'string' && ARG_VAL_ZH[v.toLowerCase()]) vs = ARG_VAL_ZH[v.toLowerCase()];
+          }
+          if (vs.length > 32) vs = vs.slice(0, 32) + '…';
+          return `<span class="io-kv"><span class="io-kv-k">${escHtml(kLabel)}</span><span class="io-kv-v">${escHtml(vs)}</span></span>`;
         }).join('');
       }
 
@@ -1709,21 +1817,33 @@
             d.allToolIds = list.map((x) => x.id);
           });
 
+          let totalFacadeAll = null;
+          try {
+            const stResp = await fetch('/api/v2/omni/status', { headers: apiHeaders() });
+            if (stResp.ok) {
+              const stData = await stResp.json();
+              totalFacadeAll = Number(stData.facade_tool_count) || null;
+            }
+          } catch (_) {}
+
           state.totalToolsCount = Number(data.facade_count) || (fTools.length || regTools.length);
           const totalTools = state.totalToolsCount;
+          const countLabel = (totalFacadeAll && totalTools < totalFacadeAll)
+            ? `可用 ${totalTools}/${totalFacadeAll} 门面`
+            : `${totalTools} 门面工具`;
           if (fTools.length) {
             const domainCards = Object.keys(buckets).filter((k) => buckets[k].length);
             renderConstellation(domainCards, source.map((t) => t.name), false);
           }
           const badgeEl = document.getElementById('stageToolBadge');
-          if (badgeEl) badgeEl.textContent = `v9 · ${totalTools} 领域门面工具`;
+          if (badgeEl) badgeEl.textContent = `v9 · ${countLabel}`;
           if (!state.isRunning && state.currentPhase === 0) {
             const rsb = document.getElementById('routerStatusBadge');
-            if (rsb) rsb.textContent = `${totalTools} 领域门面工具`;
+            if (rsb) rsb.textContent = countLabel;
             const mt = document.getElementById('metricTools');
-            if (mt) mt.textContent = `${totalTools} 领域门面工具`;
+            if (mt) mt.textContent = countLabel;
           }
-          setConnStatus(true, `智能体在线 · ${totalTools} 领域门面工具静态常驻`);
+          setConnStatus(true, '智能体在线 · ERP 已连接');
         } catch (e) {
           console.error('hydrateRealTools failed', e);
           setConnStatus(false, '舞台水合异常：' + (e && e.message ? e.message : '未知错误'));
@@ -2023,10 +2143,10 @@
             if (s === 0) fxCtx.moveTo(pt.x, pt.y);
             else fxCtx.lineTo(pt.x, pt.y);
           }
-          fxCtx.strokeStyle = b.color.replace('ALPHA', (0.9 * fade).toFixed(3));
-          fxCtx.lineWidth = 4.4;
+          fxCtx.strokeStyle = b.color.replace('ALPHA', (0.98 * fade).toFixed(3));
+          fxCtx.lineWidth = 6.0;
           fxCtx.shadowColor = b.glow;
-          fxCtx.shadowBlur = 22;
+          fxCtx.shadowBlur = 30;
           fxCtx.lineCap = 'round';
           fxCtx.stroke();
 
@@ -2343,7 +2463,7 @@
         const chips = dom.tools.map((t) => {
           const lit = litToolIds.includes(t.id) || litToolIds.includes(t.label);
           return `
-            <span class="tool-chip ${lit ? 'is-lit' : ''}" title="${escHtml(t.id)}">
+            <span class="tool-chip ${lit ? 'is-lit' : ''}" title="${escHtml(t.label)}">
               <span style="color:${lit ? '#7a5a14' : dom.accent}">${TOOL_ICONS[t.icon] || TOOL_ICONS.cube}</span>
               <span>${escHtml(t.label)}</span>
             </span>
@@ -2372,13 +2492,54 @@
         `;
       }
 
+      function getVisibleDomainCard(domId) {
+        var direct = document.getElementById(`domainCard_${domId}`);
+        if (direct) return direct;
+        if (domId === 'purchase' || domId === 'sales') {
+          var draftCard = document.getElementById('domainCard_approval') || document.getElementById('domainCard_inventory');
+          if (draftCard) return draftCard;
+        }
+        return document.getElementById('domainCard_inventory') || document.querySelector('.agent-pavilion');
+      }
+      function resolveVisibleDomainIds(ids) {
+        const list = Array.isArray(ids) ? ids : [];
+        const hasVisible = (id) => !!document.getElementById(`domainCard_${id}`);
+        return [...new Set(list.map((id) => {
+          if (hasVisible(id)) return id;
+          if ((id === 'purchase' || id === 'sales') && hasVisible('approval')) return 'approval';
+          return hasVisible('inventory') ? 'inventory' : id;
+        }))];
+      }
       function renderConstellation(awakenedIds = [], litToolIds = [], isAlert = false) {
-        state.awakenedDomains = awakenedIds;
+        const hasAnyTools = DOMAINS.some((d) => d.toolCount > 0);
+        const topList = DOMAINS.filter((d) => d.row === 'top' && (!hasAnyTools || d.toolCount > 0));
+        const bottomList = DOMAINS.filter((d) => d.row === 'bottom' && (!hasAnyTools || d.toolCount > 0));
+        const topGrid = document.getElementById('topArcGrid');
+        const bottomGrid = document.getElementById('bottomArcGrid');
+        topGrid.className = 'items-stretch';
+        bottomGrid.className = 'items-stretch';
+        topGrid.style.display = 'grid';
+        topGrid.style.gridTemplateColumns = `repeat(${Math.max(1, topList.length)}, minmax(0, 1fr))`;
+        topGrid.style.gap = topList.length <= 2 ? '24px' : '14px';
+        topGrid.style.width = '100%';
+        topGrid.style.maxWidth = topList.length <= 2 ? '780px' : '';
+        topGrid.style.margin = topList.length <= 2 ? '0 auto' : '';
+        bottomGrid.style.display = 'grid';
+        bottomGrid.style.gridTemplateColumns = `repeat(${Math.max(1, bottomList.length)}, minmax(0, 1fr))`;
+        bottomGrid.style.gap = bottomList.length <= 2 ? '24px' : '14px';
+        bottomGrid.style.width = '100%';
+        bottomGrid.style.maxWidth = bottomList.length <= 2 ? '780px' : '';
+        bottomGrid.style.margin = bottomList.length <= 2 ? '0 auto' : '';
+        const visibleIds = new Set(topList.concat(bottomList).map((d) => d.id));
+        const mappedAwakened = [...new Set((awakenedIds || []).map((id) => {
+          if (visibleIds.has(id)) return id;
+          if ((id === 'purchase' || id === 'sales') && visibleIds.has('approval')) return 'approval';
+          return visibleIds.has('inventory') ? 'inventory' : id;
+        }))];
+        state.awakenedDomains = mappedAwakened;
         state.isAlertState = isAlert;
-        document.getElementById('topArcGrid').innerHTML = DOMAINS.filter((d) => d.row === 'top')
-          .map((d) => renderPavilionCard(d, awakenedIds, litToolIds, isAlert)).join('');
-        document.getElementById('bottomArcGrid').innerHTML = DOMAINS.filter((d) => d.row === 'bottom')
-          .map((d) => renderPavilionCard(d, awakenedIds, litToolIds, isAlert)).join('');
+        topGrid.innerHTML = topList.map((d) => renderPavilionCard(d, mappedAwakened, litToolIds, isAlert)).join('');
+        bottomGrid.innerHTML = bottomList.map((d) => renderPavilionCard(d, mappedAwakened, litToolIds, isAlert)).join('');
       }
 
       function setTrailChips(items) {
@@ -2414,7 +2575,7 @@
         const ctxHtml = buildCtxPillsHtml(ag);
         const modeTag = ag.badgeText || (ag.isSingleCore ? 'v9 确定性中枢' : '领域隔离执行');
         document.getElementById('spotlightHost').innerHTML = `
-          <div class="anim-breath-gold rounded-[28px] bg-[#fffdf8]/97 backdrop-blur-xl border border-[#c49b3b]/65 p-5 lg:p-6">
+          <div class="anim-breath-gold rounded-[28px] bg-[#fdfaf3] border border-[#c49b3b]/65 shadow-[0_28px_70px_-20px_rgba(12,29,23,0.34)] p-5 lg:p-6">
             <div class="pb-3.5 border-b border-[#c49b3b]/15">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex items-center gap-3.5">
@@ -2424,7 +2585,7 @@
                   </div>
                   <div>
                     <div class="flex items-center gap-2">
-                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]">${escHtml(ag.wave || 'v8 领域执行')}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]">${escHtml(ag.wave || 'v9 领域执行')}</span>
                       <span id="spotAgentLiveBadge" class="text-[11px] text-[#156246] inline-flex items-center gap-1 font-medium">
                         <span class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>执行中
                       </span>
@@ -2443,7 +2604,7 @@
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-4">
               <div class="lg:col-span-5 space-y-2.5">
                 <div class="text-[11px] font-semibold tracking-wider text-[#566052]">推理与上下文注入</div>
-                <div id="spotThoughtsHost" class="space-y-2 max-h-[320px] overflow-y-auto pr-1">
+                <div id="spotThoughtsHost" class="space-y-2 max-h-[320px] overflow-y-auto pt-1.5 pb-2 pr-1.5">
                   ${(ag.thoughts || []).map((th, idx) => `
                     <div id="spotThought_${idx}" class="thought-row flex items-start gap-2.5 p-3 rounded-2xl bg-[#faf7ef] border border-[#c49b3b]/15">
                       <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#c49b3b] shrink-0"></span>
@@ -2455,7 +2616,7 @@
 
               <div class="lg:col-span-7 space-y-2.5">
                 <div class="text-[11px] font-semibold tracking-wider text-[#566052]">工具输入 / 输出流水线</div>
-                <div id="spotToolsHost" class="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
+                <div id="spotToolsHost" class="space-y-2.5 max-h-[320px] overflow-y-auto pt-1.5 pb-2 pr-1.5">
                   ${(ag.tools || []).map((tl, idx) => {
                     const domMeta = DOMAIN_META_MAP[inferDomainFromTool(tl.id || tl.name)];
                     return `
@@ -2617,9 +2778,9 @@
       function setTelemetry(latency, stepsVal, toolsText, sec = '0', realTokens = null) {
         _tweenMetric(document.getElementById('metricLatency'), 'latency', latency || 0, (v) => `${v} ms`);
         document.getElementById('metricTokens').textContent = String(stepsVal ?? 0);
-        let shownTools = toolsText || ((state.totalToolsCount || 18) + ' 领域工具');
+        let shownTools = toolsText || ((state.totalToolsCount || 18) + ' 门面工具');
         const mt = String(shownTools).match(/^(\d+)\s*\/\s*\d+(\s*.*)?$/);
-        if (mt) shownTools = mt[1] + ' 领域工具';
+        if (mt) shownTools = mt[1] + ' 门面工具';
         document.getElementById('metricTools').textContent = shownTools;
         document.getElementById('metricSecurity').textContent = sec;
         const rt = document.getElementById('metricRealTokens');
@@ -2655,7 +2816,7 @@
         spotlight.classList.remove('is-visible');
         spotlight.classList.add('is-hidden');
 
-        document.getElementById('routerStatusBadge').textContent = (state.totalToolsCount || 18) + ' 领域工具';
+        document.getElementById('routerStatusBadge').textContent = (state.totalToolsCount || 18) + ' 门面工具';
         document.getElementById('routerStatusBadge').className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#156246] border border-[#1b7a58]/20';
         document.getElementById('routerSubText').textContent = '语义路由 · 领域协同 · 安全校验';
 
@@ -2792,7 +2953,7 @@
                 isSingleCore: isScSpan,
                 wave: isScSpan ? 'v9 领域直达' : (sp.wave != null ? `Wave ${sp.wave + 1}` : (spans.length > 1 ? `步骤 ${idx + 1}` : '单域直达')),
                 role: isScSpan ? 'v9 确定性中枢' : domMeta.name,
-                en: isScSpan ? 'Single-Core · 领域门面静态常驻' : domMeta.en,
+                en: isScSpan ? 'v9 确定性中枢 · 领域门面静态常驻' : domMeta.en,
                 seal: isScSpan ? SEALS.router : domMeta.seal,
                 matchedSkill: sp.matched_skill || meta.matched_skill || null,
                 matchedMemories: sp.matched_memories || meta.matched_memories || [],
@@ -2916,7 +3077,7 @@
         try {
           /* --- ACT 1: SLOW TYPEWRITER --- */
           setPhase(1);
-          setTelemetry(0, 0, '领域门面工具');
+          setTelemetry(0, 0, '准备中');
           constellation.classList.add('is-softened');
 
           const attachBox = document.getElementById('ribbonAttachmentBox');
@@ -2953,26 +3114,37 @@
           document.getElementById('ribbonBadge').textContent = '已接收';
           await waitMs(860, runId);
 
-          /* --- ACT 2: CONDENSE TO RADIANT ORB -> INJECT INTO CORE --- */
+          /* --- ACT 2: macOS GENIE SUCTION -> INJECT INTO CORE --- */
           setPhase(2);
-          setTelemetry(95, 1, '领域门面 → 筛选');
+          setTelemetry(95, 1, '门面筛选');
           twCursor.style.display = 'none';
 
           const textWrap = document.getElementById('ribbonTextWrap');
-          const textCenter = getRelCenter(textWrap);
           const hubEl = document.getElementById('routerCoreNode');
           const hubCenter = getRelCenter(hubEl);
+          const ribRect = ribbon.getBoundingClientRect();
+          const hubRect = hubEl.getBoundingClientRect();
+          const suckDx = Math.round((hubRect.left + hubRect.width / 2) - (ribRect.left + ribRect.width / 2));
+          const suckDy = Math.round((hubRect.top + hubRect.height / 2) - (ribRect.top + ribRect.height / 2));
+          ribbon.style.setProperty('--suck-dx', suckDx + 'px');
+          ribbon.style.setProperty('--suck-dy', suckDy + 'px');
 
-          playChord([440, 554.37, 659.25], 0.1);
-          const condensePt = { x: textCenter.x, y: textCenter.y + 10 };
-          spawnCondensation(textWrap, condensePt, 1.05 / state.speed);
+          playChord([440, 554.37, 659.25], 0.09);
+          spawnCondensation(textWrap, hubCenter, 0.56 / state.speed);
           ribbon.classList.remove('is-visible');
+          void ribbon.offsetWidth;
           ribbon.classList.add('is-condensing');
           constellation.classList.remove('is-softened');
-          await waitMs(1050, runId);
+          await waitMs(650, runId);
+          ribbon.classList.remove('is-condensing');
+          ribbon.classList.add('is-hidden');
 
-          playTone(659.25, 0.95, 0.042, 'triangle');
-          spawnLightOrb(condensePt, hubCenter, 1.15 / state.speed);
+          hubEl.classList.remove('is-receiving');
+          void hubEl.offsetWidth;
+          hubEl.classList.add('is-receiving');
+          spawnShockwaves(hubCenter, sc.isL4Block);
+          playTone(659.25, 0.72, 0.04, 'triangle');
+          await waitMs(320, runId);
           await waitMs(1120, runId);
 
           playChord(sc.isL4Block ? [311.13, 261.63] : [523.25, 659.25, 783.99], 0.075);
@@ -2998,7 +3170,7 @@
           );
 
           sc.activatedDomains.forEach((domId) => {
-            const card = document.getElementById(`domainCard_${domId}`);
+            const card = getVisibleDomainCard(domId);
             if (card) spawnBeam(hubCenter, getRelCenter(card), 1.05 / state.speed, sc.isL4Block);
           });
           await waitMs(740, runId);
@@ -3090,7 +3262,14 @@
 
           /* --- ACT 6: GATE v2 DELIVERY --- */
           setPhase(6);
-          setTelemetry(sc.latencyMs, sc.tokenEst, sc.isL4Block ? `0 / ${state.totalToolsCount}` : `${sc.activeToolCount} / ${state.totalToolsCount}`, '0');
+          const realStepCount = (sc.agents || []).reduce((n, ag) => n + ((ag.tools && ag.tools.length) || 0), 0);
+          setTelemetry(
+            sc.latencyMs,
+            realStepCount,
+            sc.isL4Block ? `0 / ${state.totalToolsCount}` : `${sc.activeToolCount} / ${state.totalToolsCount}`,
+            '0',
+            sc.isL4Block ? 0 : (sc.tokenEst || null)
+          );
           setTrailChips([...trailBase, { text: sc.isL4Block ? '0ms 拦截' : '校验完成', tone: sc.isL4Block ? 'rust' : 'jade' }]);
 
           spotlight.classList.remove('is-visible');
@@ -3180,7 +3359,7 @@
         lr.queue = lr.queue.then(async () => {
           if (lr.runId !== state.runId) return;
           setPhase(1);
-          setTelemetry(0, 0, '领域门面工具');
+          setTelemetry(0, 0, '准备中');
           constellation.classList.add('is-softened');
 
           const attachBox = document.getElementById('ribbonAttachmentBox');
@@ -3205,39 +3384,46 @@
           await waitMs(280, runId);
 
           const chars = Array.from(lr.prompt);
-          const delay = chars.length > 44 ? 28 : 48;
+          const delay = Math.max(10, Math.floor(380 / Math.max(1, chars.length)));
           for (let i = 0; i < chars.length; i++) {
             twText.textContent += chars[i];
-            if (i % 6 === 0) playTone(520 + (i % 7) * 32, 0.07, 0.012, 'sine');
+            if (i % 7 === 0) playTone(520 + (i % 7) * 32, 0.06, 0.01, 'sine');
             await waitMs(delay, runId);
           }
 
-          document.getElementById('ribbonBadge').textContent = '注入中枢';
-          await waitMs(420, runId);
+          document.getElementById('ribbonBadge').textContent = '吸入中枢';
+          await waitMs(180, runId);
 
-          /* Condense into orb & inject into central astrolabe */
+          /* macOS Genie funnel suction directly down into central astrolabe */
           setPhase(2);
           twCursor.style.display = 'none';
           const textWrap = document.getElementById('ribbonTextWrap');
-          const textCenter = getRelCenter(textWrap);
           const hubEl = document.getElementById('routerCoreNode');
           const hubCenter = getRelCenter(hubEl);
+          const ribRect = ribbon.getBoundingClientRect();
+          const hubRect = hubEl.getBoundingClientRect();
+          const suckDx = Math.round((hubRect.left + hubRect.width / 2) - (ribRect.left + ribRect.width / 2));
+          const suckDy = Math.round((hubRect.top + hubRect.height / 2) - (ribRect.top + ribRect.height / 2));
+          ribbon.style.setProperty('--suck-dx', suckDx + 'px');
+          ribbon.style.setProperty('--suck-dy', suckDy + 'px');
 
-          playChord([440, 554.37, 659.25], 0.08);
-          const condensePt = { x: textCenter.x, y: textCenter.y + 10 };
-          spawnCondensation(textWrap, condensePt, 0.85 / state.speed);
+          playChord([440, 554.37, 659.25], 0.07);
+          spawnCondensation(textWrap, hubCenter, 0.56 / state.speed);
           ribbon.classList.remove('is-visible');
+          void ribbon.offsetWidth;
           ribbon.classList.add('is-condensing');
           constellation.classList.remove('is-softened');
-          await waitMs(820, runId);
+          await waitMs(650, runId);
+          ribbon.classList.remove('is-condensing');
+          ribbon.classList.add('is-hidden');
 
-          playTone(659.25, 0.85, 0.04, 'triangle');
-          spawnLightOrb(condensePt, hubCenter, 0.9 / state.speed);
-          await waitMs(880, runId);
-
+          hubEl.classList.remove('is-receiving');
+          void hubEl.offsetWidth;
+          hubEl.classList.add('is-receiving');
           spawnShockwaves(hubCenter, false);
-          document.getElementById('routerStatusBadge').textContent = '语义路由中…';
-          document.getElementById('routerSubText').textContent = 'ERP Omni Agent 正在分析业务域与所需工具';
+          document.getElementById('routerStatusBadge').textContent = '意图解析中…';
+          document.getElementById('routerSubText').textContent = 'Talk2Stock v9 正在解析意图并调度门面工具';
+          await waitMs(260, runId);
           lr.introDone = true;
         }).catch(() => {});
 
@@ -3271,7 +3457,7 @@
           return;
         }
         const meta = isSc
-          ? { name: 'v9 确定性中枢', en: 'Single-Core Brain · 领域门面静态常驻', seal: SEALS.router }
+          ? { name: 'v9 确定性中枢', en: 'v9 确定性中枢 · 领域门面静态常驻', seal: SEALS.router }
           : (DOMAIN_META_MAP[did] || DOMAINS[0]);
         lr.spotlightOpen = true;
         lr.currentDomain = did;
@@ -3336,7 +3522,7 @@
                 <span class="w-7 h-7 rounded-lg bg-[#f8f0dc] border border-[#c49b3b]/30 text-[#7a5a14] inline-flex items-center justify-center shrink-0">
                   ${TOOL_ICONS[inferToolIcon(toolName)] || TOOL_ICONS.cube}
                 </span>
-                <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(toolName)}</span>
+                <span class="text-[13px] font-semibold text-[#0c1d17] truncate" title="${escHtml(toolName)}">${escHtml(shortToolLabel(toolName))}</span>
                 ${domMeta ? `<span class="domain-tag">${escHtml(domMeta.name)}</span>` : ''}
                 ${o.isLazy ? `<span class="lazy-tag">扩展工具</span>` : ''}
               </div>
@@ -3388,6 +3574,8 @@
         if (!evt || typeof evt !== 'object') return;
         const type = evt.type;
         if (!type || type === 'hello' || type === 'ping' || type === 'start') return;
+        // 路演脚本模式防打断：播放预设演示脚本时忽略远端 SSE/BroadcastChannel 抢占
+        if (source !== 'local' && state.activeTab === 'presets' && (state.isRunning || state.activeScenario)) return;
 
         const resPayload = (evt.result && typeof evt.result === 'object') ? evt.result : null;
         const stepPayload = (evt.step && typeof evt.step === 'object') ? evt.step : null;
@@ -3464,24 +3652,27 @@
           enqueueLiveStep(lr, async () => {
             const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
             const badge = document.getElementById('routerStatusBadge');
-            badge.textContent = isSc ? 'v9 领域直达 · 0ms' : (lr.route.mode === 'dag' ? '多域协同' : '单域精准路由');
+            const activeCount = lr.activatedDomains.length || 1;
+            const toolCnt = lr.activatedTools.length || lr.toolCount || 0;
+            badge.textContent = isSc ? 'v9 领域直达 · 0ms' : (activeCount >= 2 || lr.route.mode === 'dag' ? '多域协同路由' : '单域精准路由');
             badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]';
             document.getElementById('routerSubText').textContent = isSc
-              ? '统一大脑启动 · 领域门面工具静态常驻（权限过滤）'
-              : `已激活 ${lr.activatedDomains.length} 个专家领域 · ${rHint ? rHint.slice(0, 26) : '精准路由完成'}`;
+              ? 'v9 确定性中枢 · 领域门面静态常驻'
+              : `已激活 ${activeCount} 个专家领域 · 调度 ${toolCnt} 项工具`;
 
             setPhase(3);
             spawnShockwaves(hubCenter, false);
             if (!isSc) {
-              lr.activatedDomains.forEach((domId) => {
-                const card = document.getElementById(`domainCard_${domId}`);
-                if (card) spawnBeam(hubCenter, getRelCenter(card), 0.9 / state.speed, false);
+              const targetIds = resolveVisibleDomainIds(lr.activatedDomains);
+              targetIds.forEach((domId) => {
+                const card = getVisibleDomainCard(domId);
+                if (card) spawnBeam(hubCenter, getRelCenter(card), 0.72 / state.speed, false);
               });
-              await waitMs(580, lr.runId);
-              renderConstellation(lr.activatedDomains, lr.activatedTools, false);
+              await waitMs(480, lr.runId);
+              renderConstellation(targetIds, lr.activatedTools, false);
             }
             playTone(783.99, 0.65, 0.036, 'triangle');
-            await waitMs(isSc ? 460 : 950, lr.runId);
+            await waitMs(isSc ? 320 : 580, lr.runId);
           });
           return;
         }
@@ -3536,7 +3727,7 @@
             loaded.forEach((t) => {
               const did = inferDomainFromTool(t);
               if (!lr.activatedDomains.includes(did)) lr.activatedDomains.push(did);
-              const card = document.getElementById(`domainCard_${did}`);
+              const card = getVisibleDomainCard(did);
               if (card) spawnBeam(hubCenter, getRelCenter(card), 0.7 / state.speed, false);
             });
             const badge = document.getElementById('routerStatusBadge');
@@ -3591,8 +3782,20 @@
           lr.toolCount++;
           enqueueLiveStep(lr, async () => {
             const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
-            const card = document.getElementById(`domainCard_${inferredDom}`);
-            if (card) spawnBeam(hubCenter, getRelCenter(card), 0.65 / state.speed, false);
+            const card = getVisibleDomainCard(inferredDom);
+            let targetIds = resolveVisibleDomainIds(lr.activatedDomains);
+            if (!targetIds.length && card && card.id) {
+              targetIds = [card.id.replace('domainCard_', '')];
+            }
+            if (!lr.spotlightOpen) {
+              setPhase(3);
+              if (card) spawnBeam(hubCenter, getRelCenter(card), 0.7 / state.speed, false);
+              renderConstellation(targetIds, lr.activatedTools, false);
+              playTone(783.99, 0.45, 0.032, 'triangle');
+              await waitMs(750, lr.runId);
+            } else if (card) {
+              spawnBeam(hubCenter, getRelCenter(card), 0.65 / state.speed, false);
+            }
             ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (evt.domain || inferredDom), lr.isSingleCore ? 'v9 领域执行' : '工具调用');
             upsertLiveToolCard(toolName, evt.args || evt.params || {}, 'running', '', { isLazy: lr.deferredLoaded.includes(toolName) });
             setTelemetry(Date.now() - lr.startedAt, lr.toolCount, `${Math.min(state.totalToolsCount || 18, lr.toolCount || lr.steps.length || 0)} / ${state.totalToolsCount || 18}`);
@@ -3715,8 +3918,8 @@
             setPhase(6);
             setTelemetry(
               compiled.latencyMs,
-              finalSteps.length || compiled.tokenEst,
-              compiled.isL4Block ? `0 / ${state.totalToolsCount}` : `${lr.isSingleCore ? (state.totalToolsCount || 18) : Math.min(state.totalToolsCount || 18, lr.toolCount || lr.steps.length || 0)} / ${state.totalToolsCount || 18}`,
+              finalSteps.length,
+              compiled.isL4Block ? `0 / ${state.totalToolsCount}` : `${Math.min(state.totalToolsCount || 18, lr.toolCount || finalSteps.length || 0)} / ${state.totalToolsCount || 18}`,
               '0',
               realTotalTokens
             );

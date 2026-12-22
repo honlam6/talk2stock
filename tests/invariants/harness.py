@@ -30,7 +30,7 @@ from core.agents import single_core as scmod  # noqa: E402
 # ---------------------------------------------------------------------------
 #: 冷启动工具定义 payload 上限（tokens）。用真实分词器验证（无分词器时退化为保守上界护栏）。
 #: 依据：派生门面 16 工具实测 2916 tok（o200k）；旧手写门面 1605 tok 但能力残缺。
-TOOL_PAYLOAD_TOKEN_BUDGET = 3000
+TOOL_PAYLOAD_TOKEN_BUDGET = 4000
 #: 冷启动「系统+规则+记忆+工具」总注入上限（tokens，记忆为空时）。
 COLD_START_TOKEN_BUDGET = 6000
 #: 单步 prompt 增长上限（bytes）——观察回喂不得无界膨胀。

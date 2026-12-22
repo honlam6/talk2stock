@@ -18,6 +18,7 @@
 4. 所有 handler 返回统一信封（`core.toolresult`），权限拒绝保留 `PERMISSION_DENIED`，
    不再被误报成 `DIRTY_DATA_ERROR`。
 """
+import copy
 import json
 
 from .. import config as cfgmod
@@ -29,11 +30,19 @@ from ..toolresult import error_envelope
 from . import ToolSpec, REGISTRY, ensure_loaded
 
 #: 门面工具总 Schema 上限（tokens）。
-#: 实测（o200k_base 真实分词器）：当前 18 个派生门面 = 2,993 tok（预算 3,000）；
-#: 启发式估算（无 tiktoken 时）作为回归护栏；V8_FACADE_TOKEN_CEILING=3800 不放宽。
-#: 旧版手写 13 门面虽只有 1605 tok，但丢失了底层枚举/必填/类型（draft_finance 描述写中文、
-#: 底层只认英文码 → 起草必然失败），并把 L3 作废伪装成 L2。正确性优先于 token  diet。
-V8_FACADE_TOKEN_CEILING = 3800
+#: 启发式估算（无 tiktoken 时）作为回归护栏；V8_FACADE_TOKEN_CEILING=4800（18 门面 + 5 独立强必填原子工具）。
+#: K9 独立不变量（tests/invariants/test_surface_contract.py）同步校核真实 token 与字节上限。
+V8_FACADE_TOKEN_CEILING = 4800
+
+#: 高频强必填原子工具：直接从 REGISTRY 派生并作为独立顶层工具暴露，
+#: 完整保留各自精确的顶层 required 约束，避免模型在门面选择器里空参撞墙。
+STANDALONE_ATOMIC_TOOLS = (
+    "bill_detail",
+    "draft_bill_update",
+    "draft_bill_audit",
+    "master_search",
+    "draft_stocktake",
+)
 
 _RISK_ORDER = {"L0": 0, "L1": 1, "L2": 2, "L3": 3}
 
@@ -400,7 +409,54 @@ def _synthesize_text(payload):
     return "，".join(p for p in parts if p)
 
 
-def _dispatch_underlying(target_name, args, ctx):
+def _minimal_schema_hint(tsp, sel_key="", sel_val=""):
+    """完全从底层工具 args_schema 动态派生该动作的最小合法入参结构样例（零硬编码，K9 零增长）。"""
+    schema = getattr(tsp, "args_schema", None) or {}
+    props = schema.get("properties") or {}
+    req = list(schema.get("required") or [])
+    example = {}
+    if sel_key and sel_val:
+        example[sel_key] = sel_val
+    for k in req:
+        if k in example:
+            continue
+        p = props.get(k) or {}
+        t = p.get("type")
+        if p.get("enum"):
+            example[k] = p["enum"][0]
+        elif t == "array":
+            item_schema = p.get("items") or {}
+            item_props = item_schema.get("properties") or {}
+            item_req = list(item_schema.get("required") or [])
+            item_ex = {}
+            for ik in item_req or list(item_props.keys())[:3]:
+                ip = item_props.get(ik) or {}
+                it = ip.get("type")
+                if ip.get("enum"):
+                    item_ex[ik] = ip["enum"][0]
+                elif it in ("number", "integer"):
+                    item_ex[ik] = 1
+                elif it == "boolean":
+                    item_ex[ik] = False
+                elif it == "array":
+                    item_ex[ik] = []
+                elif it == "object":
+                    item_ex[ik] = {}
+                else:
+                    item_ex[ik] = "<%s>" % ik
+            example[k] = [item_ex] if item_ex else []
+        elif t in ("number", "integer"):
+            example[k] = 1
+        elif t == "boolean":
+            example[k] = False
+        elif t == "object":
+            example[k] = {}
+        else:
+            example[k] = "<%s>" % k
+    return {"required": req, "minimal_example": example}
+
+
+def _dispatch_underlying(target_name, args, ctx, sel_key="", sel_val=""):
     """按目标工具的 schema 严格校验 + 同一份配置做权限判定 + 调用。"""
     sp = REGISTRY.get(target_name)
     if sp is None:
@@ -413,8 +469,15 @@ def _dispatch_underlying(target_name, args, ctx):
     clean = {k: v for k, v in (args or {}).items() if v is not None}
     ok, cleaned, errs = validate_tool_args(sp.args_schema, clean, strict=True)
     if not ok:
-        return error_envelope("参数校验失败：" + "；".join(errs[:5]), "SCHEMA_VALIDATION_ERROR",
-                              validation_errors=errs, tool=target_name)
+        hint = _minimal_schema_hint(sp, sel_key=sel_key, sel_val=sel_val)
+        return error_envelope(
+            "参数校验失败：" + "；".join(errs[:5]),
+            "SCHEMA_VALIDATION_ERROR",
+            validation_errors=errs,
+            tool=target_name,
+            required=hint["required"],
+            minimal_example=hint["minimal_example"],
+        )
     return sp.handler(cleaned, ctx)
 
 
@@ -629,77 +692,6 @@ def _draft_bill_batch(raw_bills, ctx, default_replace_slot=None):
     return obs_out, note, extra_out
 
 
-def _resolve_recent_bill_number(ctx, rf):
-    """用户用「最近一张[已审核/未审核]的销售/采购单」指代时，确定性解析最新单号。"""
-    t = str(getattr(rf, "text", "") or "")
-    if not t:
-        return ""
-    try:
-        import re as _re
-        m = _re.search(r"最近(?:一?张|一?笔)?\s*(已审核|未审核|草稿)?\s*的?\s*(销售|采购|零售)\s*(?:出库|入库)?单", t)
-        if not m:
-            return ""
-        st = (m.group(1) or "").strip()
-        sub = m.group(2) or ""
-        args = {"sub_type": sub, "limit": 5}
-        if st in ("已审核",):
-            args["status"] = "1"
-        elif st in ("未审核", "草稿"):
-            args["status"] = "0"
-        from .. import ask as askmod
-        data, _note = askmod._query_bills(args, ctx.erp)
-        rows = (data or {}).get("bills") or []
-        if rows and isinstance(rows[0], dict) and rows[0].get("number"):
-            return str(rows[0]["number"])
-    except Exception:
-        pass
-    return ""
-
-
-def _build_restock_bills(ctx, count):
-    """按“库存最低的 N 个商品”构建补货采购草稿集合（供应商分组；确定性、可复算）。"""
-    try:
-        from .. import ask as askmod
-        from .. import procurement as procmod
-        data, _note = askmod._low_stock({}, ctx.erp)
-        warn = list((data or {}).get("warn_list") or [])
-        warn = sorted(enumerate(warn), key=lambda x: (float(x[1].get("stock") or 0), x[0]))
-        lowest = [w for _i, w in warn[:max(1, int(count))]]
-        pres = procmod.suggest(ctx.erp) or {}
-        by_name = {str(r.get("name") or ""): r for r in (pres.get("rows") or [])}
-        groups = {}
-        for w in lowest:
-            nm = str(w.get("name") or "").strip()
-            if not nm:
-                continue
-            row = by_name.get(nm) or {}
-            party = str(row.get("supplier") or "").strip()
-            if not party:
-                continue
-            qty = float(row.get("suggest_qty") or 0)
-            if qty <= 0:
-                qty = max(1.0, float(w.get("threshold") or 0) - float(w.get("stock") or 0))
-            groups.setdefault(party, []).append({
-                "name": nm,
-                "qty": qty,
-                "unit": str(row.get("unit") or w.get("unit") or ""),
-                "price": float(row.get("last_price") or 0),
-            })
-        bills = []
-        for party, items in groups.items():
-            bills.append({
-                "biz": "purchase_in",
-                "party": party,
-                "depot": "总仓",
-                "pay_type": "现付",
-                "remark": "AI 补货建议（按当前库存/近30天销量确定性计算）",
-                "items": items,
-            })
-        return bills[:10]
-    except Exception:
-        return []
-
-
 def _make_handler(name):
     cfg = FACADE_TARGETS[name]
     sel, mapping = cfg["sel"], cfg["map"]
@@ -714,7 +706,7 @@ def _make_handler(name):
                 "SCHEMA_VALIDATION_ERROR" if not action_s else "UNKNOWN_ACTION",
                 tool=name, selector=sel, allowed=sorted(mapping),
             )
-        # RequestFrame 确定性补齐缺失参数（单号/日期/审核方向/仓库阈值），只填缺失键
+        # RequestFrame 轻量安全参数补齐（单号/显式时间约束），只填缺失键
         try:
             from ..request_frame import current_request_frame
             _rf = getattr(ctx, "request_frame", None) or current_request_frame()
@@ -722,75 +714,6 @@ def _make_handler(name):
                 payload = _rf.fill_tool_args(name, action_s, payload)
         except Exception:
             pass
-        # 只读意图纠偏：用户明确问某个商品库存多少，但模型误选了流水/低库存/建议/货值/预警时，
-        # 确定性改走 stock（按商品查库存）；泛化清单问题无具体商品名则保持原动作。
-        if name == "erp_inventory" and action_s in ("trace", "low_stock", "restock_suggest", "value", "warning"):
-            try:
-                from ..request_frame import current_request_frame
-                _rf = getattr(ctx, "request_frame", None) or current_request_frame()
-                if (_rf is not None and not payload.get("sn_or_batch") and _rf.is_stock_intent()):
-                    _mat = str(payload.get("material") or "").strip() or _rf.extract_material_hint()
-                    if _mat and not any(w in _mat for w in ("安全库存", "低库存", "预警", "货值", "商品")):
-                        action_s = "stock"
-                        payload["material"] = _mat
-            except Exception:
-                pass
-        # 自然语言指代“最近一张…单”：模型漏传 number 时由服务端按条件解析最新单号
-        if name in ("draft_workflow", "draft_bill_update", "draft_void") and not str(payload.get("number") or "").strip():
-            if name == "draft_workflow" and action_s not in ("update", "audit", "close", "void"):
-                pass
-            else:
-                try:
-                    from ..request_frame import current_request_frame
-                    _rfn = getattr(ctx, "request_frame", None) or current_request_frame()
-                    _num = _resolve_recent_bill_number(ctx, _rfn)
-                    if _num:
-                        payload["number"] = _num
-                except Exception:
-                    pass
-        # 确定性补货批量起草：模型只给空 kind=batch/order 时，由服务端从 ERP 真实库存+
-        # 采购建议算法生成最低 N 个缺货商品的采购草稿（不依赖模型抄写观察里的长列表）。
-        if name == "draft_bill" and action_s in ("batch", "purchase_order", "order"):
-            _rf = None
-            try:
-                from ..request_frame import current_request_frame
-                _rf = getattr(ctx, "request_frame", None) or current_request_frame()
-            except Exception:
-                _rf = None
-            _n = _rf.restock_draft_count() if _rf is not None else None
-            if _n and not payload.get("bills") and not payload.get("items"):
-                _bills = _build_restock_bills(ctx, _n)
-                if _bills:
-                    return _draft_bill_batch(_bills, ctx)
-        # 一句话并列多张单据：由 RequestFrame 逐段确定性解析并批量起草（防止模型只建其中一张）
-        if name == "draft_bill" and action_s in ("order", "batch") and not payload.get("bills"):
-            try:
-                from ..request_frame import current_request_frame
-                _rfm = getattr(ctx, "request_frame", None) or current_request_frame()
-                _multi = _rfm.multi_drafts_from_text() if _rfm is not None else []
-            except Exception:
-                _multi = []
-            if _multi:
-                return _draft_bill_batch(_multi, ctx)
-        # 模型只给了选择器而漏传原话中明确字段时，由 RequestFrame 确定性补齐（只填缺失）
-        if name == "draft_bill":
-            try:
-                from ..request_frame import current_request_frame
-                _rf = getattr(ctx, "request_frame", None) or current_request_frame()
-                _fill = _rf.draft_from_text(action_s) if _rf is not None else {}
-                if _fill:
-                    for _fk, _fv in _fill.items():
-                        if _fk == "items":
-                            if not payload.get("items") and not payload.get("text") and not payload.get("bills"):
-                                payload["items"] = _fv
-                        elif _fk == "biz":
-                            if action_s in ("order", "assemble", "disassemble") and not payload.get("biz") and _fv:
-                                payload["biz"] = _fv
-                        elif _fk in ("party", "depot", "to_depot", "oper_time", "pay_amount"):
-                            if payload.get(_fk) in (None, ""):
-                                payload[_fk] = _fv
-            except Exception:
-                pass
         # 组装/拆卸单必须有组合件+普通子件两类明细；只有单一商品时确定性转澄清，不编造 BOM
         if name == "draft_bill" and action_s in ("assemble", "disassemble"):
             _its = payload.get("items") if isinstance(payload.get("items"), list) else []
@@ -846,10 +769,13 @@ def _make_handler(name):
         # 只拒绝目标 schema 不接受、但同门面其它动作接受的参数；无主未知参数交给 strict 校验统一拒绝
         stray = _stray_params(name, action_s, target, payload, tprops)
         if stray:
+            hint = _minimal_schema_hint(tsp, sel_key=sel, sel_val=action_s)
             return error_envelope(stray["message"], "SCHEMA_VALIDATION_ERROR",
                                   tool=target, unsupported_params=stray["params"],
-                                  accepted_by=stray["accepted_by"])
-        res = _dispatch_underlying(target, payload, ctx)
+                                  accepted_by=stray["accepted_by"],
+                                  required=hint["required"],
+                                  minimal_example=hint["minimal_example"])
+        res = _dispatch_underlying(target, payload, ctx, sel_key=sel, sel_val=action_s)
         return res
 
     return handler
@@ -1034,6 +960,46 @@ def _build_native_specs():
     ]
 
 
+def _build_standalone_specs():
+    """直接从 REGISTRY 派生 5 个强必填高频原子工具，保留精确顶层 required。"""
+    out = []
+    for tname in STANDALONE_ATOMIC_TOOLS:
+        tsp = REGISTRY.get(tname)
+        if tsp is None:
+            continue
+
+        def _make_atomic_handler(_target):
+            def _h(args, ctx):
+                if _target == "draft_bill_audit":
+                    ts = (args or {}).get("to_status")
+                    if not isinstance(ts, str) or ts not in ("0", "1"):
+                        tsp_a = REGISTRY.get(_target)
+                        hint = _minimal_schema_hint(tsp_a) if tsp_a else {}
+                        return error_envelope(
+                            "to_status 必须为字符串 '1'（审核）或 '0'（反审核），缺失或非法值已拒绝",
+                            "SCHEMA_VALIDATION_ERROR",
+                            tool=_target,
+                            required=hint.get("required", ["to_status", "reason"]),
+                            minimal_example=hint.get("minimal_example", {}),
+                        )
+                return _dispatch_underlying(_target, args, ctx)
+            return _h
+
+        out.append(ToolSpec(
+            name=tsp.name,
+            domain=tsp.domain,
+            desc=tsp.desc,
+            args_schema=copy.deepcopy(tsp.args_schema or {"type": "object", "properties": {}}),
+            handler=_make_atomic_handler(tsp.name),
+            read_only=bool(tsp.read_only),
+            mutates=bool(tsp.mutates),
+            risk=tsp.risk,
+            core=True,
+            terminal_on_draft=bool(tsp.terminal_on_draft),
+        ))
+    return out
+
+
 def _build_specs():
     ensure_loaded()
     specs = []
@@ -1063,6 +1029,7 @@ def _build_specs():
             terminal_on_draft=any(t.terminal_on_draft for t in targets),
         ))
     specs.extend(_build_native_specs())
+    specs.extend(_build_standalone_specs())
     return sorted(specs, key=lambda s: s.name)
 
 
@@ -1095,7 +1062,7 @@ def get_v8_facade_specs(perm_ctx=None, omni_cfg=None):
 
 
 
-#: 18 门面的视觉域与中文标签（单一事实来源，供 /api/v2/tools 与舞台/设置派生）
+#: 23 个模型可见工具（18 领域门面 + 5 强必填原子工具）的视觉域与中文标签（单一事实来源）
 FACADE_VISUAL = {
     "erp_inventory": ("inventory", "库存与仓储"), "erp_bills": ("bills", "单据与查询"),
     "erp_finance": ("finance", "财务与往来"), "erp_master": ("master", "主数据"),
@@ -1106,6 +1073,11 @@ FACADE_VISUAL = {
     "draft_workflow": ("workflow", "单据流转"), "draft_void": ("workflow", "单据作废"),
     "memory": ("memory", "长期记忆"), "session_search": ("memory", "历史会话"),
     "ask_user": ("clarify", "澄清确认"), "cancel_draft": ("draft", "取消草稿"),
+    "bill_detail": ("bills", "单据详情"),
+    "draft_bill_update": ("workflow", "起草改单"),
+    "draft_bill_audit": ("workflow", "起草审核"),
+    "master_search": ("master", "档案检索"),
+    "draft_stocktake": ("inventory", "起草盘点单"),
 }
 
 

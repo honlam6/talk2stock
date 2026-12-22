@@ -2245,9 +2245,6 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
         vague = askmod._vague_reply(text)
         if vague is not None:
             return vague
-        role_conflict = askmod._party_role_conflict_reply(text)
-        if role_conflict is not None:
-            return role_conflict
         if is_out_of_scope(text):
             ans = ("抱歉，我是 Talk2Stock 进销存智能体，只能处理 ERP 进销存业务"
                    "（库存、单据、财务、报表、主数据等），无法完成写诗、闲聊等非业务请求。")

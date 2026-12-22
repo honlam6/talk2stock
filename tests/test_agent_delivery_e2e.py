@@ -498,7 +498,7 @@ class TestActionPipelineAndGateIntegrity(unittest.TestCase, _TempDataMixin):
         self.assertTrue(meta["ok"])
         self.assertIn("erp_ui_url", meta)
         self.assertTrue(meta["llm_configured"])
-        self.assertEqual(meta["tool_count"], 18)
+        self.assertEqual(meta["tool_count"], 23)
 
         lean = convmod._lean_draft({
             "batch_id": "b1", "raw_text": "test", "meta": {},

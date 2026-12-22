@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#F7F5F0">
-<title>Talk2Stock · ERP Agent</title>
+<title>Talk2Stock v9 · 确定性智能工作台</title>
 <script>try{if(new URLSearchParams(location.search).get('embed'))document.documentElement.classList.add('embed-stage');}catch(e){}</script>
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -20,7 +20,7 @@
       <a href="/dashboard"><span class="csn-ico">◫</span><span>经营驾驶舱</span></a>
       <a href="/tasks"><span class="csn-ico">☑</span><span>待办中心</span><em class="nav-badge" data-tasks-badge hidden>0</em></a>
     </nav>
-    <div class="chat-side-actions"><button class="chat-side-new" id="sideNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
+    <div class="chat-side-actions"><button type="button" class="chat-side-new" id="sideNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
     <div class="chat-side-sec">历史对话</div>
     <div class="chat-side-list" id="sideList" role="list"></div>
     <div class="chat-side-foot">
@@ -128,7 +128,7 @@ const TOOL_LABEL = {
   stock_warning_detail:'核对安全库存上下限', stock_trace:'追溯出入库流水',
   allocation_records:'查询调拨记录', assemble_records:'查询组装/拆卸单',
   draft_transfer:'起草仓库调拨单', draft_assemble:'起草组装/拆卸单',
-  draft_stocktake:'起草盘点录入单',
+  draft_stocktake:'起草盘点单',
   // 财务
   debts:'核算应收应付', account_balance:'核对账户余额', unpaid_bills:'查询未结清单据',
   financial_bills:'查询财务单据', party_statement:'核对往来对账单',
@@ -143,7 +143,7 @@ const TOOL_LABEL = {
   export_report:'导出报表文件',
   // 流程 & 系统
   ops_summary:'统计待办单据', bill_detail:'查询单据详情',
-  draft_bill_update:'起草修改单据', draft_bill_audit:'起草审核/反审核',
+  draft_bill_update:'起草单据修改', draft_bill_audit:'起草单据审核',
   draft_bill_void:'起草作废单据', draft_order_close:'起草强制结案',
   search_docs:'查阅操作指引', my_permissions:'核对账号权限',
   system_logs:'查询系统审计日志', system_messages:'查看站内预警消息',
@@ -152,7 +152,7 @@ const TOOL_LABEL = {
   party_history:'核对往来记录', submit_verdict:'整理校验结论', response_review:'检查回答', decide:'思考规划',
   load_tools:'按需挂载工具', memory_list:'读取业务记忆', memory_save:'保存业务记忆', memory_delete:'删除业务记忆',
   skill_list:'查阅经营 SOP', skill_save:'保存经营 SOP',
-  // v8 领域收口工具
+  // v9 领域门面工具
   erp_inventory:'核对库存与仓储', erp_bills:'查询进销存单据', erp_finance:'核对财务与往来',
   erp_master:'检索主数据档案', erp_report:'汇总经营报表', erp_sql:'深度数据核对',
   erp_system:'核对系统与权限', draft_bill:'起草进销存单据',
@@ -491,10 +491,25 @@ function applyDiscardSlotsToUI(payload) {
     }
   } catch (_) {}
 }
-function markSupersededDrafts(newCard) {
-  /* 服务端 action_slots 是槽位唯一权威：历史的其它活跃槽位不应被全局禁用；
-     单槽替换/取消由 discard_slots 与服务端 slot diff 处理（保留函数名兼容旧调用）。 */
-  return;
+function markSupersededDrafts(newCard, slotKeys) {
+  if (!slotKeys || !slotKeys.length) return;
+  const keySet = new Set(slotKeys.map(k => String(k)));
+  log.querySelectorAll('.agent-draft-card:not(.is-committed):not(.is-cancelled):not(.is-superseded)').forEach(card => {
+    if (card === newCard) return;
+    const raw = card.dataset.slotKeys || '';
+    if (!raw) return;
+    const cardKeys = raw.split(',').filter(Boolean);
+    if (!cardKeys.some(k => keySet.has(k))) return;
+    card.classList.add('is-superseded');
+    const head = card.querySelector('.agent-draft-head');
+    if (head && !head.querySelector('.v8-superseded-badge')) {
+      const badge = document.createElement('span');
+      badge.className = 'v8-superseded-badge';
+      badge.textContent = '已由新版替代';
+      head.appendChild(badge);
+    }
+    card.querySelectorAll('button, input, select, textarea').forEach(el => { el.disabled = true; });
+  });
 }
 function welcome() {
   log.innerHTML = '<section class="agent-welcome v8-welcome">'
@@ -503,7 +518,7 @@ function welcome() {
     + '<span class="am-ring" aria-hidden="true"></span>'
     + '<span class="am-portrait" id="heroAgent" role="img" aria-label="Talk2Stock ERP Agent">' + avatarHTML('agent') + '</span>'
     + '</div>'
-    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock · 智能进销存中枢</span>'
+    + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock v9 · 确定性中枢</span>'
     + '<h1>今天，先处理哪件事？</h1>'
     + '<p class="am-lede">查库存、看毛利、对往来、起草单据，一句话直达</p>'
     + '</div>'
@@ -839,7 +854,11 @@ function clarificationCardView(clars, turn) {
   list.forEach(rawItem => {
     const c = (rawItem && rawItem.clarification && typeof rawItem.clarification === 'object') ? rawItem.clarification : (rawItem || {});
     const box = node('agent-clarify-item');
-    if (c.question) box.appendChild(node('agent-clarify-q', c.question));
+    const ansNorm = String((turn && turn.answer) || '').replace(/\s+/g, '');
+    const qNorm = String(c.question || '').replace(/\s+/g, '');
+    const qDup = !!(qNorm && ansNorm && (ansNorm === qNorm || ansNorm.includes(qNorm)));
+    if (c.question && !qDup) box.appendChild(node('agent-clarify-q', c.question));
+    else if (c.question && qDup) box.appendChild(node('agent-clarify-q agent-clarify-q-muted', '请选择以下操作：'));
     const fields = (c.missing_fields || []).map(f => (f && typeof f === 'object') ? (f.label || f.field || '') : String(f || '')).filter(Boolean);
     if (fields.length) box.appendChild(node('agent-clarify-fields', '待补充字段：' + fields.join('、')));
     const opts = Array.isArray(c.options) ? c.options : [];
@@ -1085,12 +1104,27 @@ function answerView(t, _idx, isFresh) {
     body.appendChild(planEditorView(t));
   }
   const draftsList = t.drafts || [];
-  const acts = (Array.isArray(t.action_slots) && t.action_slots.length)
-    ? t.action_slots.filter(function (sl) { return sl && sl.status !== 'dismissed'; })
+  const rawActs = (Array.isArray(t.action_slots) && t.action_slots.length)
+    ? t.action_slots.filter(function (sl) { return sl && sl.status !== 'dismissed'; }).map(function (sl, i) {
+        if (sl.confirm_token) return sl;
+        const srcList = Array.isArray(t.actions) ? t.actions : [];
+        const slId = sl.action_draft && sl.action_draft.id;
+        let hit = slId ? srcList.find(function (a) { return a && a.action_draft && a.action_draft.id === slId && a.confirm_token; }) : null;
+        if (!hit && typeof sl.slot_index === 'number') {
+          hit = srcList.find(function (a) { return a && a.slot_index === sl.slot_index && a.confirm_token; });
+        }
+        if (!hit && srcList[i] && srcList[i].confirm_token) hit = srcList[i];
+        return hit ? Object.assign({}, sl, { confirm_token: hit.confirm_token }) : sl;
+      })
     : (t.actions || []);
+  const acts = rawActs.filter(function (a) {
+    return !!(a && ((a.action_draft && a.action_draft.kind) || (a.kind && ActionEditorCore.ACTION_KINDS.indexOf(a.kind) >= 0)));
+  });
   if (draftsList.length || acts.length) {
     const card = unifiedConfirmView(draftsList, acts, t);
-    markSupersededDrafts(card);
+    const slotKeys = acts.map((a, idx) => a.slot_id || ('idx:' + (typeof a.slot_index === 'number' ? a.slot_index : idx))).filter(Boolean);
+    if (slotKeys.length) card.dataset.slotKeys = slotKeys.join(',');
+    markSupersededDrafts(card, slotKeys);
     body.appendChild(card);
   }
   if (t.clarifications && t.clarifications.length) {
@@ -1648,17 +1682,21 @@ function eventStep(s) {
 }
 /* ---------- v6 多草稿工作区（ActionSlot）与零信任透传 ---------- */
 let activeActions = [];
+function nonEmptyClar(v) {
+  return (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0) ? v : null;
+}
 function slotsFromActions(actList) {
   return (actList || []).map(function (a, i) {
     var d = (a && a.action_draft) || a || {};
+    var cl = nonEmptyClar(a && a.clarification);
     return {slot_index: (a && typeof a.slot_index === 'number' ? a.slot_index : i),
             slot_id: (a && a.slot_id) || '',
             slot_rev: (a && typeof a.slot_rev === 'number' ? a.slot_rev : 0),
             kind: (a && a.kind) || d.kind || '', domain: (a && a.domain) || d.domain || '',
-            status: (a && a.status) || (a && a.committed ? 'committed' : 'draft'),
+            status: (a && a.status) || (a && a.committed ? 'committed' : (cl ? 'clarifying' : 'draft')),
             action_draft: d,
             confirm_token: (a && a.confirm_token) || '',
-            clarification: (a && a.clarification) || null,
+            clarification: cl,
             partial_failures: (a && a.partial_failures) || []};
   });
 }
@@ -1958,7 +1996,7 @@ async function doAsk(text, planOverride) {
       },
       onEvent: ev => {
         gotAny = true; emitStage(ev);
-        if (ev.type === 'start') setLive('v8 领域智能启动中…');
+        if (ev.type === 'start') setLive('v9 确定性中枢启动中…');
         else if (ev.type === 'span_start') {
           if (ev.matched_skill && ev.matched_skill.name) addLiveCtxPill('⚡ SOP · ' + ev.matched_skill.name, 'is-sop');
           if (Array.isArray(ev.matched_memories) && ev.matched_memories.length) addLiveCtxPill('🧠 业务记忆 ×' + ev.matched_memories.length, 'is-mem');
@@ -2070,11 +2108,12 @@ function renderHistory() {
 }
 function newChat() {
   clearTimeout(saveTimer);
+  clearTimeout(localSaveTimer);
   if (busy && controller) { controller._stopped = true; controller.abort(); }
-  turns = []; currentId = ''; activeDraft = null; activeActions = []; pendingImages = []; heroRect = null;
+  turns = []; currentId = ''; convs.active = ''; activeDraft = null; activeActions = []; pendingImages = []; heroRect = null;
   renderThumbs(); try { sessionStorage.removeItem(KEY); } catch (_) {}
   $id('draftState').textContent = '草稿确认后写入';
-  renderHistory(); ctxNote(); q.value = ''; resizeInput(); q.focus({preventScroll:true}); closeSide();
+  renderSide(); renderHistory(); ctxNote(); q.value = ''; resizeInput(); q.focus({preventScroll:true}); closeSide();
 }
 send.onclick = () => { if (busy && controller) { controller._stopped = true; controller.abort(); } else doAsk(q.value); };
 q.addEventListener('input',resizeInput);
@@ -2126,8 +2165,8 @@ $id('sideFold').onclick = () => {
   document.querySelector('.chat-app').classList.add('side-collapsed');
   try { localStorage.setItem('t2s_side_collapsed', '1'); } catch (_) {}
 };
-$id('sideNew').onclick = newChat;
-if ($id('headerNew')) $id('headerNew').onclick = newChat;
+if ($id('sideNew')) $id('sideNew').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); newChat(); });
+if ($id('headerNew')) $id('headerNew').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); newChat(); });
 if ($id('headerCmd')) $id('headerCmd').onclick = () => { if (typeof commandPalette === 'function') commandPalette(); };
 if ($id('sideAcct')) $id('sideAcct').onclick = () => { closeSide(); if (typeof accountSheet === 'function') accountSheet(); };
 if ($id('navSettings')) $id('navSettings').onclick = () => { closeSide(); if (typeof openSettingsDrawer === 'function') openSettingsDrawer(); else location.href = '/settings'; };

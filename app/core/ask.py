@@ -280,6 +280,53 @@ def _stock_query_list(args, erp):
     return data, f"{head}：{body}。{extra_b}"
 
 
+_MULTI_MATERIAL_SPLIT_RE = re.compile(r"[、,，;；\n]+|(?:以及|和|及)(?!.*(?:仓库|门店|客户|供应商))")
+
+
+def _split_material_query(name):
+    """把逗号/顿号/分号/“和”分隔的多商品名拆成独立列表；仅在 >=2 项时返回。"""
+    s = str(name or "").strip()
+    if not s:
+        return []
+    parts = [p.strip(" 　「」\"'").strip() for p in _MULTI_MATERIAL_SPLIT_RE.split(s)]
+    seen, out = set(), []
+    for p in parts:
+        if not p or len(p) > 40 or p in seen:
+            continue
+        seen.add(p)
+        out.append(p)
+    return out if 2 <= len(out) <= 10 else []
+
+
+def _stock_query_multi(parts, depot_filter, erp):
+    """一次查询多个商品的库存，分别汇总分仓库存与合计。"""
+    items, notes, found_count = [], [], 0
+    for part in parts:
+        res = _stock_query(
+            {"material": part, "depot": depot_filter, "_no_split": True},
+            erp,
+        )
+        data, note = res[0], res[1]
+        row = dict(data) if isinstance(data, dict) else {"material": part, "found": False}
+        row.setdefault("material", part)
+        if row.get("found") or row.get("by_depot") is not None:
+            found_count += 1
+        items.append(row)
+        if note:
+            notes.append(str(note).rstrip("。"))
+    out = {
+        "multi": True,
+        "materials": parts,
+        "count": len(items),
+        "found_count": found_count,
+        "items": items,
+    }
+    if depot_filter:
+        out["depot"] = depot_filter
+    summary = f"批量查询 {len(items)} 个商品库存（命中 {found_count} 个）：" + "；".join(notes) + "。"
+    return out, summary
+
+
 def _stock_query(args, erp):
     args = args or {}
     name = str(args.get("material") or "").strip()
@@ -287,6 +334,7 @@ def _stock_query(args, erp):
     depot_filter = str(args.get("depot") or "").strip()
     min_stock = args.get("min_stock")
     raw_top = args.get("top")
+    no_split = bool(args.get("_no_split"))
     if not name and mid in (None, ""):
         if depot_filter or min_stock not in (None, "") or raw_top not in (None, ""):
             return _stock_query_list(args, erp)
@@ -335,6 +383,11 @@ def _stock_query(args, erp):
                 return _stock_query_single(args, erp, sub_hits[0], "fuzzy")
         except Exception:
             pass
+        # 整体未命中时，再尝试按逗号/顿号/分号/“和”拆分多商品查询（绝不破坏单个商品名匹配）
+        if not no_split:
+            parts = _split_material_query(name)
+            if parts:
+                return _stock_query_multi(parts, depot_filter, erp)
         cands = erp.material_candidates(name)
         labels = [_cand_label(c) for c in cands]
         return {"material": name, "found": False, "candidates": cands}, \
@@ -470,35 +523,41 @@ def _stock_query_single(args, erp, mrow, kind):
 
 
 def _low_stock(_args, erp):
-    ov = stock_overview(erp, safe_map=_safe_stock_map(erp))
+    ov = stock_overview(erp, limit=200, safe_map=_safe_stock_map(erp))
     warn = ov.get("warn_list") or []
+
     def _gap(w):
         try:
             line = float((w.get("tight") or {}).get("low") or w.get("threshold") or ov.get("threshold") or 0)
-            return max(0.0, line - float(w.get("stock") or 0))
+            return round(max(0.0, line - float(w.get("stock") or 0)), 2)
         except (TypeError, ValueError):
             return 0.0
+
     warn_out = []
-    for w in warn[:12]:
+    for w in warn:
         ww = dict(w)
         ww["gap"] = _gap(w)
+        ww["level"] = "below_low"
         warn_out.append(ww)
     data = {"kinds": ov.get("kinds"), "negative": ov.get("negative"),
             "low": ov.get("low"), "threshold": ov.get("threshold"),
+            "warn_count": len(warn_out),
             "warn_list": warn_out}
-    head = f"共 {ov.get('kinds')} 种商品，其中 {ov.get('negative')} 种负库存、{ov.get('low')} 种低于安全库存。"
+    head = f"共 {ov.get('kinds')} 种商品，其中 {ov.get('negative')} 种负库存、{ov.get('low')} 种低于安全库存（完整清单 {len(warn_out)} 项）。"
+
     def _wlabel(w):
+        unit = w.get("unit") or ""
         if w.get("tight"):
             t = w["tight"]
             gap = max(0.0, float(t.get("low") or 0) - float(w.get("stock") or 0))
-            return ("%s 合计 %g%s（%s %g，安全线 %g，缺 %g%s）"
-                    % (w["name"], w["stock"], w["unit"], t["depot"], t["stock"], t["low"], gap, w.get("unit") or ""))
+            return ("%s 合计 %g%s（%s %g，安全下限 %g，缺 %g%s）"
+                    % (w["name"], w["stock"], unit, t["depot"], t["stock"], t["low"], gap, unit))
         threshold = float(w.get("threshold") or ov.get("threshold") or 0)
         gap = max(0.0, threshold - float(w.get("stock") or 0))
-        return "%s %g%s（安全线 %g，缺 %g%s）" % (
-            w["name"], w["stock"], w["unit"], threshold, gap, w.get("unit") or "")
+        return "%s %g%s（安全下限 %g，缺 %g%s）" % (
+            w["name"], w["stock"], unit, threshold, gap, unit)
 
-    body = "最紧张：" + "；".join(_wlabel(w) for w in warn[:5]) if warn else "暂无紧张库存。"
+    body = ("低于安全下限：" + "；".join(_wlabel(w) for w in warn)) if warn else "暂无低于安全下限的库存。"
     return data, head + body
 
 
@@ -567,19 +626,29 @@ def _month_stats(args, erp):
         st = official_stats(erp)
         scope = st.get("month") or {}
         label = "本月"
-    data = {"scope": label, "buy": scope.get("buy", 0.0), "buy_n": scope.get("buy_n", 0),
-            "sell": scope.get("sell", 0.0), "sell_n": scope.get("sell_n", 0),
+    net_buy = round(float(scope.get("buy") or 0.0), 2)
+    net_sell = round(float(scope.get("sell") or 0.0), 2)
+    data = {"scope": label, "buy": net_buy, "buy_n": scope.get("buy_n", 0),
+            "net_purchase": net_buy,
+            "sell": net_sell, "sell_n": scope.get("sell_n", 0),
+            "net_sales": net_sell,
             "return_n": scope.get("return_n", 0), "return_amt": scope.get("return_amt", 0.0),
             "sell_return_n": scope.get("sell_return_n", 0), "sell_return_amt": scope.get("sell_return_amt", 0.0),
             "buy_return_n": scope.get("buy_return_n", 0), "buy_return_amt": scope.get("buy_return_amt", 0.0),
             "profit_cash": scope.get("profit", 0.0)}
     if month:
         data["month"] = month
-    ret = (f"（含退货 {data['return_n']} 笔 {data['return_amt']:,.2f} 元）"
-           if data["return_n"] else "")
-    return data, (f"{label}采购 {data['buy']:,.2f} 元（{data['buy_n']} 笔），"
-                  f"销售 {data['sell']:,.2f} 元（{data['sell_n']} 笔）{ret}，"
-                  f"现金流差额 {data['profit_cash']:,.2f} 元（销售-采购，非毛利）。")
+    ret_parts = []
+    if data["buy_return_n"]:
+        ret_parts.append(f"采购退货 {data['buy_return_n']} 笔 {data['buy_return_amt']:,.2f} 元")
+    if data["sell_return_n"]:
+        ret_parts.append(f"销售退货 {data['sell_return_n']} 笔 {data['sell_return_amt']:,.2f} 元")
+    if not ret_parts and data["return_n"]:
+        ret_parts.append(f"退货 {data['return_n']} 笔 {data['return_amt']:,.2f} 元")
+    ret = f"（已扣除{'、'.join(ret_parts)}）" if ret_parts else ""
+    return data, (f"{label}采购净额 {data['net_purchase']:,.2f} 元（{data['buy_n']} 笔），"
+                  f"销售净额 {data['net_sales']:,.2f} 元（{data['sell_n']} 笔）{ret}，"
+                  f"现金流差额 {data['profit_cash']:,.2f} 元（销售净额-采购净额，非毛利）。")
 
 
 def _debts(_args, erp):
@@ -1495,36 +1564,6 @@ def _greeting_reply(text):
         "route": "greeting",
         "tokens": {"prompt": 0, "completion": 0, "estimated": False},
         "meta": {"mode": "greeting", "omni": True},
-    }
-
-
-_SUPPLIER_AS_CUSTOMER_RE = re.compile(
-    r"^(?:请|帮我|帮忙)?\s*(?:给|向|为)?\s*供应商\s*([^\s，,。；;：:\d]{2,20}?)\s*"
-    r"(?:开|下|做|建|来|起草|新建)?\s*(?:一?张|一?份)?\s*(?:销售出库单|销售订单|零售出库单|零售单)"
-)
-
-
-def _party_role_conflict_reply(text):
-    """明确“给供应商开销售单”的往来单位角色冲突 → 确定性澄清（不猜客户档案、不写库）。"""
-    m = _SUPPLIER_AS_CUSTOMER_RE.search(str(text or "").strip())
-    if not m:
-        return None
-    party = m.group(1).strip()
-    ans = (f"「{party}」在系统中是供应商，不是客户，不能直接用于销售出库单；"
-           "请确认是否要为其新建客户档案，或改用采购入库单。")
-    clar = {
-        "question": ans, "field": "往来单位", "options": [
-            {"label": f"为「{party}」新建客户档案后开销售出库单", "value": "new_customer"},
-            {"label": "改用采购入库单", "value": "purchase_in"},
-            {"label": "取消", "value": "cancel"},
-        ],
-        "allow_custom": True, "multi_select": False, "source": "ask.party_role_conflict",
-    }
-    return {
-        "ok": True, "answer": ans, "steps": [], "drafts": [], "actions": [],
-        "action_slots": [], "clarifications": [clar], "grounded": True,
-        "route": "clarify", "tokens": {"prompt": 0, "completion": 0, "estimated": False},
-        "meta": {"mode": "clarify", "omni": True},
     }
 
 

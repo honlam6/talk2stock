@@ -191,27 +191,6 @@ def run_single_core_ask(
         deferred_tools=None,
         perm_ctx=eff_perm,
     )
-    # 模型漏调起草工具时的确定性补货兜底：识别到“给库存最低/缺货 N 个起草补货采购单”
-    # 且本轮未产生任何草稿/动作时，直接由服务端按真实库存+采购建议算法生成草稿并广播事件。
-    try:
-        from ..request_frame import request_scope
-        _rf = getattr(tool_ctx, "request_frame", None)
-        if _rf is None and isinstance(out, dict):
-            _rf = None
-        _n_restock = _rf.restock_draft_count() if _rf is not None else None
-        if _n_restock and not action_events and not draft_events:
-            _h = facademod._make_handler("draft_bill")
-            with request_scope(_rf):
-                _res = _h({"kind": "batch"}, tool_ctx)
-            _extra = _res[2] if isinstance(_res, tuple) and len(_res) == 3 and isinstance(_res[2], dict) else {}
-            for _ad in (_extra.get("action_drafts") or []):
-                if emit:
-                    try:
-                        emit({"type": "action_draft", "tool": "draft_bill", "payload": _ad})
-                    except Exception:
-                        pass
-    except Exception:
-        pass
     ms = int((time.time() - t0) * 1000)
     out = out or {"ok": False, "message": "AI 执行失败"}
 
@@ -243,15 +222,6 @@ def run_single_core_ask(
 
     total_steps = list(out.get("steps") or [])
     total_obs = list(out.get("observations") or [])
-    total_clars = []
-    for c in (out.get("clarifications") or []):
-        if isinstance(c, dict) and c not in total_clars:
-            total_clars.append(c)
-    for st in total_steps:
-        c = st.get("clarification")
-        if isinstance(c, dict) and c not in total_clars:
-            total_clars.append(c)
-
     # 失败路径同样必须回带已经产生并推给前端的草稿/动作事件（否则前端有卡、响应却是空的）
     _dt = [dict(x) if isinstance(x, dict) else x for x in (draft_events or [])]
     _at = [dict(x) if isinstance(x, dict) else x for x in (action_events or [])]
@@ -259,6 +229,68 @@ def run_single_core_ask(
         dedup_fn(_dt, _at)
         if dedup_fn else (list(_dt), list(_at), [])
     )
+
+    def _is_readonly_intermediate_clar(c, tool_name):
+        src = str((c or {}).get("source") or "").strip().lower()
+        tn = str(tool_name or "").strip().lower()
+        if src == "ask_user" or src.startswith("ask_user") or tn == "ask_user":
+            return False
+        if src.startswith("draft_") or tn.startswith("draft_") or tn in ("cancel_draft",):
+            return False
+        return True
+
+    def _step_resolved_later(step_idx, tool_name):
+        if step_idx < 0:
+            return False
+        tn = str(tool_name or "").strip()
+        prefix = tn.split("_", 1)[0] if "_" in tn else tn
+        for j in range(step_idx + 1, len(total_steps)):
+            st2 = total_steps[j]
+            if not isinstance(st2, dict) or not st2.get("ok"):
+                continue
+            if st2.get("clarification"):
+                continue
+            t2 = str(st2.get("tool") or "").strip()
+            if not t2:
+                continue
+            obs2 = st2.get("observation")
+            if isinstance(obs2, dict) and (obs2.get("ambiguous") or obs2.get("status") == "needs_clarification"):
+                continue
+            if (tn and t2 == tn) or (prefix and prefix in ("erp", "bill", "master", "stock") and t2.startswith(prefix)):
+                return True
+        return False
+
+    has_drafts_out = bool(dedup_actions or dedup_drafts)
+    total_clars = []
+    # 记录每条澄清事件对应的步骤索引与工具名
+    clar_candidates = []
+    seen_clars = []
+    for c in (out.get("clarifications") or []):
+        if isinstance(c, dict) and c not in seen_clars:
+            seen_clars.append(c)
+            match_idx, match_tool = -1, ""
+            for idx, st in enumerate(total_steps):
+                if isinstance(st, dict) and st.get("clarification") == c:
+                    match_idx = idx
+                    match_tool = str(st.get("tool") or "")
+                    break
+            clar_candidates.append((c, match_idx, match_tool))
+    for idx, st in enumerate(total_steps):
+        if not isinstance(st, dict):
+            continue
+        c = st.get("clarification")
+        if isinstance(c, dict) and c not in seen_clars:
+            seen_clars.append(c)
+            clar_candidates.append((c, idx, str(st.get("tool") or "")))
+    for c, sidx, stool in clar_candidates:
+        if _is_readonly_intermediate_clar(c, stool):
+            # 规则 B：本轮已成功产出写操作草稿，丢弃非 ask_user 的中间只读查询澄清卡
+            if has_drafts_out:
+                continue
+            # 规则 A：后续步骤同工具/同域只读查询已成功返回非澄清结果，视为模型已自愈消歧
+            if _step_resolved_later(sidx, stool):
+                continue
+        total_clars.append(c)
 
     def _call_build_slots(actions_in, clars_in):
         if not build_slots_fn:
@@ -372,6 +404,32 @@ def run_single_core_ask(
     )
     answer = safe_answer
     grounded = bool(vinfo.get("grounded", True))
+    _in_meta = dict(out.get("meta") or {})
+    if total_clars and (vinfo.get("grounding_fallback") or _in_meta.get("grounding_fallback")):
+        _clar_q = str((total_clars[0] or {}).get("question") or "").strip()
+        _clar_fallback = "已为您整理待确认细节，请直接点击下方选项确认后我将继续处理。"
+        if _clar_q:
+            _cq_safe, _cq_info = verify_final_response(
+                _clar_q,
+                goal=text,
+                steps=total_steps,
+                observations=grounding,
+                has_pending_drafts=bool(dedup_actions or dedup_drafts),
+                committed=False,
+                is_clarification=True,
+                is_dag=False,
+                trusted_text=False,
+                numeric_grounded_fn=agentmod.numeric_grounded,
+                answer_numbers_in_fn=agentmod._answer_numbers_in,
+                numbers_in_fn=agentmod._numbers_in,
+                allow_numbers_fn=agentmod._allow_numbers,
+                fallback_answer_fn=None,
+                fallback_notes=[],
+                context_numbers=ctx_nums,
+            )
+            answer = _clar_q if bool(_cq_info.get("grounded")) else _clar_fallback
+        else:
+            answer = _clar_fallback
 
     if emit:
         try:

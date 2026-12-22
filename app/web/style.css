@@ -2301,23 +2301,24 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 18px 0; }
 }
 
 .ae-items-wrap { display: flex; flex-direction: column; gap: 8px; overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: #fff; }
-.ae-items, .ae-diff { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; }
-.ae-items { table-layout: auto; min-width: 640px; }
+.ae-items, .ae-diff { width: 100%; border-collapse: collapse; font-size: 12.5px; background: #fff; }
+.ae-items { table-layout: fixed; width: 100%; min-width: 0; }
 .ae-items th, .ae-diff th {
   text-align: left; font-size: 11.5px; color: var(--text-2); font-weight: 600;
-  padding: 7px 8px; border-bottom: 1px solid var(--line); background: var(--paper-2);
+  padding: 6px 5px; border-bottom: 1px solid var(--line); background: var(--paper-2);
   position: sticky; top: 0; white-space: nowrap;
 }
-.ae-items td, .ae-diff td { padding: 6px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
-.ae-items td .ae-input { width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 8px; }
-.ae-items .ae-col-no { width: 32px; min-width: 30px; text-align: center; }
-.ae-items .ae-col-name { width: 38%; min-width: 200px; }
-.ae-items .ae-col-qty, .ae-items .ae-col-price { width: 78px; min-width: 68px; }
-.ae-items .ae-col-unit { width: 62px; min-width: 54px; }
-.ae-items .ae-col-remark { min-width: 96px; }
-.ae-items .ae-col-amount, .ae-items .ae-col-eachAmount { width: 96px; min-width: 84px; }
-.ae-items .ae-col-sub { width: 94px; min-width: 84px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ae-items .ae-col-act { width: 44px; min-width: 40px; text-align: center; white-space: nowrap; }
+.ae-items td, .ae-diff td { padding: 5px 4px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.ae-items td .ae-input { width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; font-size: 12.5px; }
+.ae-items .ae-col-no { width: 28px; min-width: 0; text-align: center; }
+.ae-items .ae-col-name { width: 32%; min-width: 0; }
+.ae-items .ae-col-qty { width: 52px; min-width: 0; }
+.ae-items .ae-col-unit { width: 46px; min-width: 0; }
+.ae-items .ae-col-price { width: 58px; min-width: 0; }
+.ae-items .ae-col-remark { width: auto; min-width: 0; }
+.ae-items .ae-col-amount, .ae-items .ae-col-eachAmount { width: 84px; min-width: 0; }
+.ae-items .ae-col-sub { width: 70px; min-width: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-right: 6px; }
+.ae-items .ae-col-act { width: 34px; min-width: 0; text-align: center; white-space: nowrap; padding: 4px 2px; }
 .ae-items tbody tr:hover { background: #fdf8ea; }
 .ae-diff td:nth-child(2) { color: var(--text-3); text-decoration: line-through; }
 .ae-diff td:nth-child(3) { color: var(--jade); font-weight: 600; }
@@ -2442,7 +2443,7 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 18px 0; }
 .md-table th { background: #f6f1e4; color: var(--ink-850); font-weight: 700; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .md-table td { padding: 7px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
 .md-table tbody tr:last-child td { border-bottom: 0; }
-.md-table tbody tr:hover { background: #fdf9ee; }
+.md-table tbody tr:hover { background: #f3ebd6; }
 .md-link { color: var(--jade); text-decoration: underline; text-underline-offset: 2px; }
 .md-download { display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px; border-radius: 999px; background: var(--jade-bg); color: var(--jade); border: 1px solid rgba(25,115,82,.25); font-size: 13px; font-weight: 600; text-decoration: none; vertical-align: baseline; margin: 2px 0; box-shadow: 0 2px 8px -4px rgba(25,115,82,.35); transition: transform .14s ease, background .15s ease, color .15s ease, box-shadow .15s ease; }
 .md-download:hover { background: var(--jade); color: #fff; transform: translateY(-1px); box-shadow: 0 6px 14px -6px rgba(25,115,82,.45); }
@@ -2495,13 +2496,12 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 18px 0; }
 }
 .md-table td.md-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .md-table td.md-bar {
-  background-image: linear-gradient(to left, rgba(154, 114, 26, 0.12) var(--bar-pct, 0%), transparent var(--bar-pct, 0%));
-  background-repeat: no-repeat;
+  background-image: none;
 }
 .md-table tbody tr:hover td.md-bar {
-  background-image: linear-gradient(to left, rgba(154, 114, 26, 0.2) var(--bar-pct, 0%), transparent var(--bar-pct, 0%));
+  background-image: none;
 }
-.ae-items { min-width: 640px; }
+.ae-items { min-width: 0; }
 
 @media (max-width: 640px) {
   #headerCmd { display: none; }
@@ -4102,6 +4102,107 @@ body.settings-embed .foot-note { padding: 4px 6px 10px; }
 .ae-tab:active { transform: scale(.97); }
 .btn:hover:not(:disabled) { transform: translateY(-1px); }
 .btn:active:not(:disabled) { transform: scale(.97); }
+
+/* ============================================================
+   v9 Unified Ink-Gold Surface, Table & Motion Polish
+   （克制、通透、60fps GPU 加速，严格遵循 prefers-reduced-motion）
+   ============================================================ */
+:root {
+  --v9-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --v9-hairline: rgba(196, 155, 59, 0.22);
+  --v9-card-shadow: 0 1px 2px rgba(15, 26, 21, 0.04), 0 12px 32px -22px rgba(15, 26, 21, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --v9-card-shadow-hover: 0 4px 12px -4px rgba(15, 26, 21, 0.08), 0 20px 44px -26px rgba(154, 114, 26, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* Unified glassmorphic header with delicate burnished-gold hairline */
+.agent-header {
+  border-bottom: 1px solid var(--v9-hairline);
+  background: linear-gradient(180deg, rgba(252, 249, 242, 0.94), rgba(245, 241, 232, 0.88));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 8px 24px -20px rgba(12, 29, 23, 0.25);
+}
+
+/* Consistent surface layering & gilded hover resonance across all 5 pages */
+.card, .kpi, .prof-item, .agent-draft-card {
+  box-shadow: var(--v9-card-shadow);
+  transition: transform 0.26s var(--v9-ease), border-color 0.24s var(--v9-ease), box-shadow 0.26s var(--v9-ease);
+}
+.card:hover, .kpi:hover, .agent-draft-card:hover {
+  border-color: rgba(181, 137, 38, 0.34);
+  box-shadow: var(--v9-card-shadow-hover);
+}
+.kpi:hover {
+  transform: translateY(-1.5px);
+}
+.agent-cap-grid > button {
+  transition: transform 0.26s var(--v9-ease), border-color 0.22s var(--v9-ease), box-shadow 0.26s var(--v9-ease), background-color 0.2s ease;
+}
+
+/* Editorial Markdown tables: gilded header, subtle zebra striping, tabular numbers */
+.md-table-wrap {
+  border-color: rgba(181, 137, 38, 0.2);
+  box-shadow: 0 6px 20px -18px rgba(15, 26, 21, 0.35);
+}
+.md-table th {
+  background: linear-gradient(180deg, #faf5e8 0%, #f3ecda 100%);
+  border-bottom: 1px solid rgba(181, 137, 38, 0.28);
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+.md-table tbody tr:nth-child(odd) td {
+  background-color: #ffffff;
+  background-image: none;
+}
+.md-table tbody tr:nth-child(even) td {
+  background-color: #f8f4ea;
+  background-image: none;
+}
+.md-table tbody tr:hover td {
+  background-color: #f3ebd6;
+  background-image: none;
+}
+.agent-draft-card.is-superseded {
+  opacity: 0.62;
+  filter: grayscale(0.28);
+  border-style: dashed;
+  border-color: rgba(181, 137, 38, 0.35);
+}
+.agent-clarify-q-muted {
+  color: var(--text-2);
+  font-weight: 500;
+  font-size: 13px;
+}
+.md-table td.md-num,
+.kpi .val,
+.tag,
+.nav-badge,
+.tab-badge,
+.metric-val,
+.tbl td,
+.tbl th {
+  font-variant-numeric: tabular-nums;
+}
+.md-table td.md-num {
+  text-align: right;
+}
+
+/* Crisp gold focus/active polish on composer & trace summary */
+.agent-composer:focus-within {
+  border-color: rgba(181, 137, 38, 0.55);
+  box-shadow: 0 0 0 3px rgba(181, 137, 38, 0.11), 0 12px 32px -18px rgba(11, 26, 21, 0.38);
+}
+.agent-trace > summary,
+.v8-meta-toggle {
+  transition: background-color 0.2s var(--v9-ease), border-color 0.2s var(--v9-ease), color 0.2s var(--v9-ease), transform 0.2s var(--v9-ease);
+}
+
+/* Subtle draft card expansion & status tag refinement */
+.tag {
+  letter-spacing: 0.015em;
+  border: 1px solid rgba(23, 25, 22, 0.06);
+}
+.tag-ok {
+  border-color: rgba(23, 104, 74, 0.2);
+}
 
 /* 单一干净的减动效规则（无 0.01ms !important 粗暴全局覆盖） */
 @media (prefers-reduced-motion: reduce) {

@@ -48,6 +48,7 @@
   };
 
   function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function hasClarification(v) { return isObject(v) && Object.keys(v).length > 0; }
   function clone(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
   function str(v) { return v === null || v === undefined ? '' : String(v); }
 
@@ -113,9 +114,9 @@
       slot_rev: typeof raw.slot_rev === 'number' ? raw.slot_rev : 0,
       kind: str(raw.kind || draft.kind),
       domain: str(raw.domain || draft.domain || 'core'),
-      status: SLOT_STATUSES.indexOf(str(raw.status)) >= 0 ? str(raw.status) : (isObject(raw.clarification) ? 'clarifying' : 'draft'),
+      status: SLOT_STATUSES.indexOf(str(raw.status)) >= 0 ? str(raw.status) : (hasClarification(raw.clarification) ? 'clarifying' : 'draft'),
       action_draft: draft,
-      clarification: isObject(raw.clarification) ? raw.clarification : null,
+      clarification: hasClarification(raw.clarification) ? raw.clarification : null,
       partial_failures: Array.isArray(raw.partial_failures) ? raw.partial_failures.slice() : [],
       edits: {},                 // 待提交补丁（header 字段）
       itemEdits: {},             // { itemId: {field: value} }
@@ -321,8 +322,8 @@
           emit('patch:error');
           return {applied: true, status: 'error', error: s.error};
         }
-        if (resp.status === 'needs_clarification' || isObject(resp.clarification)) {
-          s.clarification = resp.clarification || null;
+        if (resp.status === 'needs_clarification' || hasClarification(resp.clarification)) {
+          s.clarification = hasClarification(resp.clarification) ? resp.clarification : null;
           s.status = 'clarifying';
           s.confirm_token = '';
           s.dirty = false;
@@ -388,8 +389,8 @@
           emit('refresh:conflict');
           return {applied: true, status: MERGE_CONFLICT, conflicts: s.conflicts.length};
         }
-        if (resp.status === 'needs_clarification' || isObject(resp.clarification)) {
-          s.clarification = resp.clarification || null;
+        if (resp.status === 'needs_clarification' || hasClarification(resp.clarification)) {
+          s.clarification = hasClarification(resp.clarification) ? resp.clarification : null;
           s.status = 'clarifying';
           s.confirm_token = '';
           s.conflicts = null;
@@ -498,7 +499,7 @@
         var s = slot(i);
         if (!s) { return {ok: false, reason: 'no_slot'}; }
         if (s.obsolete) { return {ok: false, reason: 'obsolete'}; }
-        if (s.status === 'clarifying' || s.clarification) { return {ok: false, reason: 'needs_clarification'}; }
+        if (s.status === 'clarifying' || hasClarification(s.clarification)) { return {ok: false, reason: 'needs_clarification'}; }
         if (!s.confirm_token) { return {ok: false, reason: 'no_token'}; }
         if (Array.isArray(s.conflicts) && s.conflicts.length && !api.conflictsResolved(i)) { return {ok: false, reason: 'conflict_unresolved'}; }
         if (needsConfirmCode(s) && !str(s.confirm_code).trim()) { return {ok: false, reason: 'confirm_code_required'}; }

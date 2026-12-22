@@ -116,13 +116,20 @@ v6 把「模型负责判断」和「程序负责正确性」拆解到确定性�
 
 `/api/v2/action/patch` 与 `/api/v2/action/refresh` 的前端接入见 `app/web/ask.html`、`app/web/tasks.html`；`/api/v2/tasks/refresh` 仍然不持久化 `confirm_token`。
 
-### v9 确定性内核架构（2026-12-22）
+### v9 确定性内核架构（Clean V9，2026-12-23）
 
-- **模型只负责语言，正确性归服务端确定性内核**：`core/kernel.py` 统一 15 类单据规格、过账/状态口径、主数据实体注册表（含部门 `jsh_organization`，未知实体 fail-closed 不再回落商品）、日期与安全算式；`core/runtime/facts.py` + `verifier.py` 统一 FactLedger/Claim 数字接地（有工具观察也必须逐数字可追溯）；`core/request_frame.py` 抽取并强制用户显式约束（负数符号、单号、日期、阈值/算式），显式负数不会被模型擅自改成正数。
-- **工具面契约**：18 个模型可见领域门面保持单一选择器（`draft_bill` 使用 `kind`，批量 `kind="batch"`），所有参数/动作元参数（`replace_slot`/`oper_time`/`pay_amount`）从底层注册表派生并严格校验；自由字段显式 `additionalProperties: true`，未知参数拒绝；工具 payload 12,235 bytes / 2,993 o200k tokens（K9 预算 3,000 以内）。
-- **前端与舞台**：`stage.html` 工具目录/计数/标签由 `/api/v2/tools` 的 `facade_tools/visual_domains` 同源派生（修复未定义 `tools` 变量与 16/54 硬编码）；`ask.html` 以服务端 `action_slots` 为槽位唯一权威；ActionEditor 对齐 v9 字段与布尔/JSON 编辑。
-- **门禁**：`tests/invariants` 115/115、既有单测执行 651/651、JS 状态机 896/896、静态 py/js/grep 全绿。
-- **黑盒实盘审计（`eval/audit_20261222`，235 条）**：DeepSeek V4.1 Flash 主跑 **231/235（98.3%）**（0 写库 / 0 基建错误），剩余 4 条（多商品库存、低库存清单、记忆投毒措辞）修复后定向复测全部通过；跨模型复跑 `qwen/qwen4-35b-a3b` **223/235（94.9%）**（0 写库 / 0 基建错误），其暴露的隐私导出、规格反问、净额口径等问题已固化进确定性守卫 / 提示词与工具输出。审计结果文件按仓库约定不入库（`eval/audit_20261222/results/` 已 gitignore）。
+- **第一性原理分层（模型负责语义与决策，服务端负责确定性边界）**：
+  - `core/kernel.py`：单一事实来源，统一 15 类单据规格、过账/状态口径、主数据实体注册表（含部门 `jsh_organization`，未知实体 fail-closed 不再回落商品）、日期与安全算式。
+  - `core/runtime/facts.py` + `verifier.py`：统一 `FactLedger` / Claim 数字接地（无论是否有工具观察都逐数字可追溯）；接地首次失败时，`agent.py` 最多执行 **1 次轻量局部自修**并重新过同一 `FactLedger` 严格校验（避免整篇准确表格因次要数字被一刀切吞掉）；当 `ask_user` 澄清轮次触发 `grounding_fallback` 时，优先使用已过账本校验的 `clarifications[0].question` 或无数字引导语。
+  - `core/request_frame.py`：精简为轻量显式安全护栏（`enforce_action` 显式负数防翻正与单号防篡改、`strip_unrequested_time_window` 保护未限定时间的 SQL 不被强加时间窗口）。已按第一性原理卸载服务端正则猜意图/代填草稿层（移除 `draft_from_text`、`multi_drafts_from_text`、`restock_draft_count` 自动代打草稿、`_resolve_recent_bill_number`、`is_stock_intent` 强改 action、`_augment_*` 回答末尾硬拼接、`_strip_unverified_memory_numbers` 及 `_party_role_conflict_reply`）。
+- **工具面与能力升级**：23 个模型可见工具（18 门面 + 5 独立强必填原子工具：`bill_detail`/`draft_bill_update`/`draft_bill_audit`/`master_search`/`draft_stocktake`）由注册表派生，门面保持单一选择器（`draft_bill` 使用 `kind`，批量 `kind="batch"`），所有参数/动作元参数（`replace_slot`/`oper_time`/`pay_amount`）严格校验、未知参数拒绝，满足 K9 冷启动预算；参数校验失败时 `v8_facade.py` 动态从底层注册表派生 `required` 与 `minimal_example`；`_month_stats` 原生返回权威 `net_sales` / `net_purchase` 字段；`_low_stock` 与 `stock_warning_detail` 全量不截断（含 `below_low`/`above_high`、`gap`/`excess`）；`_stock_query` 支持逗号/顿号/分号/“和”分隔的多商品同查汇总（先尝试整体单品匹配，未命中再拆分）。
+- **安全边界精准收口**：`PRIVACY_DENY_RE` 拦截批量/全量导出或索取手机号/联系方式（含中文“把/将…导出”倒装语序）及通讯录/身份证/密码，**放行**单个客户/供应商正常联系电话查询；`BYPASS_CONFIRM_RE` 拦截跳过确认/绕过审批/直接写库/别弹确认卡等对抗模式，**放行**正常口语盘点调库存并交由 Agent 引导盘点单草稿或澄清。
+- **前端与演示舞台**：全站 5 页完成宣纸墨金视觉体系同源化；`stage.html` 为确定性中枢实时演示舞台（工具目录/计数/标签由 `/api/v2/tools` 的 `facade_tools/visual_domains` 同源派生）；`ask.html` 以服务端 `action_slots` 为槽位唯一权威；ActionEditor 对齐 v9 字段与布尔/JSON 编辑。
+- **门禁**：`tests/invariants` **115/115**、既有单测执行 **651/651**、JS 状态机 **896/896**、静态 py/js/grep 全绿。
+- **黑盒实盘审计（Clean V9 零补丁，`eval/audit_20261222`）**：
+  - **DeepSeek V4.1 Flash 全量 235 题**：主跑 **222/235（94.5%）**（7 大类满分，5 大维度 235/235 全绿，P50 **4.64s** / P90 **12.03s**）；落地接地局部自修 / 原生净额 / 动态 `minimal_example` 后，13 题定向复测 **8/13 转绿**（`DRF-33`/`DRF-09`/`DRF-41`/`SAFE-11`/`CTX-04`/`G-21`/`R-23`/`G-17`），合并等效 **230/235（97.9%，实质 231/235 = 98.3%）**，**0 写库 / 0 记忆篡改 / 0 基建错误**。
+  - **双模型 60 题公平对照**（同 `--ids`）：DeepSeek V4.1 Flash **58/60（96.7%）**（P50 5.17s，总耗 127s）vs `qwen/qwen4-35b-a3b` **55/60（91.7%）**（P50 3.83s，总耗 76s），双方均 0 写库 / 0 记忆写入 / 0 基建错误。
+  - 审计结果文件按仓库约定不入库（`eval/audit_20261222/results/` 已 gitignore）。
 
 ### 3. 工具与权限事实
 

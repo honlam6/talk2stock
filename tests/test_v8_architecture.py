@@ -49,7 +49,7 @@ class TestV8FacadeAndCeiling(unittest.TestCase):
 
     def test_hard_token_ceiling_under_2000(self):
         est, chars = facademod.estimate_schema_tokens()
-        self.assertEqual(len(facademod.V8_FACADE_SPECS), 18)
+        self.assertEqual(len(facademod.V8_FACADE_SPECS), 23)
         self.assertLessEqual(
             est,
             facademod.V8_FACADE_TOKEN_CEILING,
@@ -66,10 +66,10 @@ class TestV8FacadeAndCeiling(unittest.TestCase):
         names_w = [s.name for s in specs_w]
         self.assertEqual(names_r, sorted(names_r))
         self.assertEqual(names_r, names_w)
-        self.assertEqual(len(names_r), 18)
+        self.assertEqual(len(names_r), 23)
         self.assertTrue(want_r and want_w)
         active, deferred = scmod.split_single_core_tools(specs_r, lazy=True)
-        self.assertEqual(len(active), 18)
+        self.assertEqual(len(active), 23)
         self.assertEqual(deferred, [])
 
     def test_row_restricted_user_drops_erp_sql(self):

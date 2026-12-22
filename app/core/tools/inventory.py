@@ -158,11 +158,38 @@ def _stock_warning_detail(args, ctx):
         f"{permsmod.sql_depot_item_clause(ctx.perm_ctx, 'mis')} "
         "AND ((IFNULL(mis.low_safe_stock,0)>0 AND IFNULL(cs.current_number,0)<mis.low_safe_stock) "
         "  OR (IFNULL(mis.high_safe_stock,0)>0 AND IFNULL(cs.current_number,0)>mis.high_safe_stock)) "
-        "ORDER BY (IFNULL(cs.current_number,0) - IFNULL(mis.low_safe_stock,0)) ASC LIMIT 50"
+        "ORDER BY (IFNULL(cs.current_number,0) - IFNULL(mis.low_safe_stock,0)) ASC LIMIT 200"
     )
     try:
-        rows = dbmod._run(sql, limit=50)["rows"]
-        return {"count": len(rows), "rows": rows}, f"按仓安全线预警共 {len(rows)} 项。"
+        rows = dbmod._run(sql, limit=200)["rows"]
+        below_low, above_high = [], []
+        for r in rows:
+            stock = float(r.get("stock") or 0)
+            low_safe = float(r.get("low_safe") or 0)
+            high_safe = float(r.get("high_safe") or 0)
+            item = dict(r)
+            if low_safe > 0 and stock < low_safe:
+                item["level"] = "below_low"
+                item["gap"] = round(low_safe - stock, 2)
+                below_low.append(item)
+            if high_safe > 0 and stock > high_safe:
+                item["level"] = "above_high"
+                item["excess"] = round(stock - high_safe, 2)
+                above_high.append(item)
+        parts = [f"按仓安全线预警共 {len(rows)} 项"]
+        if below_low:
+            parts.append(f"低于安全下限 {len(below_low)} 项")
+        if above_high:
+            parts.append(f"高于安全上限 {len(above_high)} 项")
+        note = "（".join([parts[0], "、".join(parts[1:]) + "）"]) if len(parts) > 1 else parts[0] + "。"
+        return {
+            "count": len(rows),
+            "below_low_count": len(below_low),
+            "above_high_count": len(above_high),
+            "below_low": below_low,
+            "above_high": above_high,
+            "rows": rows,
+        }, note
     except Exception as e:
         return {"error": f"预警明细查询失败：{str(e)[:120]}"}, None
 
@@ -283,6 +310,11 @@ def _draft_assemble(args, ctx):
 def _draft_stocktake(args, ctx):
     from .. import actions as actmod
     p = dict(args or {}, biz="stocktake")
+    if isinstance(p.get("items"), list):
+        p["items"] = [
+            ({**it, "actual_qty": it["qty"]} if isinstance(it, dict) and it.get("actual_qty") is None and it.get("qty") is not None else it)
+            for it in p["items"]
+        ]
     action = actmod.resolve_action("bill.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
     return draft_result(action, ctx, "盘点录入草稿",
                         obs_extra={"reverse_hint": action.get("reverse_hint", "")})

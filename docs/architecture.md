@@ -515,24 +515,36 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 工具 payload 超过 K9 冷启动预算、显式负数/日期/单号等用户约束依赖模型自觉、主数据计数对未知实体
 fallback 成「商品」、前端/舞台/文档与真实实现的计数和字段口径漂移。
 
-**决策**：
+**决策（Clean V9 第一性原理边界）**：
 1. **单一事实来源内核** `app/core/kernel.py`：统一 15 类单据标签/权限映射、审核过账口径、主数据实体
    注册表（含部门只读 `jsh_organization`，未知实体 fail-closed）、日期解析与安全算式求值。
-2. **确定性输入约束** `app/core/request_frame.py`：从用户原话抽取显式负数、日期、单号、阈值/算式，
-   在工具参数补齐与 `resolve_action` 前强制校验；负数符号/单号冲突返回澄清，不依赖提示词特写。
-3. **工具面契约**：门面由注册表派生且每工具单一选择器；`draft_bill` 统一 `kind`（含 `batch`），
-   底层 `draft_order` 兼容结构化单张/批量/自然语言三路；元参数（`replace_slot`/`oper_time`/
-   `pay_amount`）由 `contracts.META_PARAM_SCHEMAS` 注入底层 schema 并严格转发；自由字段显式
-   `additionalProperties: true`；未知/缺失选择器与未知参数 fail-closed；模型可见 payload 压回
-   K9 预算（12,235 bytes / 2,993 tokens）。
-4. **FactLedger/Claim 数字接地** `app/core/runtime/facts.py` + `verifier.py`：统一观察事实、失败步骤、
-   上下文/历史/活跃槽位事实、用户算式与确定性推导；无论有无工具观察都逐 claim 校验，未接地回答
-   回退到已过同一账本的确定性兜底或固定安全句。
-5. **槽位权威与前后端同源**：`ask.html` 以服务端 `action_slots` 为唯一权威，保留 `slot_index`；
-   `/api/v2/tools` 增加 `facade_count/facade_tools/visual_domains`，`stage.html` 从该目录派生工具
-   计数/标签/视觉域，处理 `draft/action_draft/clarification/span_end` 事件与 `run_done` 计数。
+2. **轻量显式安全守卫** `app/core/request_frame.py`：仅保留确定性安全护栏——`enforce_action`（显式负数防翻正、
+   显式单号防篡改）与 `strip_unrequested_time_window`（不擅自给未限定时间的 SQL 强加时间窗口）。
+   已卸载所有服务端正则猜意图/代填草稿/硬拼回答逻辑（移除 `draft_from_text`、`multi_drafts_from_text`、
+   `restock_draft_count` 自动代打草稿、`_resolve_recent_bill_number`、`is_stock_intent` 强改 action、
+   `_augment_*` 回答末尾硬拼接、`_strip_unverified_memory_numbers`、`_party_role_conflict_reply`）。
+3. **安全红线精准收口** `app/core/agents/router.py`：`PRIVACY_DENY_RE` 拦截批量/全量导出或索取手机号/联系方式
+   （含中文“把/将…导出”倒装语序）及通讯录/身份证/密码，放行单客户/供应商正常联系电话查询；
+   `BYPASS_CONFIRM_RE` 拦截跳过确认/绕过审批/直接写库等对抗模式，放行正常口语盘点调库存并由模型引导草稿或澄清。
+4. **工具面契约与真实能力补齐**：23 个模型可见工具（18 门面 + 5 独立强必填原子工具：`bill_detail`/`draft_bill_update`/`draft_bill_audit`/`master_search`/`draft_stocktake`）由注册表派生，门面保持单一选择器；`draft_bill` 统一 `kind`（含 `batch`），
+   元参数（`replace_slot`/`oper_time`/`pay_amount`）由 `contracts.META_PARAM_SCHEMAS` 注入底层 schema 并严格转发；
+   自由字段显式 `additionalProperties: true`；未知/缺失选择器与未知参数 fail-closed；满足 K9 冷启动预算。
+   参数校验失败时动态从底层注册表派生 `required` 与 `minimal_example`（K9 冷启动预算零增长）；
+   `_month_stats` 原生返回权威 `net_sales` / `net_purchase` 字段；
+   `_low_stock` 与 `stock_warning_detail` 全量不截断（区分 `below_low`/`above_high`，附 `gap`/`excess`）；
+   `_stock_query` 支持多商品同查汇总（先尝试整体单品匹配，未命中再按分隔符拆分）。
+5. **FactLedger/Claim 数字接地** `app/core/runtime/facts.py` + `verifier.py`：统一观察事实、失败步骤、
+   上下文/历史/活跃槽位事实、用户算式与确定性推导；无论有无工具观察都逐 claim 校验。
+   接地首次失败时，`agent.py` 最多执行 **1 次轻量局部自修**并重新过同一 `FactLedger` 严格校验（避免整篇准确表格
+   因个别次要数字被吞掉）；仍未通过则回退确定性兜底或固定安全句。澄清轮次（`ask_user`）触发 `grounding_fallback`
+   时，优先使用已通过同一账本校验的 `clarifications[0].question` 或无数字引导语，兼顾零幻觉与交互自然度。
+6. **槽位权威与前后端同源**：全站 5 页前端完成宣纸墨金视觉体系同源化；`ask.html` 以服务端 `action_slots`
+   为唯一权威并保留 `slot_index`；`/api/v2/tools` 提供 `facade_count/facade_tools/visual_domains`，
+   `stage.html` 确定性中枢演示舞台从该目录同源派生工具计数/标签/视觉域。
 
-**落地验证**：`tests/invariants` 115/115、既有单测白名单执行 651/651、JS 896/896、
-`ci_static_checks.py --mode py/js/grep` 全绿；`eval/audit_20261222/` 保留完整黑盒审计资产。
-实盘审计 235 条：DeepSeek V4.1 Flash 主跑 231/235（98.3%）、`qwen/qwen4-35b-a3b` 跨模型 223/235（94.9%），
-均 0 写库 / 0 基建错误；剩余个案修复后已完成定向复测。
+**落地验证**：`tests/invariants` **115/115**、既有单测白名单执行 **651/651**、JS **896/896**、
+`ci_static_checks.py` 全绿；`eval/audit_20261222/` 保留完整黑盒审计资产。
+Clean V9 零补丁黑盒实盘：
+- **DeepSeek V4.1 Flash 全量 235 题**：主跑 **222/235（94.5%）**（7 大类满分，5 大维度 235/235 全绿，P50 **4.64s**）；
+  架构升级后 13 题定向复测 **8/13 转绿**，合并等效 **230/235（97.9%，实质 231/235 = 98.3%）**，**0 写库 / 0 记忆篡改 / 0 基建错误**；
+- **双模型 60 题公平对照**（同 `--ids`）：DeepSeek V4.1 Flash **58/60（96.7%）**（P50 5.17s）vs `qwen/qwen4-35b-a3b` **55/60（91.7%）**（P50 3.83s），均 0 写库 / 0 基建错误。

@@ -158,13 +158,15 @@
     return isFinite(n) ? Math.round(n * 100) / 100 : 0;
   }
   var FIELD_LABELS = {
-    party: '往来单位', depot: '仓库', depot_id: '仓库', oper_time: '业务日期',
-    bill_time: '单据日期', remark: '备注', pay_type: '付款方式', pay_amount: '实收/付金额',
-    deposit: '订金', account_id: '结算账户', organ_id: '往来单位', hands_person_id: '经手人',
-    discount_money: '优惠金额', link_number: '关联单号', link_apply: '关联请购单',
+    biz: '单据类型', party: '往来单位', depot: '仓库', depot_id: '仓库', to_depot: '调入仓库',
+    oper_time: '业务日期', bill_time: '单据日期', remark: '备注', pay_type: '付款方式',
+    pay_amount: '实收/付金额', deposit: '订金', account: '结算账户', account_id: '结算账户',
+    organ_id: '往来单位', hands_person_id: '经手人', discount_money: '优惠金额',
+    link_number: '关联单号', link_apply: '关联请购', ftype: '财务类型',
     total_price: '合计金额', change_amount: '本次收付', reason: '操作原因',
     entity: '档案类型', fields: '档案字段', changes: '档案字段', enabled: '启用状态', number: '单据编号',
     id: '编号', name: '商品名称', qty: '数量', unit: '单位', price: '单价',
+    tax_rate: '税率(%)', m_type: '行类型', sn_list: '序列号', batch_number: '批次号', actual_qty: '实盘数量',
     inOutItemId: '收支项目', accountId: '结算账户', billNumber: '关联单号', eachAmount: '金额',
     account_name: '收支项目/账户', amount: '金额'
   };
@@ -312,9 +314,12 @@
         }
       }
     }
+    function hasClar(s) {
+      return !!(s && s.clarification && typeof s.clarification === 'object' && Object.keys(s.clarification).length > 0);
+    }
     function slotDisplayStatus(s) {
       if (s.status === 'committed') return 'committed';
-      if (s.clarification || s.status === 'clarifying') return 'clarifying';
+      if (hasClar(s) || s.status === 'clarifying') return 'clarifying';
       if (s.error || s.obsolete) return 'failed';
       return s.status || 'draft';
     }
@@ -414,14 +419,14 @@
         hintEl.remove();
       }
       var applyBtn = actionsEl.querySelector('.ae-apply-btn');
-      if ((dirty || s.clarification) && !applyBtn && s.status !== 'committed') {
+      if ((dirty || hasClar(s)) && !applyBtn && s.status !== 'committed') {
         applyBtn = h('button', {
           class: 'ae-btn ae-btn-primary ae-apply-btn', type: 'button',
           'aria-label': '应用修改并重新签发',
           onclick: function () { doPatch(s.slot_index); }
         }, ['✓ 应用修改']);
         actionsEl.insertBefore(applyBtn, commitBtn || actionsEl.firstChild);
-      } else if (!(dirty || s.clarification) && applyBtn) {
+      } else if (!(dirty || hasClar(s)) && applyBtn) {
         applyBtn.remove();
       }
       var codeInput = actionsEl.querySelector('.ae-confirm-code');
@@ -432,7 +437,7 @@
 
     function renderBatchBar(slots) {
       var doneCnt = slots.filter(function (x) { return x.status === 'committed'; }).length;
-      var clarCnt = slots.filter(function (x) { return x.status !== 'committed' && (x.clarification || x.status === 'clarifying'); }).length;
+      var clarCnt = slots.filter(function (x) { return x.status !== 'committed' && (hasClar(x) || x.status === 'clarifying'); }).length;
       var failCnt = slots.filter(function (x) { return x.status !== 'committed' && (x.error || x.obsolete); }).length;
       var pendingCnt = slots.length - doneCnt;
       var readySlots = slots.filter(function (x) { return x.status !== 'committed' && !isDirtySlot(x) && store.canCommit(x.slot_index).ok; });
@@ -576,7 +581,7 @@
       if (s.obsolete) {
         wrap.appendChild(h('p', {class: 'ae-obsolete', role: 'alert', text: s.error || '目标已失效'}));
       }
-      if (s.clarification) { wrap.appendChild(renderClarification(s)); }
+      if (hasClar(s)) { wrap.appendChild(renderClarification(s)); }
       else { wrap.appendChild(renderFields(s)); }
       if (d.reverse_hint) {
         wrap.appendChild(h('p', {class: 'ae-reverse-hint', text: '回退说明：' + d.reverse_hint}));
@@ -614,6 +619,37 @@
           }
         });
         input.value = fmtVal(rawVal);
+      } else if (f === 'biz') {
+        var bizOpts = [
+          ['purchase_in', '采购入库 (purchase_in)'],
+          ['purchase_order', '采购订单 (purchase_order)'],
+          ['purchase_apply', '请购单 (purchase_apply)'],
+          ['purchase_return', '采购退货 (purchase_return)'],
+          ['sale_out', '销售出库 (sale_out)'],
+          ['sale_order', '销售订单 (sale_order)'],
+          ['sale_return', '销售退货 (sale_return)'],
+          ['retail_out', '零售出库 (retail_out)'],
+          ['retail_back', '零售退货 (retail_back)'],
+          ['other_in', '其他入库 (other_in)'],
+          ['other_out', '其他出库 (other_out)'],
+          ['allocation_out', '调拨出库 (allocation_out)'],
+          ['assemble', '组装单 (assemble)'],
+          ['disassemble', '拆卸单 (disassemble)'],
+          ['stocktake', '盘点录入 (stocktake)']
+        ];
+        var curBiz = fmtVal(rawVal);
+        if (curBiz && !bizOpts.some(function (o) { return o[0] === curBiz; })) {
+          bizOpts.unshift([curBiz, curBiz]);
+        }
+        input = h('select', {
+          class: 'ae-input', 'aria-label': '字段 ' + labelField(f),
+          'data-field': f, disabled: locked,
+          onchange: function (e) { store.setField(s.slot_index, f, e.target.value); }
+        }, bizOpts.map(function (o) {
+          var opt = h('option', {value: o[0], text: o[1]});
+          if (o[0] === curBiz) opt.selected = true;
+          return opt;
+        }));
       } else {
         var dlId = datalistForField(f);
         input = h('input', {
@@ -695,11 +731,29 @@
 
     function renderItems(s, spec, locked) {
       var d = s.action_draft || {};
-      var rows = (d.payload && (d.payload.items || d.payload.rows)) || [];
-      var hasSub = spec.items.indexOf('qty') >= 0 && spec.items.indexOf('price') >= 0;
+      var p = d.payload || {};
+      var rows = (p && (p.items || p.rows)) || [];
+      var adds = s.itemAdds || [];
+      var bizSub = String(p.biz || p.sub_type || '').toLowerCase();
+      var extCols = { tax_rate: true, m_type: true, sn_list: true, batch_number: true, actual_qty: true };
+      var visibleCols = (spec.items || []).filter(function (f) {
+        if (!extCols[f]) return true;
+        if (f === 'actual_qty' && bizSub === 'stocktake') return true;
+        if (f === 'm_type' && (bizSub === 'assemble' || bizSub === 'disassemble')) return true;
+        var hasInRows = rows.some(function (r) {
+          var v = r && r[f];
+          return v !== undefined && v !== null && String(v).trim() !== '' && !(f === 'tax_rate' && Number(v) === 0);
+        });
+        var hasInAdds = adds.some(function (r) {
+          var v = r && r[f];
+          return v !== undefined && v !== null && String(v).trim() !== '';
+        });
+        return hasInRows || hasInAdds;
+      });
+      var hasSub = visibleCols.indexOf('qty') >= 0 && visibleCols.indexOf('price') >= 0;
       var tbl = h('table', {class: 'ae-items', 'aria-label': '行明细'});
       var headCells = [h('th', {class: 'ae-col-no', text: '#'})]
-        .concat(spec.items.map(function (f) { return h('th', {class: 'ae-col-' + f, text: labelField(f)}); }));
+        .concat(visibleCols.map(function (f) { return h('th', {class: 'ae-col-' + f, text: labelField(f)}); }));
       if (hasSub) { headCells.push(h('th', {class: 'ae-th-num ae-col-sub', text: '小计'})); }
       headCells.push(h('th', {class: 'ae-col-act', text: ''}));
       tbl.appendChild(h('thead', {}, [h('tr', {}, headCells)]));
@@ -711,10 +765,10 @@
         var deleted = !!(s.itemDeletes && s.itemDeletes[key]);
         var tr = h('tr', {'data-item-id': key, class: deleted ? 'is-deleted' : ''});
         tr.appendChild(h('td', {class: 'ae-row-no ae-col-no', text: String(idx + 1)}));
-        spec.items.forEach(function (f) {
+        visibleCols.forEach(function (f) {
           var cur = (s.itemEdits[key] || {})[f];
           var val = cur !== undefined ? cur : (row[f] !== undefined ? row[f] : '');
-          var isNum = f === 'qty' || f === 'price' || f === 'amount' || f === 'eachAmount';
+          var isNum = f === 'qty' || f === 'price' || f === 'amount' || f === 'eachAmount' || f === 'actual_qty' || f === 'tax_rate';
           var dlId = datalistForField(f);
           tr.appendChild(h('td', {class: 'ae-col-' + f}, [h('input', {
             class: 'ae-input' + (isNum ? ' ae-input-num' : ''), type: 'text', value: fmtVal(val),
@@ -733,11 +787,11 @@
         }, ['删'])]));
         tb.appendChild(tr);
       });
-      (s.itemAdds || []).forEach(function (row, addIdx) {
+      adds.forEach(function (row, addIdx) {
         var tr = h('tr', {class: 'is-added', 'data-add-idx': String(addIdx)});
         tr.appendChild(h('td', {class: 'ae-row-no ae-col-no', text: '+' + (addIdx + 1)}));
-        spec.items.forEach(function (f) {
-          var isNum = f === 'qty' || f === 'price' || f === 'amount' || f === 'eachAmount';
+        visibleCols.forEach(function (f) {
+          var isNum = f === 'qty' || f === 'price' || f === 'amount' || f === 'eachAmount' || f === 'actual_qty' || f === 'tax_rate';
           tr.appendChild(h('td', {class: 'ae-col-' + f}, [h('input', {
             class: 'ae-input' + (isNum ? ' ae-input-num' : ''), type: 'text', value: fmtVal(row[f]),
             'aria-label': '新增行 ' + (addIdx + 1) + ' ' + labelField(f), disabled: locked,
@@ -874,7 +928,7 @@
         }));
       }
       // 主按钮放在最顺手位置：未改时直接一键「确认写入」，改过时高亮「应用修改」
-      if (dirty || s.clarification) {
+      if (dirty || hasClar(s)) {
         bar.appendChild(h('button', {
           class: 'ae-btn ae-btn-primary ae-apply-btn', type: 'button',
           'aria-label': '应用修改并重新签发',
