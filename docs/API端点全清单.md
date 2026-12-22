@@ -1,5 +1,7 @@
 # jshERP API 端点清单（实测版）
 
+> 更新日期：2026-12-23（Clean V9 当前版本）。上游 jshERP 339 个端点部分与自研服务端点（第四节）已同步到当前实现。
+
 源码扫描：`jshERP-boot/src/main/java/com/jsh/erp/controller/` 共 **30 个 Controller / 339 个端点**。
 本文档只收录**实际调通过**的接口，附真实返回样例。未实测的按模块列出路径供查阅。
 
@@ -170,17 +172,29 @@ docker logs erp-backend --since 2m 2>&1 | grep "msg :" | sort -u
 ## 四、Talk2Stock 服务端点（`app/server.py`，默认 `:8090`）
 
 > 以下是本仓库自研服务端 API（非 jshERP 上游），写操作一律经人工确认令牌闸门；`/api/v2/*` 的 traces/stage 需管理员。
+> **当前版本 Clean V9（2026-12-23）**：`/api/ask/stream` 开启 `omni.enabled` 后走单核 Agent，
+> 模型可见 **23 个工具**（18 个领域门面 + 5 个独立强必填原子工具；默认 L1 挂载 22，L3 `draft_void` 需管理员）；
+> 注册表共 **55 个工具**（38 L0 / 10 L1 / 6 L2 / 1 L3）。
 
 | 端点 | 方法 | 用途 |
 |------|------|------|
-| `/api/ask` / `/api/ask/stream` | POST | 统一智能助手入口（SSE 流式）；请求体支持 `text/history/previous_actions/images`，响应含 `actions/action_slots/clarifications/drafts/trace_id` |
-| `/api/v2/tools` | GET | 返回注册表 `tools`（55）以及 `facade_count=18`、`facade_tools`、`visual_domains`（舞台/设置同源派生） |
-| `/api/v2/omni/status` | GET | Omni 配置、注册表 `tool_count`、模型可见 `facade_tool_count` 与权限上下文 |
+| `/api/health` | GET | 健康检查（免登录） |
+| `/api/ask` / `/api/ask/stream` / `/api/ask/files` | POST | 统一智能助手入口（SSE 流式 / 多附件）；响应含 `actions/action_slots/clarifications/drafts/trace_id` |
+| `/api/parse` / `/api/parse/stream` / `/api/parse/image` | POST | 一句话/图片解析为草稿 |
+| `/api/resolve` / `/api/commit` / `/api/commit/batch` | POST | 传统录单路径的预览签令牌与确认写入 |
+| `/api/v2/tools` | GET | 返回注册表 `tools`（55）以及 `facade_count`（当前权限过滤后的模型可见工具数，全量 23）、`facade_tools`、`visual_domains`（舞台/设置同源派生） |
+| `/api/v2/omni/status` | GET | Omni 配置、注册表 `tool_count`（55）、模型可见 `facade_tool_count`（23）与权限上下文 |
 | `/api/v2/action/resolve` / `patch` / `refresh` / `commit` / `commit/batch` | POST | ActionDraft v2 解析、零信任补丁/刷新重签、一次性令牌提交与批量提交 |
+| `/api/v2/tasks` / `tasks/run` / `tasks/dismiss` / `tasks/refresh` | GET/POST | 待确认任务队列、定时巡检触发、忽略、审批前刷新重签 |
 | `/api/v2/traces`、`/api/v2/traces/<id>` | GET | 脱敏执行轨迹列表与回放详情（管理员） |
 | `/api/v2/stage/stream` | GET | 舞台跨设备实时事件 SSE（管理员；支持一次性 query token） |
+| `/api/v2/events` / `/api/v2/memory` / `/api/v2/skills` / `/api/v2/exports/<id>` | GET/POST/DELETE | 事件通知、长期记忆、SOP 技能与导出文件（管理员/本人隔离） |
 | `/api/conversations` | GET/POST | 按登录用户隔离的会话历史（写前剥离令牌） |
-| `/api/auth/login` / `/api/auth/me` | POST/GET | ERP 账号登录与会话身份；`Authorization: Bearer <token>` |
-| `/api/sheet/inspect` / `map` / `repair`、`/api/parse/image` | POST | 表格导入检查/映射/自动修复与图片录入路径 |
-| `/api/diagnose` / `/api/procurement/suggest` | POST/GET | 经营诊断（SSE）与确定性补货建议 |
-| `/api/config/llm`、`/api/config/omni` | GET/POST | 管理员模型档案与 Omni 能力开关配置 |
+| `/api/auth/login` / `logout` / `me` / `revoke` | POST/GET | ERP 账号登录、登出、会话身份与令牌吊销；`Authorization: Bearer <token>` |
+| `/api/history` / `/api/meta` / `/api/usage` | GET | 会话历史、服务元信息与 token 用量台账 |
+| `/api/sheet/inspect` / `map` / `repair` / `resolve` / `transform` | POST | 表格导入检查、列映射、自动修复与转换 |
+| `/api/diagnose` / `/api/diagnose/stream` | POST | AI 经营诊断（多步调查 + SSE 轨迹） |
+| `/api/procurement/suggest` / `/api/procurement/draft` | GET/POST | 确定性补货建议与采购草稿 |
+| `/api/dashboard` / `/api/insight` / `/api/alerts` / `/api/daily-report` / `/api/daily/agent` | GET/POST | 看板、经营洞察、主动预警与老板日报/日报 Agent |
+| `/api/bill/reverse` | POST | 已写入单据一键生成反向草稿 |
+| `/api/config` / `/api/config/erp` / `/api/config/llm` / `/api/config/llm/test` / `/api/config/omni` / `/api/my/model` | GET/POST | 管理员配置、模型档案测试与成员私有模型档案 |

@@ -1,5 +1,9 @@
 # 工具收敛、ActionDraft v2、Java 权威字段白名单与权限隔离契约
 
+> **历史规格说明（2026-12-23）**：本规格为 Omni v6 时期定义，保留作契约与测试依据；
+> Clean V9 当前工具面为注册表 55 工具 / 模型可见 23 工具（18 门面 + 5 独立原子工具），
+> 最新实现说明以 [`README.md`](../../../README.md) 与 [`docs/architecture.md`](../../architecture.md) ADR-31 为准。
+>
 > 状态：Omni v6 权威工具与动作契约  
 > 关联文档：[总方案](../Omni-商业级架构设计与执行总方案.md) · [多 Agent 运行时规格](multi-agent-runtime.md) · [全场景编辑与边界矩阵](editing-and-edge-cases.md) · [jshERP API 映射](erp-api-map.md)  
 > 适用工作包：WP-1（业务内核）、WP-2（工具收敛与权限隔离）

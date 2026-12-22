@@ -1,5 +1,10 @@
 # Omni ERP Agent 开发与协作规范（AGENTS.md）
 
+> **历史分支规范 / 基线仍适用**：本文件约束 `feature/omni-erp-agent` 与 `omni-v6/*` 分支的设计与实施；
+> 其中的安全铁律（R1–R16）继续作为全仓库底线。当前主线已演进到 **Clean V9（2026-12-23）**，
+> 工具面为注册表 55 工具 / 模型可见 23 工具（18 门面 + 5 独立原子工具），
+> 当前架构与验证数字以 [`README.md`](../../README.md) 和 [`docs/architecture.md`](../architecture.md) ADR-31 为准。
+
 本文件约束 `feature/omni-erp-agent` 与 `omni-v6/*` 分支上所有模块的设计与实施（含人工与子代理开发）。
 
 ## 0. 权威架构与规格文档索引

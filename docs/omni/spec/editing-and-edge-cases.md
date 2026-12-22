@@ -1,5 +1,9 @@
 # 全场景编辑状态机与商业级边界拦截矩阵（52 条规范）
 
+> **历史规格说明（2026-12-23）**：本规格为 Omni v6 编辑与边界契约，当前仍由
+> `action_editor_core.js` 与 `/api/v2/action/*` 实现；Clean V9 最新工具面与架构见
+> [`README.md`](../../../README.md) 与 [`docs/architecture.md`](../../architecture.md) ADR-31。
+>
 > 状态：Omni v6 权威编辑与边界防御规格  
 > 关联文档：[总方案](../Omni-商业级架构设计与执行总方案.md) · [多 Agent 运行时规格](multi-agent-runtime.md) · [工具与动作契约](tool-and-action-contract.md)  
 > 适用工作包：WP-1（内核校验）、WP-4（对话修订路由）、WP-5（交互编辑器与冲突恢复）、WP-6（编辑与边界专项评测）

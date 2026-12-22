@@ -1,5 +1,9 @@
 # 失败案例与迭代证据 · Agent 升级批次（feature/agent-loop）
 
+> **历史阶段记录**：本文覆盖 v5/v7 前后的失败案例与迭代证据；Clean V9（2026-12-23）当前架构与
+> 黑盒审计见 [`README.md`](../README.md)、[`docs/architecture.md`](architecture.md) ADR-31 与
+> `eval/audit_20261222/`。
+>
 > 用途：课程 Final 报告 failure analysis 素材 + 后续回归防护清单。
 > 每条记录：现象 → 根因 → 修复 → 证据 → 防御。持续追加，日期可追溯（git log 对齐）。
 > 原则：只记真实发生过、有证据链的案例；根因分析到机制层，不停留在"改了就好了"。

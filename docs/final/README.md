@@ -1,5 +1,9 @@
 # Talk2Stock · Final deliverables
 
+> **历史交付归档说明（2026-12-23）**：本目录是课程最终报告/演示文稿的 2026-12-01 交付快照；
+> 当前代码版本为 **Clean V9（2026-12-23）**，架构、工具面与最新黑盒审计数字以仓库根目录
+> [`README.md`](../../README.md) 与 [`docs/architecture.md`](../architecture.md) ADR-31 为准。
+
 Updated 1 December 2026 from `main` (`8a9f527` + refreshed UI evidence in `assets/v3/`).
 
 ## 2026-12-01 v4 (stabilized benchmarks, 2026-11-26 audit, demo credentials & refreshed UI evidence)

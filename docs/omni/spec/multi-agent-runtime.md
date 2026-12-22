@@ -1,5 +1,9 @@
 # 多 Agent 运行时、语义路由、DAG Blackboard 与 Token 预算规格
 
+> **历史规格说明（2026-12-23）**：本规格为 Omni v6 多域 DAG 运行时定义（当前默认 `single_core`，
+> 该路径保留为 `omni.architecture="multi_agent"` 可选架构）；Clean V9 当前实现见
+> [`README.md`](../../../README.md) 与 [`docs/architecture.md`](../../architecture.md) ADR-31。
+>
 > 状态：Omni v6 权威运行时规格（取代 v5 扁平 BM25 + 字符串拼接串行 Supervisor）  
 > 关联文档：[总方案](../Omni-商业级架构设计与执行总方案.md) · [工具与动作契约](tool-and-action-contract.md) · [全场景编辑与边界矩阵](editing-and-edge-cases.md)  
 > 适用工作包：WP-2（路由隔离）、WP-3（运行时韧性与 Token 效率）、WP-4（三模态多 Agent 编排）

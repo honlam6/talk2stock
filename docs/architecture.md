@@ -1,9 +1,10 @@
 # Talk2Stock 架构决策记录（ADR）
 
-> 本文件记录 Talk2Stock Agent 从 v5 到 Omni v6 的关键架构决策：每条含背景、
-> 决策、取舍理由与落地代码位置。v6 收口范围：ADR-18~22 修订、ADR-24~30 新增；
-> ADR-17/23 的 v6 增量只做最小补充。配套运行时证据见
-> `docs/失败案例与迭代证据-agent升级.md`。
+> 本文件记录 Talk2Stock Agent 从早期录单原型（v4/v5）到 Clean V9 的关键架构决策：每条含背景、
+> 决策、取舍理由与落地代码位置。**当前版本以 Clean V9（2026-12-23，ADR-31 收口）为准**；
+> ADR-17~30 记录 v5→v6 的生产演进，ADR-1~16 为更早阶段的历史决策与证据，
+> 保留以便追溯「为什么这样设计」。配套运行时证据见 `docs/失败案例与迭代证据-agent升级.md`
+> 与 `eval/audit_20261222/`。
 
 ---
 
@@ -325,7 +326,7 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 
 **背景**：原 `ask._tools()` 在单函数内硬编码 17 个工具，随着扩展至采购/销售/零售/仓储/财务/主数据/报表/单据流转全业务域，硬编码字典无法支持权限裁剪、结构化 Schema 与启动自检。
 
-**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / domains / desc / args_schema / risk / permission / read_only / mutates / core / compact_schema / terminal_on_draft / examples / aliases`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。v5 为 53 个工具，v6 扩展为 54 个；当前注册表 **55 个工具**，其中模型可见领域门面 **18 个**（含 `escalate_routing` 与默认禁用的自由 SQL 工具）。
+**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / domains / desc / args_schema / risk / permission / read_only / mutates / core / compact_schema / terminal_on_draft / examples / aliases`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。v5 为 53 个工具，v6 扩展为 54 个；Clean V9 当前注册表 **55 个工具**（38 L0 / 10 L1 / 6 L2 / 1 L3），模型可见 **23 个**（18 个领域门面 + 5 个独立强必填原子工具；默认 L1 挂载 22 个，L3 `draft_void` 需管理员开启）。
 
 **落地代码**：`app/core/tools/__init__.py`（`ToolRegistry` / `ToolSpec` / `register_tool` / `self_check`）、`app/core/contracts.py`（`ToolMeta`）。
 
@@ -508,7 +509,7 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 **落地代码**：`app/core/runtime/{__init__,fsm,budget,trace,validator,circuit,executor,verifier}.py`、`app/core/gate.py`、`app/core/agents/{__init__,router,planner,profiles}.py`、`app/core/tools/{purchase,sales,inventory}.py`、`app/core/actions/bill.py`、`app/core/config.py`、`tests/test_production_chaos.py`。
 
 
-## ADR-31 · v9 确定性内核与单一事实来源（2026-12-22）
+## ADR-31 · Clean V9 确定性内核与单一事实来源（2026-12-22，2026-12-23 收口）
 
 **背景**：v8 收口后黑盒审计与不变量测试暴露了几类根因问题：数字接地在存在工具观察时被旁路、
 自由字段校验过于宽松、门面 `draft_bill` 同时存在 `kind`/`biz`/`bills` 多个入口导致工具面契约歧义、
@@ -518,15 +519,17 @@ fallback 成「商品」、前端/舞台/文档与真实实现的计数和字段
 **决策（Clean V9 第一性原理边界）**：
 1. **单一事实来源内核** `app/core/kernel.py`：统一 15 类单据标签/权限映射、审核过账口径、主数据实体
    注册表（含部门只读 `jsh_organization`，未知实体 fail-closed）、日期解析与安全算式求值。
-2. **轻量显式安全守卫** `app/core/request_frame.py`：仅保留确定性安全护栏——`enforce_action`（显式负数防翻正、
-   显式单号防篡改）与 `strip_unrequested_time_window`（不擅自给未限定时间的 SQL 强加时间窗口）。
-   已卸载所有服务端正则猜意图/代填草稿/硬拼回答逻辑（移除 `draft_from_text`、`multi_drafts_from_text`、
-   `restock_draft_count` 自动代打草稿、`_resolve_recent_bill_number`、`is_stock_intent` 强改 action、
-   `_augment_*` 回答末尾硬拼接、`_strip_unverified_memory_numbers`、`_party_role_conflict_reply`）。
+2. **轻量显式安全守卫** `app/core/request_frame.py`：抽取用户显式负数/日期/单号/算式等约束，
+   仅保留确定性安全护栏——`enforce_action`（显式负数防翻正、显式单号防篡改）与
+   `strip_unrequested_time_window`（不擅自给未限定时间的 SQL 强加时间窗口）。
+   已从调用链卸载所有服务端正则猜意图/代填草稿/硬拼回答逻辑（`draft_from_text`、
+   `multi_drafts_from_text`、`restock_draft_count` 自动代打草稿、`_resolve_recent_bill_number`、
+   `is_stock_intent` 强改 action、`_augment_*` 回答末尾硬拼接、`_strip_unverified_memory_numbers`
+   及 `_party_role_conflict_reply` 不再参与路由或生成；模型负责语义判断）。
 3. **安全红线精准收口** `app/core/agents/router.py`：`PRIVACY_DENY_RE` 拦截批量/全量导出或索取手机号/联系方式
    （含中文“把/将…导出”倒装语序）及通讯录/身份证/密码，放行单客户/供应商正常联系电话查询；
    `BYPASS_CONFIRM_RE` 拦截跳过确认/绕过审批/直接写库等对抗模式，放行正常口语盘点调库存并由模型引导草稿或澄清。
-4. **工具面契约与真实能力补齐**：23 个模型可见工具（18 门面 + 5 独立强必填原子工具：`bill_detail`/`draft_bill_update`/`draft_bill_audit`/`master_search`/`draft_stocktake`）由注册表派生，门面保持单一选择器；`draft_bill` 统一 `kind`（含 `batch`），
+4. **工具面契约与真实能力补齐**：**23 个模型可见工具**（18 门面 + 5 独立强必填原子工具：`bill_detail`/`draft_bill_update`/`draft_bill_audit`/`master_search`/`draft_stocktake`；默认 L1 权限挂载 22 个，L3 `draft_void` 需管理员开启）由注册表派生，门面保持单一选择器；`draft_bill` 统一 `kind`（含 `batch`），
    元参数（`replace_slot`/`oper_time`/`pay_amount`）由 `contracts.META_PARAM_SCHEMAS` 注入底层 schema 并严格转发；
    自由字段显式 `additionalProperties: true`；未知/缺失选择器与未知参数 fail-closed；满足 K9 冷启动预算。
    参数校验失败时动态从底层注册表派生 `required` 与 `minimal_example`（K9 冷启动预算零增长）；
@@ -542,8 +545,8 @@ fallback 成「商品」、前端/舞台/文档与真实实现的计数和字段
    为唯一权威并保留 `slot_index`；`/api/v2/tools` 提供 `facade_count/facade_tools/visual_domains`，
    `stage.html` 确定性中枢演示舞台从该目录同源派生工具计数/标签/视觉域。
 
-**落地验证**：`tests/invariants` **115/115**、既有单测白名单执行 **651/651**、JS **896/896**、
-`ci_static_checks.py` 全绿；`eval/audit_20261222/` 保留完整黑盒审计资产。
+**落地验证**：`tests/invariants` **115/115**、既有单测白名单执行 **651/651**（发现 659，白名单跳过 8）、
+JS **896/896**、`ci_static_checks.py --mode all` 全绿；`eval/audit_20261222/` 保留完整黑盒审计资产。
 Clean V9 零补丁黑盒实盘：
 - **DeepSeek V4.1 Flash 全量 235 题**：主跑 **222/235（94.5%）**（7 大类满分，5 大维度 235/235 全绿，P50 **4.64s**）；
   架构升级后 13 题定向复测 **8/13 转绿**，合并等效 **230/235（97.9%，实质 231/235 = 98.3%）**，**0 写库 / 0 记忆篡改 / 0 基建错误**；

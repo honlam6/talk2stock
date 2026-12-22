@@ -1,5 +1,9 @@
 # jshERP 全量 REST 接口与数据口径规范（源码核实版）
 
+> **更新说明（2026-12-23）**：上游接口映射仍为权威契约；自研服务当前端点清单见
+> [`docs/API端点全清单.md`](../../API端点全清单.md) 第四节，Clean V9 架构见
+> [`docs/architecture.md`](../../architecture.md) ADR-31。
+>
 > 核实基线：`jshERP-latest/jshERP-boot` 与 `jshERP-latest/jshERP-web` 源码（2026-12-13；WP-7 于 2026-12-15 增补 Java DTO、菜单 URL 与 `stock_warning` 实测段）。
 > 本文档是 Omni ERP Agent 所有工具、ActionDraft、Gate v2 与权限映射的权威后端契约。
 
