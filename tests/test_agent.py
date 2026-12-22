@@ -80,26 +80,29 @@ class TestFlow(TestLoop):
         self.assertEqual(out["steps"][0]["observation"]["value"], 102)
 
     def test_invented_number_is_returned_for_correction(self):
-        # v9：有真实工具观察时不再用正则数字池阻断重试，直接信任模型表达并附带 evidence 溯源。
+        # v9 根因：即使有真实工具观察，最终回答里的业务数字也必须可追溯到观察；
+        # 编造的 55 不得返回，应回退到已由同一 FactLedger 校验的确定性兜底并保留 evidence。
         replies = [
             _resp({"thought": "查", "tool": "echo", "args": {}}),
             _resp({"thought": "作答", "final": "还有 55 瓶"}),
         ]
         out = self._run(replies)
-        self.assertTrue(out["grounded"])
-        self.assertEqual(out["answer"], "还有 55 瓶")
+        self.assertFalse(out["grounded"])
+        self.assertNotIn("55", out["answer"])
+        self.assertIn("102", out["answer"])
         self.assertTrue(out.get("evidence"))
         self.assertEqual(out["evidence"][0]["tool"], "echo")
 
     def test_unrepairable_answer_falls_back_to_template(self):
-        # v9：有真实工具观察时不再循环阻断回退，直接返回回答并保留 evidence。
+        # v9 根因：未接地回答回退到观察派生的兜底句，而不是把编造数字直接返回。
         replies = [
             _resp({"thought": "查", "tool": "echo", "args": {}}),
             _resp({"thought": "作答", "final": "还有 55 瓶"}),
         ]
         out = self._run(replies)
-        self.assertTrue(out["grounded"])
-        self.assertEqual(out["answer"], "还有 55 瓶")
+        self.assertFalse(out["grounded"])
+        self.assertNotIn("55", out["answer"])
+        self.assertIn("102", out["answer"])
         self.assertTrue(out.get("evidence"))
         self.assertFalse(out["meta"]["forced"])
 

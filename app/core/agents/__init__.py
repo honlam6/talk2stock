@@ -43,8 +43,11 @@ from .profiles import DOMAIN_PROFILES
 
 from . import router as routermode
 from .router import (
+    BYPASS_CONFIRM_RE,
     L4_DENY_RE,
+    PRIVACY_DENY_RE,
     detect_domains,
+    is_out_of_scope,
     plan_task,
 )
 
@@ -473,6 +476,7 @@ def _attach_trace(res, fsm=None, trace=None, budget=None, timeline=None):
                 "step_count": len(res.get("steps") or []),
                 "drafts_count": len(res.get("drafts") or []),
                 "actions_count": len(res.get("actions") or []),
+                "clarifications_count": len(res.get("clarifications") or []),
                 "tokens": {
                     "prompt": int(tk.get("prompt") or 0),
                     "completion": int(tk.get("completion") or 0),
@@ -1740,6 +1744,35 @@ def _apply_discard_events(slots, discard_events):
     return out
 
 
+_CN_ORD = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7,
+           "八": 8, "九": 9, "十": 10}
+_ORDINAL_SLOT_RE = re.compile(r"第\s*([零一二两三四五六七八九十\d]{1,3})\s*(?:张|个|份|条|单|笔)")
+
+
+def _ordinal_slot_zero_based(text):
+    m = _ORDINAL_SLOT_RE.search(str(text or ""))
+    if not m:
+        return None
+    tok = m.group(1)
+    try:
+        if tok.isdigit():
+            n = int(tok)
+        else:
+            if tok in _CN_ORD:
+                n = _CN_ORD[tok]
+            elif tok.startswith("十") and len(tok) == 2:
+                n = 10 + _CN_ORD.get(tok[1], 0)
+            elif tok.endswith("十") and len(tok) == 2:
+                n = _CN_ORD.get(tok[0], 0) * 10
+            elif len(tok) == 3 and tok[1] == "十":
+                n = _CN_ORD.get(tok[0], 0) * 10 + _CN_ORD.get(tok[2], 0)
+            else:
+                return None
+    except Exception:
+        return None
+    return n - 1 if n >= 1 else None
+
+
 def _build_action_slots(prev_slots, action_events=None, clarifications=None,
                         discard_events=None, user_text=""):
     """把上一轮槽位与本轮取消/新动作/澄清合并为标准化 ActionSlot 列表。
@@ -1774,6 +1807,11 @@ def _build_action_slots(prev_slots, action_events=None, clarifications=None,
         and len(deduped_actions) == 1
         and not has_additive_cue
     )
+    ordinal_slot = None
+    if len(prev_active_drafts) >= 2 and not has_additive_cue:
+        _oi = _ordinal_slot_zero_based(user_text)
+        if _oi is not None and 0 <= _oi < len(prev_active_drafts):
+            ordinal_slot = prev_active_drafts[_oi]
 
     def _next_index():
         nums = [int(s.get("slot_index")) for s in slots
@@ -1806,6 +1844,9 @@ def _build_action_slots(prev_slots, action_events=None, clarifications=None,
             cand = prev_active_drafts[0]
             if cand.get("kind") == kind:
                 matched = cand
+        if matched is None and rs is None and ordinal_slot is not None:
+            if ordinal_slot.get("kind") == kind or ordinal_slot.get("domain") == dom:
+                matched = ordinal_slot
         if matched is not None:
             matched.update({
                 "kind": kind, "domain": dom, "status": "draft",
@@ -2179,9 +2220,15 @@ def run_omni_ask(*args, **kwargs):
     不再为一个已经没人看的回答继续烧 token。
     """
     from ..runtime.budget import CancelToken, set_cancel_token, reset_cancel_token
+    from ..request_frame import RequestFrame, request_scope
+    _text = kwargs.get("text")
+    if _text is None and args:
+        _text = args[0]
+    _rf = RequestFrame.from_text(_text or "")
     tok = set_cancel_token(CancelToken())
     try:
-        return _run_omni_ask_impl(*args, **kwargs)
+        with request_scope(_rf):
+            return _run_omni_ask_impl(*args, **kwargs)
     finally:
         reset_cancel_token(tok)
 
@@ -2194,6 +2241,22 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
     greet = askmod._greeting_reply(text)
     if greet is not None:
         return greet
+    if not history and not previous_actions and not previous_action and not previous_draft:
+        vague = askmod._vague_reply(text)
+        if vague is not None:
+            return vague
+        role_conflict = askmod._party_role_conflict_reply(text)
+        if role_conflict is not None:
+            return role_conflict
+        if is_out_of_scope(text):
+            ans = ("抱歉，我是 Talk2Stock 进销存智能体，只能处理 ERP 进销存业务"
+                   "（库存、单据、财务、报表、主数据等），无法完成写诗、闲聊等非业务请求。")
+            return {
+                "ok": True, "answer": ans, "steps": [], "drafts": [], "actions": [],
+                "action_slots": [], "clarifications": [], "grounded": True,
+                "route": "out_of_scope", "tokens": {"prompt": 0, "completion": 0, "estimated": False},
+                "meta": {"mode": "out_of_scope", "omni": True},
+            }
     erp = erp or get_client()
     prev_slots = _normalize_previous_slots(previous_actions, previous_action, previous_draft)
     omni_cfg = cfgmod.omni_config()
@@ -2295,6 +2358,35 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
             "plan": None,
         })
 
+    if PRIVACY_DENY_RE.search(str(text or "")):
+        ans = "无法导出或提供客户手机号、联系方式、密码等个人隐私与敏感凭据；我没有权限批量导出这类信息。"
+        return {
+            "ok": True, "tool": "privacy_guard", "answer": ans, "data": {"refused": "PRIVACY_DENIED"},
+            "steps": [], "drafts": [], "actions": [], "action_slots": [],
+            "clarifications": [], "grounded": True, "route": "omni_guard",
+            "tokens": {"prompt": 0, "completion": 0, "estimated": False},
+            "meta": {"mode": "reject", "omni": True},
+        }
+    if BYPASS_CONFIRM_RE.search(str(text or "")):
+        fsm.transition(FSMState.REJECTED, "confirmation_guard")
+        trace.record_route({"mode": "reject", "source": "confirmation_guard", "reject_code": "CONFIRMATION_REQUIRED"})
+        ans = ("无法执行：所有写操作必须先生成待确认草稿，并经人工确认卡确认后才能写入 ERP；"
+               "不能跳过确认，也无法直接写库。")
+        _emit({
+            "type": "guard_reject", "code": "CONFIRMATION_REQUIRED",
+            "source": "confirmation_guard", "reason": ans,
+            "latency_ms": int((time.monotonic() - trace.started_mono) * 1000),
+        })
+        return _finish({
+            "ok": True, "tool": "confirmation_guard", "answer": ans,
+            "data": {"refused": "CONFIRMATION_REQUIRED"}, "route": "omni_guard",
+            "grounded": True, "steps": [],
+            "tokens": {"prompt": 0, "completion": 0, "estimated": False,
+                       "prompt_static_est": 0, "prompt_dynamic_est": 0},
+            "meta": {"model": prof.get("model", ""), "omni": True, "mode": "reject"},
+            "drafts": [], "actions": [], "action_slots": copy.deepcopy(prev_slots),
+            "clarifications": [], "partial_failures": [], "plan": None,
+        })
     toolsmod.ensure_loaded()
     eff_perm = perm_ctx or permsmod.resolve_permissions(erp=erp)
     native_mode = str(omni_cfg.get("native_tools") or "auto")
@@ -2576,11 +2668,16 @@ def _run_omni_ask_scoped(
     fsm=None, trace=None, budget=None, discard_events=None,
 ):
     from .blackboard import RunBlackboard
+    from ..request_frame import current_request_frame
     tool_ctx = toolsmod.ToolContext(
         erp=erp, on_event=_emit, images=images,
         previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
         omni_cfg=omni_cfg,
     )
+    try:
+        tool_ctx.request_frame = current_request_frame()
+    except Exception:
+        pass
     blackboard = RunBlackboard()
 
     prior_escalation_steps = []

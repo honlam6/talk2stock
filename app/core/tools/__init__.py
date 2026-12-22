@@ -9,6 +9,7 @@
 - `route()` 保留为**未知域兜底检索**（BM25 优先 + 只读核心工具兜底），
   单域专家模式改用 `REGISTRY.for_domain(...)` 全量注入域内 4–9 个工具。
 """
+import copy
 import inspect
 import json
 import re
@@ -56,6 +57,35 @@ def _schema_to_hint(schema):
     return json.dumps(sample, ensure_ascii=False)
 
 
+class _CompactSchemaShim(object):
+    """Make a raw schema dict look like a ToolSpec for compact_args_schema recursion."""
+
+    def __init__(self, d):
+        self.args_schema = d
+        self.compact_schema = {}
+
+    def compact_args_schema(self, max_desc=48):
+        src = self.args_schema or {}
+        props = {}
+        for k, v in (src.get("properties") or {}).items():
+            if not isinstance(v, dict):
+                props[k] = v
+                continue
+            nv = {kk: vv for kk, vv in v.items()
+                  if kk in ("type", "enum", "items", "additionalProperties", "default")}
+            if isinstance(nv.get("items"), dict):
+                it = nv["items"]
+                if it.get("type") == "object" and it.get("properties"):
+                    nv["items"] = _CompactSchemaShim(it).compact_args_schema(max_desc)
+            props[k] = nv
+        out = {"type": "object", "properties": props}
+        if src.get("required"):
+            out["required"] = list(src["required"])
+        if src.get("additionalProperties") is True:
+            out["additionalProperties"] = True
+        return out
+
+
 class ToolSpec(object):
     """工具声明（spec/tool-and-action-contract.md §1.1）。
 
@@ -72,7 +102,14 @@ class ToolSpec(object):
         self.name = str(name)
         self.domain = str(domain)
         self.desc = str(desc)
-        self.args_schema = args_schema or {"type": "object", "properties": {}}
+        schema_src = copy.deepcopy(args_schema) if isinstance(args_schema, dict) else {"type": "object", "properties": {}}
+        props0 = schema_src.setdefault("properties", {})
+        try:
+            for _mp in contractsmod.draft_meta_param_names(self.name):
+                props0.setdefault(_mp, dict(contractsmod.META_PARAM_SCHEMAS[_mp]))
+        except Exception:
+            pass
+        self.args_schema = schema_src
         # 单一结果信封：无论 handler 返回什么形状，都规范化成 (data, note, extra)。
         # 根因修复：历史上 handler 有 tuple / {"error":...} / {"ok":False,...} 三种约定，
         # 执行器只认 tuple，导致 memory/session_search 永远 DIRTY_DATA_ERROR、
@@ -105,7 +142,13 @@ class ToolSpec(object):
             if not isinstance(v, dict):
                 props[k] = v
                 continue
-            nv = {kk: vv for kk, vv in v.items() if kk in ("type", "enum", "items")}
+            nv = {kk: vv for kk, vv in v.items()
+                  if kk in ("type", "enum", "items", "additionalProperties", "default",
+                            "anyOf", "oneOf", "x-action-required", "minimum", "maximum")}
+            if isinstance(nv.get("items"), dict):
+                it = nv["items"]
+                if it.get("type") == "object" and it.get("properties"):
+                    nv["items"] = _CompactSchemaShim(it).compact_args_schema(max_desc)
             desc = str(v.get("description") or "")
             if desc:
                 nv["description"] = desc[:max_desc]
@@ -113,6 +156,9 @@ class ToolSpec(object):
         out = {"type": "object", "properties": props}
         if src.get("required"):
             out["required"] = list(src["required"])
+        for kk in ("anyOf", "oneOf", "x-action-required"):
+            if src.get(kk):
+                out[kk] = copy.deepcopy(src[kk])
         return out
 
     def to_meta(self):

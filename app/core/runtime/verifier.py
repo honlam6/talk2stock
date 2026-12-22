@@ -1,100 +1,47 @@
 #!/usr/bin/env python3
 """统一验证网关（Verification Gate）：
-1. 零观察编造数字拦截；
+1. 数字接地：FactLedger 逐 claim 校验（不再有「有观察即跳过」「零观察一律兜底」旁路）；
 2. 未 commit 草稿却宣称“已完成入库/审核/删除”的完成态误导修正；
-3. DAG 汇总未接地强制回退已接地摘要。
+3. DAG 汇总统一走同一 claim 网关（不再恒真）。
 """
 import re
+
+from .facts import (
+    FactLedger,
+    build_context_ledger,
+    ledger_from_observations,
+)
+
+#: 唯一固定安全兜底句（不含任何业务数字）
+SAFE_UNGROUNDED_ANSWER = "未能通过工具获取该问题所需的系统数据，请补充具体查询条件后重试。"
 
 _WRITE_COMPLETION_CLAIM_RE = re.compile(
     r"(?:已完成|已成功|已经成功|已经帮您|已为您完成|已成功为您)(?:完成|办理)?(?:采购|销售|零售|财务|订单|单据|库存|商品)?(?:入库|出库|审核|反审核|删除|作废|结案|建单|提交|收款|付款|创建|修改|调拨)"
 )
 _PENDING_QUALIFIER_RE = re.compile(r"草稿|待确认|待人工确认|请核对|确认后|预览")
 
-# 零观察防编造：仅拦截与业务/货币/数量单位或指标标签成对出现的数字，
-# 放行列表序号、风险等级 (L1-L4)、槽位号 (#0)、版本号 (v8) 与说明性量词（如「3 条原则」「2 项权限」）。
-_NOISE_CODE_RE = re.compile(
-    r"(?:"
-    r"\bL[1-4]\b"
-    r"|\bv\d+(?:\.\d+)*\b"
-    r"|(?:槽位\s*#?|slot[_\s]*(?:index\s*=\s*)?|#)\d+"
-    r"|/api/v\d+/"
-    r"|\d{4}[-/]\d{1,2}[-/]\d{1,2}"
-    r"|\d{4}年\d{1,2}月(?:\d{1,2}日)?"
-    r"|\d+\s*分钟"
-    r"|(?<!\d)\d+\s*(?:条|个|项)\s*(?:原则|规则|铁律|红线|边界|规定|限制|权限|要求|建议|步骤|说明|原因|注意|提示|功能|能力|模块|维度|方面|问题|选项|条件|场景|类型|字段|操作|要点|策略|方法|方案|区别|例子|示例|技巧)"
-    r")",
-    re.I,
-)
-_ZERO_OBS_LIST_ORD_RE = re.compile(
-    r"(?:^|(?<=[。；;：:\n]))\s*(?:\d{1,2}[.、](?!\d)|[（(]\d{1,2}[）)])\s*",
-    re.MULTILINE,
-)
-_ZERO_OBS_RANK_RE = re.compile(r"第\s*\d{1,2}\s*(?:名|位|条|张|笔|步|个|项|轮)?")
-_BIZ_UNIT_NUM_RE = re.compile(
-    r"(?<![\dA-Za-z_#])(-?\d[\d,]*(?:\.\d+)?)\s*"
-    r"(?:万元|元|块|角|分(?!钟)|笔|单(?!元|位|词|独|纯)|张(?!开|贴)|瓶|箱|件|个|卷|包|条(?!目|件|款)?|根|kg|公斤|吨|%)",
-    re.I,
-)
-_BIZ_CURRENCY_PREFIX_RE = re.compile(r"[¥￥]\s*(-?\d[\d,]*(?:\.\d+)?)")
-_BIZ_LABEL_NUM_RE = re.compile(
-    r"(?:余额|库存|销售额|采购额|欠款|应收|应付|利润|毛利|货值)\s*"
-    r"(?:[:：]|为|是|有|共|约|仅|剩|达)?\s*[¥￥]?\s*(-?\d[\d,]*(?:\.\d+)?)"
-)
-
-
-def _digits_only(text, numbers_in_fn):
-    return set(numbers_in_fn(str(text or "")) or set())
-
-
-def _extract_biz_numbers(text, numbers_in_fn):
-    """仅抽取带业务/货币/数量单位或指标前缀的数字，过滤会话序数与规则/权限编号。"""
-    s = str(text or "")
-    s = _NOISE_CODE_RE.sub(" ", s)
-    s = _ZERO_OBS_LIST_ORD_RE.sub(" ", s)
-    s = _ZERO_OBS_RANK_RE.sub(" ", s)
-    hits = set()
-    for pat in (_BIZ_LABEL_NUM_RE, _BIZ_CURRENCY_PREFIX_RE, _BIZ_UNIT_NUM_RE):
-        for m in pat.finditer(s):
-            raw = m.group(1)
-            if not raw:
-                continue
-            vals = numbers_in_fn(raw) if numbers_in_fn else None
-            if vals:
-                hits.update(vals)
-            else:
-                try:
-                    hits.add(round(float(raw.replace(",", "")), 2))
-                except ValueError:
-                    pass
-    return hits
-
 
 def check_zero_obs_fabrication(answer, steps, observations, goal, numbers_in_fn,
                                answer_numbers_in_fn, is_refusal=False, is_clarification=False,
                                context_numbers=None):
-    """零工具观察时，回答里的业务数字必须来自用户原话（或系统上下文/活跃草稿事实）。
+    """回答里的每个业务数字都必须能回溯到观察/失败步骤/上下文/用户原话/算式事实。
 
-    仅拦截与业务/货币/数量单位或指标标签成对出现的数字；
-    措辞（问号/抱歉/澄清标记）不构成业务数字豁免。
+    不再按「是否 observations 非空」「是否有工具步骤」放行；措辞（问号/抱歉/澄清标记）
+    也不构成豁免。返回 `(ok: bool, missing_sorted: list[float])`。
     """
-    if observations:
-        return True, []
-    steps_used = len([s for s in (steps or []) if isinstance(s, dict) and s.get("tool")])
-    if steps_used > 0:
-        return True, []
     txt = str(answer or "").strip()
     if not txt:
         return True, []
-    biz_nums = _extract_biz_numbers(txt, numbers_in_fn)
-    if not biz_nums:
+    ctx = build_context_ledger(goal=str(goal or ""), context_numbers=context_numbers)
+    ledger = ledger_from_observations(
+        observations, failed_steps=steps, goal=str(goal or ""), context_ledger=ctx,
+    )
+    report = ledger.claim_check(
+        txt, numbers_in_fn=numbers_in_fn, answer_numbers_in_fn=answer_numbers_in_fn,
+    )
+    if report.ok:
         return True, []
-    goal_nums = _digits_only(goal, numbers_in_fn)
-    ctx_nums = set(context_numbers or ())
-    extra = sorted(biz_nums - goal_nums - ctx_nums)
-    if extra:
-        return False, extra[:10]
-    return True, []
+    return False, list(report.ungrounded[:10])
 
 
 def guard_write_completion_claim(answer, has_pending_drafts=False, committed=False):
@@ -111,36 +58,40 @@ def guard_write_completion_claim(answer, has_pending_drafts=False, committed=Fal
     return txt, False
 
 
-def verify_dag_grounding(combined, grounding_pool, goal, fallback_notes, fallback_steps,
-                         numeric_grounded_fn, answer_numbers_in_fn, allow_numbers_fn,
-                         numbers_in_fn, fallback_answer_fn,
-                         is_clarification=False, is_dag=True, context_numbers=None):
-    """非阻断式 provenance 校验：有工具观察时绝不用正则数字池拦截或回退回答。
+def _build_verification_ledger(goal="", steps=None, observations=None,
+                               context_ledger=None, explicit_facts=None,
+                               context_numbers=None):
+    if isinstance(context_ledger, FactLedger):
+        base = context_ledger
+    else:
+        base = build_context_ledger(
+            goal=str(goal or ""), explicit_facts=explicit_facts,
+            context_numbers=context_numbers,
+        )
+    ledger = ledger_from_observations(
+        observations,
+        failed_steps=(steps if steps is not None else None),
+        goal=str(goal or ""),
+        context_ledger=base,
+        explicit_facts=explicit_facts,
+    )
+    if context_numbers is not None:
+        ledger.add_context(context_numbers, source="context", trusted=True)
+    ledger.derive_all()
+    return ledger
 
-    仅在完全无工具观察时保留签名兼容返回。
-    """
-    txt = str(combined or "").strip()
-    if not txt:
-        return txt, True, [], False
-    if grounding_pool:
-        return txt, True, [], False
-    return txt, True, [], False
 
+def verify_answer(answer, *, goal="", steps=None, observations=None,
+                  context_ledger=None, explicit_facts=None, context_numbers=None,
+                  is_clarification=False, is_refusal=False,
+                  trusted_text=False, fallback_answer_fn=None,
+                  fallback_notes=None, fallback_steps=None,
+                  has_pending_drafts=False, committed=False, trace=None,
+                  numbers_in_fn=None, answer_numbers_in_fn=None):
+    """统一终局 claim 网关：任何未接地业务数字都回退为已验证兜底或固定安全句。
 
-def verify_final_response(answer, goal="", steps=None, observations=None,
-                          has_pending_drafts=False, committed=False,
-                          is_refusal=False, is_clarification=False,
-                          is_dag=False,
-                          trace=None, numeric_grounded_fn=None,
-                          answer_numbers_in_fn=None, numbers_in_fn=None,
-                          allow_numbers_fn=None, fallback_answer_fn=None,
-                          fallback_notes=None, trusted_text=False,
-                          context_numbers=None):
-    """统一终局验证入口，记录 Trace 并返回 `(safe_answer, info_dict)`。
-
-    `trusted_text=True` 表示这段文本是**系统自己生成的确定性兜底/失败文案**
-    （不是模型自由生成），其中的步数等数字不构成编造风险，跳过数字接地；
-    写完成态宣称拦截仍然生效。
+    返回 `(safe_answer, info)`；`info["grounded"]` 始终反映**模型原回答**是否通过接地。
+    `trusted_text=True` 只跳过固定系统安全/失败句的数字校验；写完成态拦截仍独立生效。
     """
     txt = str(answer or "")
     info = {
@@ -151,35 +102,65 @@ def verify_final_response(answer, goal="", steps=None, observations=None,
         "ungrounded_numbers": [],
     }
 
-    has_obs = bool(observations)
     if trusted_text:
         info["grounded"] = True
         info["trusted_text"] = True
-    elif has_obs:
-        # v9：有真实工具观察支撑时采用非阻断 provenance，绝不以正则数字池拦截或回退答案
-        info["zero_obs_ok"] = True
-        info["grounded"] = True
-        info["grounding_fallback"] = False
-        info["ungrounded_numbers"] = []
-        if trace is not None:
-            trace.record_verification("numeric_grounding", True, action="pass", detail=None)
-    elif numbers_in_fn is not None and answer_numbers_in_fn is not None:
-        z_ok, z_missing = check_zero_obs_fabrication(
-            txt, steps, observations, goal, numbers_in_fn, answer_numbers_in_fn,
-            is_refusal=is_refusal, is_clarification=is_clarification,
+    else:
+        ledger = _build_verification_ledger(
+            goal=goal, steps=steps, observations=observations,
+            context_ledger=context_ledger, explicit_facts=explicit_facts,
             context_numbers=context_numbers,
         )
-        info["zero_obs_ok"] = z_ok
-        if trace is not None:
-            trace.record_verification(
-                "zero_obs_fabrication", z_ok,
-                action="pass" if z_ok else "blocked",
-                detail={"missing": z_missing} if z_missing else None,
-            )
-        if not z_ok:
+        report = ledger.claim_check(
+            txt, numbers_in_fn=numbers_in_fn, answer_numbers_in_fn=answer_numbers_in_fn,
+        )
+        info["zero_obs_ok"] = bool(report.ok)
+        if report.ok:
+            info["grounded"] = True
+            if trace is not None:
+                trace.record_verification("numeric_grounding", True, action="pass", detail=None)
+                if not observations:
+                    trace.record_verification("zero_obs_fabrication", True, action="pass", detail=None)
+        else:
             info["grounded"] = False
-            info["ungrounded_numbers"] = z_missing
-            txt = "未能通过工具获取该问题所需的系统数据，请补充具体查询条件后重试。"
+            info["zero_obs_ok"] = False
+            info["ungrounded_numbers"] = list(report.ungrounded)
+            if trace is not None:
+                trace.record_verification(
+                    "numeric_grounding", False, action="blocked",
+                    detail={"ungrounded_numbers": list(report.ungrounded)},
+                )
+                if not observations:
+                    trace.record_verification(
+                        "zero_obs_fabrication", False, action="blocked",
+                        detail={"missing": list(report.ungrounded)},
+                    )
+            candidate = None
+            if fallback_answer_fn is not None:
+                f_steps = fallback_steps if fallback_steps is not None else (steps or [])
+                f_notes = list(fallback_notes or [])
+                try:
+                    candidate = fallback_answer_fn(f_notes, f_steps, ledger=ledger)
+                except TypeError:
+                    try:
+                        candidate = fallback_answer_fn(f_notes, f_steps)
+                    except Exception:
+                        candidate = None
+                except Exception:
+                    candidate = None
+                candidate = str(candidate or "").strip()
+            if candidate:
+                cand_report = ledger.claim_check(
+                    candidate, numbers_in_fn=numbers_in_fn,
+                    answer_numbers_in_fn=answer_numbers_in_fn,
+                )
+                if cand_report.ok:
+                    txt = candidate
+                else:
+                    txt = SAFE_UNGROUNDED_ANSWER
+            else:
+                txt = SAFE_UNGROUNDED_ANSWER
+            info["grounding_fallback"] = True
 
     txt2, rewritten = guard_write_completion_claim(
         txt, has_pending_drafts=has_pending_drafts, committed=committed,
@@ -191,3 +172,77 @@ def verify_final_response(answer, goal="", steps=None, observations=None,
             action="rewritten" if rewritten else "pass",
         )
     return txt2, info
+
+
+def verify_dag_grounding(combined, grounding_pool, goal, fallback_notes, fallback_steps,
+                         numeric_grounded_fn, answer_numbers_in_fn, allow_numbers_fn,
+                         numbers_in_fn, fallback_answer_fn,
+                         is_clarification=False, is_dag=True, context_numbers=None):
+    """DAG 汇总接地薄包装：委托统一 `verify_answer`（不再恒真）。"""
+    safe, info = verify_answer(
+        combined,
+        goal=str(goal or ""),
+        steps=fallback_steps,
+        observations=grounding_pool,
+        context_numbers=context_numbers,
+        is_clarification=is_clarification,
+        fallback_answer_fn=fallback_answer_fn,
+        fallback_notes=fallback_notes,
+        fallback_steps=fallback_steps,
+        numbers_in_fn=numbers_in_fn,
+        answer_numbers_in_fn=answer_numbers_in_fn,
+    )
+    return (
+        safe,
+        bool(info.get("grounded")),
+        list(info.get("ungrounded_numbers") or []),
+        bool(info.get("grounding_fallback")),
+    )
+
+
+def verify_final_response(answer, goal="", steps=None, observations=None,
+                          has_pending_drafts=False, committed=False,
+                          is_refusal=False, is_clarification=False,
+                          is_dag=False,
+                          trace=None, numeric_grounded_fn=None,
+                          answer_numbers_in_fn=None, numbers_in_fn=None,
+                          allow_numbers_fn=None, fallback_answer_fn=None,
+                          fallback_notes=None, trusted_text=False,
+                          context_numbers=None,
+                          context_ledger=None, explicit_facts=None,
+                          fallback_steps=None):
+    """统一终局验证入口，记录 Trace 并返回 `(safe_answer, info_dict)`。
+
+    `numeric_grounded_fn`/`allow_numbers_fn` 仅为兼容既有调用签名保留，不作为绕过路径。
+    `trusted_text=True` 表示固定系统安全/失败文案（不是模型自由生成）；写完成态拦截仍生效。
+    """
+    return verify_answer(
+        answer,
+        goal=str(goal or ""),
+        steps=steps,
+        observations=observations,
+        context_ledger=context_ledger,
+        explicit_facts=explicit_facts,
+        context_numbers=context_numbers,
+        is_clarification=is_clarification,
+        is_refusal=is_refusal,
+        trusted_text=trusted_text,
+        fallback_answer_fn=fallback_answer_fn,
+        fallback_notes=fallback_notes,
+        fallback_steps=fallback_steps,
+        has_pending_drafts=has_pending_drafts,
+        committed=committed,
+        trace=trace,
+        numbers_in_fn=numbers_in_fn,
+        answer_numbers_in_fn=answer_numbers_in_fn,
+    )
+
+
+__all__ = [
+    "SAFE_UNGROUNDED_ANSWER",
+    "check_zero_obs_fabrication",
+    "guard_write_completion_claim",
+    "verify_answer",
+    "verify_dag_grounding",
+    "verify_final_response",
+]

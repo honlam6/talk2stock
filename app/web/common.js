@@ -11,6 +11,18 @@ const BIZ = {
   other_in:        { label: '其他入库', party: '往来单位', dir: 'in'  },
   other_out:       { label: '其他出库', party: '往来单位', dir: 'out' },
 };
+// v9 ActionDraft 15 类业务类型（仅用于动作草稿/舞台/编辑器展示；legacy /api/resolve 仍只用 BIZ 6 类）
+const V9_BIZ = Object.assign({}, BIZ, {
+  purchase_apply:  { label: '请购单', party: '供应商', dir: 'in'  },
+  purchase_order:  { label: '采购订单', party: '供应商', dir: 'in'  },
+  sale_order:      { label: '销售订单', party: '客户', dir: 'out' },
+  retail_out:      { label: '零售出库', party: '会员', dir: 'out' },
+  retail_back:     { label: '零售退货', party: '会员', dir: 'in'  },
+  allocation_out:  { label: '调拨出库', party: '内部', dir: 'out' },
+  assemble:        { label: '组装单', party: '内部', dir: 'in'  },
+  disassemble:     { label: '拆卸单', party: '内部', dir: 'out' },
+  stocktake:       { label: '盘点录入', party: '内部', dir: 'in'  },
+});
 
 // ---------- 就地输入/确认弹框（替代 prompt / confirm） ----------
 /** WebView/部分内嵌浏览器不支持 prompt() / confirm()，导致公网部署下直接卡死。

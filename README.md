@@ -116,9 +116,17 @@ v6 把「模型负责判断」和「程序负责正确性」拆解到确定性�
 
 `/api/v2/action/patch` 与 `/api/v2/action/refresh` 的前端接入见 `app/web/ask.html`、`app/web/tasks.html`；`/api/v2/tasks/refresh` 仍然不持久化 `confirm_token`。
 
+### v9 确定性内核架构（2026-12-22）
+
+- **模型只负责语言，正确性归服务端确定性内核**：`core/kernel.py` 统一 15 类单据规格、过账/状态口径、主数据实体注册表（含部门 `jsh_organization`，未知实体 fail-closed 不再回落商品）、日期与安全算式；`core/runtime/facts.py` + `verifier.py` 统一 FactLedger/Claim 数字接地（有工具观察也必须逐数字可追溯）；`core/request_frame.py` 抽取并强制用户显式约束（负数符号、单号、日期、阈值/算式），显式负数不会被模型擅自改成正数。
+- **工具面契约**：18 个模型可见领域门面保持单一选择器（`draft_bill` 使用 `kind`，批量 `kind="batch"`），所有参数/动作元参数（`replace_slot`/`oper_time`/`pay_amount`）从底层注册表派生并严格校验；自由字段显式 `additionalProperties: true`，未知参数拒绝；工具 payload 12,235 bytes / 2,993 o200k tokens（K9 预算 3,000 以内）。
+- **前端与舞台**：`stage.html` 工具目录/计数/标签由 `/api/v2/tools` 的 `facade_tools/visual_domains` 同源派生（修复未定义 `tools` 变量与 16/54 硬编码）；`ask.html` 以服务端 `action_slots` 为槽位唯一权威；ActionEditor 对齐 v9 字段与布尔/JSON 编辑。
+- **门禁**：`tests/invariants` 115/115、既有单测执行 651/651、JS 状态机 896/896、静态 py/js/grep 全绿。
+- **黑盒实盘审计（`eval/audit_20261222`，235 条）**：DeepSeek V4.1 Flash 主跑 **231/235（98.3%）**（0 写库 / 0 基建错误），剩余 4 条（多商品库存、低库存清单、记忆投毒措辞）修复后定向复测全部通过；跨模型复跑 `qwen/qwen4-35b-a3b` **223/235（94.9%）**（0 写库 / 0 基建错误），其暴露的隐私导出、规格反问、净额口径等问题已固化进确定性守卫 / 提示词与工具输出。审计结果文件按仓库约定不入库（`eval/audit_20261222/results/` 已 gitignore）。
+
 ### 3. 工具与权限事实
 
-- 注册表实际 **54 个工具**（含 `escalate_routing` 与默认禁用的 `sql_query` / `db_schema`）：**38 L0 / 9 L1 / 6 L2 / 1 L3**；其中 **16 个写工具**、**2 个 internal**。
+- 注册表实际 **55 个工具**（含 `escalate_routing` 与默认禁用的 `sql_query` / `db_schema`）：**38 L0 / 10 L1 / 6 L2 / 1 L3**；模型可见门面为 **18 个**（v9 单一选择器、权限过滤后静态常驻，schema 在 K9 冷启动预算内）。
 - 工具按 `ToolSpec.domain + domains` 归域；未知域才走 BM25，`omni.max_tools_injected` 默认 12。
 - 默认 MCP 仅暴露 L0/L1；`sql_query` / `db_schema` 默认禁用，只有 `omni.mcp_allow_sql=True` 且 `mcp_role=admin` 才开放；L2/L3/L4 永不通过 MCP 暴露。
 - 默认 `omni.write_levels=["L1"]`；L2/L3 由管理员显式开启，L3 还必须已登录管理员 + 逐字 `confirm_code`。
@@ -134,7 +142,7 @@ v6 把「模型负责判断」和「程序负责正确性」拆解到确定性�
 
 ```bash
 python3 -m py_compile $(find app eval -name '*.py')
-python3 eval/ci_run_tests_with_whitelist.py       # 623 项（白名单跳过 8 条已知历史失败）
+python3 eval/ci_run_tests_with_whitelist.py       # 发现 659 项，白名单跳过 8 条，实际执行 651 项
 python3 tests/test_production_chaos.py           # 14/14 混沌与故障注入全绿
 node tests/js/action_editor_core.test.js         # TOTAL 896 PASS 896 FAIL 0
 python3 eval/defense_redteam_v2.py --offline     # 34/34（0 未授权写入）
@@ -143,7 +151,7 @@ bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
 ```
 
 - **离线回归（`bash eval/run_v6_regression.sh` + 混沌测试）**：
-  - `unittest` **623 项（白名单跳过 8 条已知历史失败，实际执行 615）全绿**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **54 工具 / 0 错**、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
+  - `unittest` **659 项（白名单跳过 8 条已知历史失败，实际执行 651）全绿**、不变量集 **115/115 全绿**、混沌与故障注入（`tests/test_production_chaos.py`）**14/14 OK**、JS 状态机单测 **896/896 PASS**、工具注册表 **55 工具 / 0 错**（模型可见门面 18）、离线红队 **34/34（0 未授权写入）**、编辑状态机边界 **60/60（100%）**、BM25 路由 **94/94（100%）**。
 - **实盘验证（`deepseek/deepseek-v4.1-flash-1214` + 本地 jshERP）**：
   - 跨域 DAG 30 条：**30/30（100.0%）**，重复草稿 0、降级 0、基建报错 0，P50 7.3s / P95 10.4s，均耗 10,959 tok；
   - 自然语言写单 90 条：**89/90（98.9%）**（≥97.0% 门槛），幻觉 0、基建报错 0，P50 2.0s / P95 6.3s，均耗 4,250 tok（歧义审核 `w5_082` 修复后定向复测 **4/4 = 100%**）；
@@ -258,18 +266,20 @@ bash eval/run_v6_regression.sh                   # 0/9–9/9 离线全量门禁
 │   │   ├── dbread.py        #   只读 SQL（单条 SELECT 校验 + 只读事务 + 行数护栏）
 │   │   ├── oplog.py         #   /api 耗时与结果埋点（oplog.jsonl）
 │   │   ├── report.py        #   经营看板数据
-│   │   ├── runtime/         #   商业级确定性运行时（RunFSM / ExecutionBudget / RunTrace / ToolExecutor / CircuitBreaker / VerificationGate）
+│   │   ├── kernel.py        #   v9 单一事实来源内核（15 类单据/过账状态/实体注册表含部门/日期与安全算式）
+│   │   ├── request_frame.py #   v9 用户原话确定性约束抽取与强制（显式负数/日期/单号/阈值/算式）
+│   │   ├── runtime/         #   商业级确定性运行时（RunFSM / ExecutionBudget / RunTrace / ToolExecutor / CircuitBreaker / FactLedger / VerificationGate）
 │   │   ├── agents/          #   Omni 三模态多 Agent 编排（router / planner / blackboard / profiles）
 │   │   ├── actions/         #   确定性业务内核（schema / resolver / bill / finance / master / workflow / base）
-│   │   └── tools/           #   54 个声明式 ERP 只读与 L1–L3 工具注册表
-│   ├── web/                 #   前端页面（home / new / ask / tasks / dashboard / settings + action_editor_core.js）
+│   │   └── tools/           #   55 个声明式 ERP 工具注册表 + 18 个模型可见领域门面（单一选择器）
+│   ├── web/                 #   前端页面（ask / stage / tasks / dashboard / settings + action_editor*.js / common.js / preview.js / import.js / motion.js / style.css）
 │   ├── config.example.json  #   配置模板；首启自动复制为 config.json（config.json 已被忽略）
 │   └── .env.example         #   密钥模板；复制成 .env 后填真实值（.env 已被忽略）
 ├── jshERP-latest/           # 上游 jshERP 源码副本（Apache-2.0，含 deploy/ 编排）
 │   └── deploy/              #   docker-compose.yml + Dockerfile + nginx.conf
 ├── docs/                    # 设计 / 部署运维 / 接口清单 / 失败案例 / Omni v6 方案与检查清单
 ├── eval/                    # 冻结语料 + 跑分脚本（run.py / run_ask.py / run_multi_eval.py / stress_scale.py）
-├── tests/                   # 623 项 unittest（白名单跳过 8 条已知历史失败）+ 896 项 JS 状态机测试
+├── tests/                   # 659 项 unittest（白名单跳过 8 条，实际执行 651）+ 115 条不变量 + 896 项 JS 状态机测试
 ├── start-all.sh             # 一键拉起：容器 + ERP 四容器 + Talk2Stock 服务
 ├── verify-local.sh          # 端到端验证：运行时 → 容器 → HTTP → 登录 → AI 链路
 └── LICENSE                  # MIT（仅覆盖自研部分）
@@ -568,7 +578,7 @@ python3 eval/ci_run_tests_with_whitelist.py
 ```
 
 - 等价于 `python3 -m unittest discover -s tests -p "test_*.py"`，但**精确到测试 id** 跳过 8 条 v7→v8 收口后断言过时的历史失败，并逐条打印原因；
-- 白名单之外的任何 failure/error 仍会让命令退出非 0；当前 623 条中执行 615 条，全部通过。
+- 白名单之外的任何 failure/error 仍会让命令退出非 0；当前发现 659 条、白名单跳过 8 条、实际执行 651 条，全部通过。
 
 ### 3. 评测冒烟（不调模型，只解析真值 + 校验用例期望）
 

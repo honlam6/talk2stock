@@ -142,6 +142,7 @@ def _retail_summary(args, ctx):
                         "price": {"type": "number", "description": "单价，可选"},
                     },
                     "required": ["name"],
+                    "additionalProperties": True,
                 },
             },
         },

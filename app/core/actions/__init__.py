@@ -8,7 +8,9 @@ from ..erp import get_client
 from .base import (
     apply_batch_escalation,
     clarify_if_missing,
+    domain_of_kind,
     is_clarification,
+    make_clarification,
     merge_concurrent_ops,
     patch_action,
     snapshot_hash,
@@ -32,6 +34,26 @@ def resolve_action(kind, payload, erp=None, omni_cfg=None):
     K3 Clarification Gate（ADR-16 / R15）：关键交易要素缺失时**绝不生成可提交草稿与令牌**。
     """
     erp = erp or get_client()
+    # RequestFrame 确定性约束强制（服务端）：显式负数不得被模型改写成正数/日期不丢/单号不冲突
+    try:
+        from ..request_frame import current_request_frame
+        _rf = current_request_frame()
+        if _rf and getattr(_rf, "text", ""):
+            _enf = _rf.enforce_action(kind, payload)
+            if _enf.violations:
+                _v = _enf.violations[0]
+                return make_clarification(
+                    kind, domain_of_kind(kind),
+                    [{"field": _v.get("field") or "constraint",
+                      "label": _v.get("label") or "输入约束",
+                      "reason": _v.get("reason") or ""}],
+                    question=_v.get("message") or "输入约束冲突，请确认后再起草。",
+                    partial_payload=payload if isinstance(payload, dict) else {},
+                )
+            if isinstance(_enf.payload, dict):
+                payload = _enf.payload
+    except Exception:
+        pass
     clar = clarify_if_missing(kind, payload)
     if clar is not None:
         return clar

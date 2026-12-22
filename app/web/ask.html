@@ -157,7 +157,8 @@ const TOOL_LABEL = {
   erp_master:'检索主数据档案', erp_report:'汇总经营报表', erp_sql:'深度数据核对',
   erp_system:'核对系统与权限', draft_bill:'起草进销存单据',
   draft_master:'起草主数据变更', draft_workflow:'起草单据流转', memory:'维护持久记忆',
-  session_search:'检索历史对话', ask_user:'向你确认细节'
+  session_search:'检索历史对话', ask_user:'向你确认细节', cancel_draft:'取消待确认草稿',
+  draft_void:'起草单据作废'
 };
 const RISK_ZH = { L1: '新增写入', L2: '变更确认', L3: '高危作废' };
 const riskZh = r => RISK_ZH[String(r || '').toUpperCase()] || '受控操作';
@@ -491,25 +492,9 @@ function applyDiscardSlotsToUI(payload) {
   } catch (_) {}
 }
 function markSupersededDrafts(newCard) {
-  try {
-    const prevCards = log.querySelectorAll('.agent-draft-card:not(.is-committed):not(.is-superseded)');
-    prevCards.forEach(card => {
-      if (card === newCard) return;
-      if (card.dataset.committed === '1') return;
-      card.classList.add('is-superseded');
-      const head = card.querySelector('.agent-draft-head');
-      if (head && !head.querySelector('.v8-superseded-badge')) {
-        const badge = document.createElement('span');
-        badge.className = 'v8-superseded-badge';
-        badge.textContent = '已由新版替代';
-        head.appendChild(badge);
-      }
-      card.querySelectorAll('button').forEach(btn => {
-        btn.disabled = true;
-        btn.setAttribute('aria-disabled', 'true');
-      });
-    });
-  } catch (_) {}
+  /* 服务端 action_slots 是槽位唯一权威：历史的其它活跃槽位不应被全局禁用；
+     单槽替换/取消由 discard_slots 与服务端 slot diff 处理（保留函数名兼容旧调用）。 */
+  return;
 }
 function welcome() {
   log.innerHTML = '<section class="agent-welcome v8-welcome">'
@@ -1100,7 +1085,9 @@ function answerView(t, _idx, isFresh) {
     body.appendChild(planEditorView(t));
   }
   const draftsList = t.drafts || [];
-  const acts = t.actions || [];
+  const acts = (Array.isArray(t.action_slots) && t.action_slots.length)
+    ? t.action_slots.filter(function (sl) { return sl && sl.status !== 'dismissed'; })
+    : (t.actions || []);
   if (draftsList.length || acts.length) {
     const card = unifiedConfirmView(draftsList, acts, t);
     markSupersededDrafts(card);
@@ -1664,7 +1651,10 @@ let activeActions = [];
 function slotsFromActions(actList) {
   return (actList || []).map(function (a, i) {
     var d = (a && a.action_draft) || a || {};
-    return {slot_index: i, kind: d.kind || '', domain: d.domain || '',
+    return {slot_index: (a && typeof a.slot_index === 'number' ? a.slot_index : i),
+            slot_id: (a && a.slot_id) || '',
+            slot_rev: (a && typeof a.slot_rev === 'number' ? a.slot_rev : 0),
+            kind: (a && a.kind) || d.kind || '', domain: (a && a.domain) || d.domain || '',
             status: (a && a.status) || (a && a.committed ? 'committed' : 'draft'),
             action_draft: d,
             confirm_token: (a && a.confirm_token) || '',
@@ -1675,7 +1665,10 @@ function slotsFromActions(actList) {
 function previousActionsPayload() {
   /* 零信任：只透传槽位与草稿结构，绝不带 confirm_token / before / risk / diff */
   return (activeActions || []).map(function (s) {
-    return {slot_index: s.slot_index || 0, kind: s.kind || '', domain: s.domain || '',
+    return {slot_index: (typeof s.slot_index === 'number' ? s.slot_index : 0),
+            slot_id: s.slot_id || '',
+            slot_rev: (typeof s.slot_rev === 'number' ? s.slot_rev : 0),
+            kind: s.kind || '', domain: s.domain || '',
             status: s.status || 'draft',
             action_draft: ActionEditorCore.stripZeroTrust(s.action_draft || {}),
             clarification: s.clarification || null};
@@ -1683,8 +1676,10 @@ function previousActionsPayload() {
 }
 function syncActiveActions(slots) {
   activeActions = (slots || []).map(function (s, i) {
-    return {slot_index: (typeof s.slot_index === 'number' ? s.slot_index : i), kind: s.kind || '',
-            domain: s.domain || '', status: s.status || 'draft',
+    return {slot_index: (typeof s.slot_index === 'number' ? s.slot_index : i),
+            slot_id: s.slot_id || '',
+            slot_rev: (typeof s.slot_rev === 'number' ? s.slot_rev : 0),
+            kind: s.kind || '', domain: s.domain || '', status: s.status || 'draft',
             action_draft: ActionEditorCore.stripTokens(s.action_draft || {}),
             clarification: s.clarification || null,
             partial_failures: s.partial_failures || []};
@@ -1700,6 +1695,7 @@ function unifiedConfirmView(draftsList, acts, turn) {
       || (turn && turn.draftCommitted && turn.draftCommitted.batch_id === p.batch_id && !turn.draftCommitted.hasOpen);
   });
   const allActsCommitted = acts.every(a => !!(a && (a.committed || a.status === 'committed')));
+  const actionActs = acts.filter(a => a && ((a.action_draft && a.action_draft.kind) || (a.kind && ActionEditorCore.ACTION_KINDS.indexOf(a.kind) >= 0)));
   if (totalCount > 0 && allBillsCommitted && allActsCommitted) {
     wrap.dataset.committed = '1';
     wrap.classList.add('is-committed');
@@ -1708,11 +1704,11 @@ function unifiedConfirmView(draftsList, acts, turn) {
   head.innerHTML = '<span class="agent-draft-icon">⚡</span><strong>' + (wrap.dataset.committed === '1' ? '已写入 ERP' : '待确认草稿') + '</strong><span>共 ' + totalCount + ' 项 · 核对后写入 ERP</span>';
   wrap.appendChild(head);
   const inner = node('agent-unified-body');
-  if (acts.length) {
+  if (actionActs.length) {
     const isV6 = a => { const d = (a && a.action_draft) || a || {}; return !!d.kind && ActionEditorCore.ACTION_KINDS.indexOf(d.kind) >= 0; };
-    const v6 = acts.filter(isV6);
+    const v6 = actionActs.filter(isV6);
     if (v6.length) inner.appendChild(actionWorkspaceView(v6, turn, true));
-    acts.filter(a => !isV6(a)).forEach(a => inner.appendChild(actionCardView(a, turn, true)));
+    actionActs.filter(a => !isV6(a)).forEach(a => inner.appendChild(actionCardView(a, turn, true)));
   }
   draftsList.forEach(p => inner.appendChild(draftView(p, turn, true)));
   wrap.appendChild(inner);
@@ -1763,9 +1759,17 @@ function actionWorkspaceView(actList, turn, embedded) {
     });
     function sync() {
       // 只有最新一轮才更新“当前待确认槽位”，避免历史轮次的异步挂载覆盖最新状态
-      if (turn && turn === latestAnswerTurn()) syncActiveActions(ed.store.slots());
+      const sls = ed.store.slots().map(function (sl) {
+        return {slot_index: sl.slot_index, slot_id: sl.slot_id || '', slot_rev: sl.slot_rev || 0,
+                kind: sl.kind || (sl.action_draft && sl.action_draft.kind) || '',
+                domain: sl.domain || (sl.action_draft && sl.action_draft.domain) || '',
+                status: sl.status, action_draft: sl.action_draft, confirm_token: sl.confirm_token || '',
+                clarification: sl.clarification, partial_failures: sl.partial_failures};
+      });
+      if (turn && turn === latestAnswerTurn()) syncActiveActions(sls);
       if (turn) {
-        turn.actions = ed.store.slots().map(function (sl) {
+        turn.action_slots = sls;
+        turn.actions = sls.map(function (sl) {
           return {action_draft: sl.action_draft, confirm_token: sl.confirm_token || '', status: sl.status,
                   clarification: sl.clarification, partial_failures: sl.partial_failures,
                   committed: sl.status === 'committed'};

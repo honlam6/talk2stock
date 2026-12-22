@@ -116,6 +116,8 @@ MASTER_FIELD_SCHEMAS = {
             "进价": "meList.purchaseDecimal", "采购价": "meList.purchaseDecimal",
             "purchase_price": "meList.purchaseDecimal", "purchaseDecimal": "meList.purchaseDecimal",
             "零售价": "meList.commodityDecimal", "retail_price": "meList.commodityDecimal",
+            "售价": "meList.commodityDecimal", "sale_price": "meList.commodityDecimal",
+            "selling_price": "meList.commodityDecimal",
             "commodityDecimal": "meList.commodityDecimal",
             "批发价": "meList.wholesaleDecimal", "wholesale_price": "meList.wholesaleDecimal",
             "wholesaleDecimal": "meList.wholesaleDecimal",
@@ -244,6 +246,7 @@ MASTER_CREATE_ARGS_SCHEMA = {
         },
         "fields": {
             "type": "object",
+            "additionalProperties": True,
             "description": (
                 f"主数据字段字典；entity=supplier 必须包含 supplier（名称）与 type（{_MASTER_TYPE_ENUM}）；"
                 "例如新建客户：{\"supplier\":\"cuhksz\",\"type\":\"客户\"}"

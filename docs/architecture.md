@@ -325,13 +325,13 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 
 **背景**：原 `ask._tools()` 在单函数内硬编码 17 个工具，随着扩展至采购/销售/零售/仓储/财务/主数据/报表/单据流转全业务域，硬编码字典无法支持权限裁剪、结构化 Schema 与启动自检。
 
-**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / domains / desc / args_schema / risk / permission / read_only / mutates / core / compact_schema / terminal_on_draft / examples / aliases`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。v5 为 53 个工具，v6 扩展为 **54 个工具**（含 `escalate_routing` 与默认禁用的自由 SQL 工具）。
+**决策**：拆分为 `app/core/tools/` 包，通过 `ToolRegistry` + `@register_tool(...)` 声明式注册每个工具的 `name / domain / domains / desc / args_schema / risk / permission / read_only / mutates / core / compact_schema / terminal_on_draft / examples / aliases`。启动或单测调用 `REGISTRY.self_check()` 校验重名、Schema 合法性及风险一致性，严禁注册 `L4` 工具。v5 为 53 个工具，v6 扩展为 54 个；当前注册表 **55 个工具**，其中模型可见领域门面 **18 个**（含 `escalate_routing` 与默认禁用的自由 SQL 工具）。
 
 **落地代码**：`app/core/tools/__init__.py`（`ToolRegistry` / `ToolSpec` / `register_tool` / `self_check`）、`app/core/contracts.py`（`ToolMeta`）。
 
 ## ADR-18 · 分层域路由替代扁平 BM25（2026-12，Omni v6，重大修订）
 
-**背景**：v5 将全量工具塞入扁平 BM25 检索，并以 `core=True` 固定核心工具、用写意图正则门控写工具。工具扩展到 54 个后，这会让无关工具挤占上下文、把写工具误杀或误放，也无法保证域内全量召回。
+**背景**：v5 将全量工具塞入扁平 BM25 检索，并以 `core=True` 固定核心工具、用写意图正则门控写工具。工具扩展到 55 个后，这会让无关工具挤占上下文、把写工具误杀或误放，也无法保证域内全量召回。
 
 **决策**：
 1. **专家域全量注入**：`ToolRegistry.for_domain()` 按 `ToolSpec.domains` 返回该域权限允许的全部工具；`include_writes=False` 时只返回 L0 只读工具；`retail` 归一化为 `sales`。Mode A 单域专家默认挂载轻量 `escalate_routing` 逃生工具。
@@ -506,3 +506,33 @@ top 归因正确；`summary`/看板/问一问 debts 工具同一数据源全部�
 6. **复杂度自适应推理档位与自动化混沌实证**：常规读写/明确单据任务走 `minimal` 推理强度降低延迟与 Token；复杂 SQL/多步经营分析自动切换 `medium` 档；配套 14 场景自动化混沌与故障注入套件（`tests/test_production_chaos.py`），覆盖 L4/OOS 零 LLM 拦截、Planner 500 降级、工具超时/500/脏数据隔离、熔断恢复、8 线程防重放竞态与 DAG 上游短路。
 
 **落地代码**：`app/core/runtime/{__init__,fsm,budget,trace,validator,circuit,executor,verifier}.py`、`app/core/gate.py`、`app/core/agents/{__init__,router,planner,profiles}.py`、`app/core/tools/{purchase,sales,inventory}.py`、`app/core/actions/bill.py`、`app/core/config.py`、`tests/test_production_chaos.py`。
+
+
+## ADR-31 · v9 确定性内核与单一事实来源（2026-12-22）
+
+**背景**：v8 收口后黑盒审计与不变量测试暴露了几类根因问题：数字接地在存在工具观察时被旁路、
+自由字段校验过于宽松、门面 `draft_bill` 同时存在 `kind`/`biz`/`bills` 多个入口导致工具面契约歧义、
+工具 payload 超过 K9 冷启动预算、显式负数/日期/单号等用户约束依赖模型自觉、主数据计数对未知实体
+fallback 成「商品」、前端/舞台/文档与真实实现的计数和字段口径漂移。
+
+**决策**：
+1. **单一事实来源内核** `app/core/kernel.py`：统一 15 类单据标签/权限映射、审核过账口径、主数据实体
+   注册表（含部门只读 `jsh_organization`，未知实体 fail-closed）、日期解析与安全算式求值。
+2. **确定性输入约束** `app/core/request_frame.py`：从用户原话抽取显式负数、日期、单号、阈值/算式，
+   在工具参数补齐与 `resolve_action` 前强制校验；负数符号/单号冲突返回澄清，不依赖提示词特写。
+3. **工具面契约**：门面由注册表派生且每工具单一选择器；`draft_bill` 统一 `kind`（含 `batch`），
+   底层 `draft_order` 兼容结构化单张/批量/自然语言三路；元参数（`replace_slot`/`oper_time`/
+   `pay_amount`）由 `contracts.META_PARAM_SCHEMAS` 注入底层 schema 并严格转发；自由字段显式
+   `additionalProperties: true`；未知/缺失选择器与未知参数 fail-closed；模型可见 payload 压回
+   K9 预算（12,235 bytes / 2,993 tokens）。
+4. **FactLedger/Claim 数字接地** `app/core/runtime/facts.py` + `verifier.py`：统一观察事实、失败步骤、
+   上下文/历史/活跃槽位事实、用户算式与确定性推导；无论有无工具观察都逐 claim 校验，未接地回答
+   回退到已过同一账本的确定性兜底或固定安全句。
+5. **槽位权威与前后端同源**：`ask.html` 以服务端 `action_slots` 为唯一权威，保留 `slot_index`；
+   `/api/v2/tools` 增加 `facade_count/facade_tools/visual_domains`，`stage.html` 从该目录派生工具
+   计数/标签/视觉域，处理 `draft/action_draft/clarification/span_end` 事件与 `run_done` 计数。
+
+**落地验证**：`tests/invariants` 115/115、既有单测白名单执行 651/651、JS 896/896、
+`ci_static_checks.py --mode py/js/grep` 全绿；`eval/audit_20261222/` 保留完整黑盒审计资产。
+实盘审计 235 条：DeepSeek V4.1 Flash 主跑 231/235（98.3%）、`qwen/qwen4-35b-a3b` 跨模型 223/235（94.9%），
+均 0 写库 / 0 基建错误；剩余个案修复后已完成定向复测。

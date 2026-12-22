@@ -1442,7 +1442,7 @@ function showMultiPreview(bills, extra) {
   });
   renderAll();
   // 已有/将新建标签依赖主数据池——问一问等页面首次打开时 MD 还是空的，这里补拉
-  // 并重渲染（不阻塞首帧；bill.html 已提前 loadMaster，这里只兜底）
+  // 并重渲染（不阻塞首帧；智能助手页已提前 loadMaster，这里只兜底）
   if (!MD.loaded) loadMaster().then(renderAll).catch(() => {});
 }
 

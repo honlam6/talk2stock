@@ -204,9 +204,9 @@ def _t_stock_value(args, ctx):
 
 @register_tool(
     name="master_count", domain="master", core=False,
-    desc="查系统里有多少个供应商/客户/商品/仓库/账户/单位/分类（一步出准确数，排除停用和软删除）",
+    desc="查系统里有多少个供应商/客户/商品/仓库/账户/单位/分类/部门（一步出准确数，排除停用和软删除）",
     args_schema=_obj_schema({
-        "entity": {"type": "string", "description": "供应商|客户|商品|仓库|账户|单位|分类|收支项目"},
+        "entity": {"type": "string", "description": "供应商|客户|商品|仓库|账户|单位|分类|收支项目|部门"},
     }),
     args_hint='{"entity":"供应商|客户|商品|仓库|账户|单位|分类|收支项目"}',
     examples=["系统里有多少个供应商", "有多少种商品", "统计客户仓库和账户总数"],
@@ -342,22 +342,67 @@ def _t_db_schema(args, ctx):
     return dbmod.db_schema(args)
 
 
+_DRAFT_BIZ_ENUM = [
+    "purchase_apply", "purchase_order", "purchase_in", "purchase_return",
+    "sale_order", "sale_out", "sale_return", "retail_out", "retail_back",
+    "other_in", "other_out", "allocation_out", "assemble", "disassemble", "stocktake",
+]
+_DRAFT_ITEM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "qty": {"type": "number"},
+        "unit": {"type": "string"},
+        "price": {"type": "number"},
+        "actual_qty": {"type": "number"},
+        "tax_rate": {"type": "number"},
+        "material_id": {"type": "integer"},
+        "model": {"type": "string"},
+        "m_type": {"type": "string"},
+    },
+    "required": ["name"],
+    "additionalProperties": True,
+}
+_DRAFT_BILL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string", "description": "用户的业务原话"},
+        "attachment": {"type": "string", "description": "附件编号或文件名"},
+        "biz": {"type": "string", "enum": _DRAFT_BIZ_ENUM, "description": "单据业务类型"},
+        "party": {"type": "string"},
+        "depot": {"type": "string"},
+        "to_depot": {"type": "string"},
+        "account": {"type": "string"},
+        "pay_type": {"type": "string"},
+        "remark": {"type": "string"},
+        "items": {"type": "array", "items": _DRAFT_ITEM_SCHEMA},
+        "bills": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+    },
+    "anyOf": [{"required": ["text"]}, {"required": ["bills"]}, {"required": ["biz", "items"]}],
+}
+
+
 @register_tool(
     name="draft_order", domain="core", core=True, risk="L1", read_only=False,
     desc="用户要录单/新建出入库单/生成草稿时直接调用（支持采购入库/销售出库/退货/其他出入库；只出预览绝不写库）",
-    args_schema=_obj_schema({
-        "text": {"type": "string", "description": "用户的业务原话（结合会话补全代词）"},
-        "attachment": {"type": "string", "description": "有附件时传编号或文件名；无附件留空"},
-    }, required=["text"]),
-    args_hint='{"text":"用户的业务原话（结合会话补全代词）","attachment":"有附件时传编号或文件名；无附件留空"}',
+    args_schema=_DRAFT_BILL_SCHEMA,
+    args_hint='{"text":"用户的业务原话（结合会话补全代词）"}',
     examples=["给永辉卖50瓶可乐", "进货100卷拉伸膜", "会员零售出库 3 瓶雪碧，微信收款", "录一张销售退货单"],
     domains=["core", "purchase", "sales"],
     aliases=["录单", "开单", "出入库"],
     terminal_on_draft=True,
 )
 def _t_draft_order(args, ctx):
+    p = dict(args or {})
+    # 统一适配器：结构化单张 / 批量 / 自然语言原话三条路径都收口到同一工具。
+    if isinstance(p.get("bills"), list) and p.get("bills"):
+        from . import v8_facade as _facade
+        return _facade.execute_draft_bill_batch(p, ctx)
+    if p.get("biz") and isinstance(p.get("items"), list) and p.get("items"):
+        from . import v8_facade as _facade
+        return _facade.execute_draft_bill_structured(p, ctx)
     return askmod._draft_order(
-        args, ctx.erp, on_event=ctx.on_event,
+        p, ctx.erp, on_event=ctx.on_event,
         images=ctx.images, previous_draft=ctx.previous_draft,
         attachments=ctx.attachments,
     )

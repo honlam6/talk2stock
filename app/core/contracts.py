@@ -62,6 +62,33 @@ ZERO_TRUST_DROPPED_KEYS = (
     "before", "before_hash", "risk", "confirm_code", "diff", "errors", "warnings",
 )
 
+#: 起草类工具通用动作元参数（一等 schema 契约，由 ToolSpec 自动注入草稿工具并派生到门面）
+META_PARAM_SCHEMAS = {
+    "replace_slot": {"type": "integer", "minimum": 0, "description": "原地替换槽位号"},
+    "oper_time": {"type": "string", "description": "业务日期 YYYY-MM-DD"},
+    "pay_amount": {"type": "number", "description": "实付/实收金额"},
+}
+DRAFT_META_PARAMS = {
+    "bill": ("replace_slot", "oper_time", "pay_amount"),
+    "finance": ("replace_slot", "oper_time", "pay_amount"),
+    "master": ("replace_slot",),
+    "workflow": ("replace_slot",),
+}
+_DRAFT_FAMILY = {
+    "draft_order": "bill", "draft_purchase_order": "bill", "draft_sales_order": "bill",
+    "draft_order_to_bill": "bill", "draft_transfer": "bill", "draft_assemble": "bill",
+    "draft_stocktake": "bill",
+    "draft_finance": "finance", "draft_finance_update": "finance",
+    "draft_master_create": "master", "draft_master_update": "master", "draft_master_toggle": "master",
+    "draft_bill_update": "workflow", "draft_bill_audit": "workflow",
+    "draft_order_close": "workflow", "draft_bill_void": "workflow",
+}
+
+
+def draft_meta_param_names(tool_name):
+    fam = _DRAFT_FAMILY.get(str(tool_name or ""))
+    return DRAFT_META_PARAMS.get(fam, ()) if fam else ()
+
 
 def _as_dict(v):
     return dict(v) if isinstance(v, dict) else {}

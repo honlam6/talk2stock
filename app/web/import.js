@@ -92,7 +92,7 @@ function open(options) {
   }
   function applyRepairCleanup() {
     // map 自带修复环时，applied 字段已写回 result；行内 problems 需同步剔除
-    // 已解除的条目，否则已修好的行仍显示「待处理」（与 bill.html 同口径）。
+    // 已解除的条目，否则已修好的行仍显示「待处理」（与智能助手草稿同口径）。
     ((st.repair || {}).applied || []).forEach(f => {
       const d = ((st.result || {}).drafts || [])[f.row_index];
       if (d) d.problems = problemAfter(d, f);

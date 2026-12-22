@@ -23,11 +23,14 @@ from . import config as cfgmod
 from .prompts import V8_JSON_SYSTEM, V8_NATIVE_SYSTEM, V8_JSON_PROTOCOL
 from . import llm as llmmod
 from .runtime import (
+    SAFE_UNGROUNDED_ANSWER,
     TOOL_CIRCUIT_BREAKER,
     CancelToken,
     ExecutionBudget,
+    FactLedger,
     LoopDetector,
     UsageLedger,
+    build_context_ledger,
     cancel_current,
     check_zero_obs_fabrication,
     current_cancel_token,
@@ -35,11 +38,14 @@ from .runtime import (
     execute_readonly_parallel,
     execute_tool_with_guard,
     is_cancelled,
+    ledger_from_observations,
     reset_cancel_token,
     reset_usage_ledger,
     set_cancel_token,
     set_usage_ledger,
+    verify_answer,
 )
+from .runtime import facts as _facts
 
 OBS_MAX_CHARS = 6000   # 单步观察喂回 prompt 的上限（token 预算；trace 里存全量）
 DEFAULT_MAX_STEPS = 8   # 给足多工具并行/串行查证与自纠余量，避免复杂查询中途耗尽步数
@@ -123,236 +129,58 @@ LOOP_PROMPT = """你是 Talk2Stock 的统一业务 Agent，负责理解用户意
 {goal}"""
 
 
-_LIST_ORDINAL_RE = re.compile(
-    r"(?:^|(?<=[。；;：:\n]))\s*(?:\d{1,2}[.、](?!\d)|[（(]\d{1,2}[）)])\s*", re.MULTILINE)
-_RANK_ORDINAL_RE = re.compile(r"第\s*\d{1,2}\s*(?:名|位|条|张|笔|步)?")
-_CN_RANK_ORDINAL_RE = re.compile(r"第[零〇一二两三四五六七八九十百千万亿叁肆伍陆柒捌玖拾佰仟]{1,8}\s*(?:名|位|条|张|笔|步)?")
-_API_VERSION_RE = re.compile(r"/api/v\d+/")
-_RISK_LEVEL_RE = re.compile(r"\bL[1-4]\b", re.I)
+# 数字抽取 / 噪声剥离 / 展示变体 / 推导规则统一由 runtime.facts 单一来源提供；
+# 以下兼容包装保持既有内部函数名与签名（供单测与上层调用）。
 
 
 def _strip_list_ordinals(text):
-    """剥离有序列表序号（1. / 1、/ (1) / （1））、排名序数（第 1 / 第 2 名）、风险等级（L1~L4）和 API 路径版本号（/api/v2/），
-    避免把非业务数字误判为模型编数。"""
-    s = str(text or "")
-    s = _API_VERSION_RE.sub("/api/v/", s)
-    s = _RISK_LEVEL_RE.sub("L", s)
-    s = _LIST_ORDINAL_RE.sub("", s)
-    s = _RANK_ORDINAL_RE.sub("第名", s)
-    s = _CN_RANK_ORDINAL_RE.sub("第名", s)
-    return s
-
-
-_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
-              "六": 6, "七": 7, "八": 8, "九": 9, "叁": 3, "肆": 4, "伍": 5,
-              "陆": 6, "柒": 7, "捌": 8, "玖": 9}
-_CN_UNITS = {"十": 10, "拾": 10, "百": 100, "佰": 100, "千": 1000, "仟": 1000,
-             "万": 10000, "亿": 100000000}
-#: 必须含至少一个单位字（十/百/千/万/亿），否则「一律」「一共」这类词会被误判成数字
-_CN_NUM_RE = re.compile(r"[零〇一二两三四五六七八九叁肆伍陆柒捌玖]*(?:[十拾百佰千仟万亿][零〇一二两三四五六七八九叁肆伍陆柒捌玖]*)+")
+    """剥离序号/排名/风险等级/API 版本/槽位号/日期时间/规则计数等噪声（统一委托 facts）。"""
+    return _facts.strip_claim_noise(text)
 
 
 def _cn_to_float(seq):
-    total, section, num = 0.0, 0.0, 0.0
-    for ch in seq:
-        if ch in _CN_DIGITS:
-            num = _CN_DIGITS[ch]
-        elif ch in _CN_UNITS:
-            unit = _CN_UNITS[ch]
-            if unit >= 10000:
-                section = (section + (num or 0)) * unit
-                total += section
-                section = 0.0
-            else:
-                section += (num or 1) * unit
-            num = 0.0
-    return round(total + section + num, 2)
+    return _facts._cn_to_float(seq)
 
 
 def _numbers_in(text):
-    """抽出文本里所有数字（含千分位/小数/中文数字），按数值归一化——100.00 与 100.0 视为同一个数。
-
-    用 (?<!\\d)-? 避免把日期 "2026-11-25" 的 "-11"、"-25" 误当成负数。
-    中文数字必须带单位字，避免「一律/一共」误伤。"""
-    out = set()
-    for raw in re.findall(r"(?<!\d)-?\d[\d,]*(?:\.\d+)?", text or ""):
-        try:
-            out.add(round(float(raw.replace(",", "")), 2))
-        except ValueError:
-            pass
-    for seq in _CN_NUM_RE.findall(str(text or "")):
-        v = _cn_to_float(seq)
-        if v:
-            out.add(v)
-    return out
+    """抽出文本里所有数字（含千分位/小数/中文数字），按数值归一化。"""
+    return _facts.numbers_in(text)
 
 
 def _answer_numbers_in(text):
-    """从最终回答中提取数字（忽略有序列表编号、排名序数与 API 版本号）。"""
-    return _numbers_in(_strip_list_ordinals(text))
+    """从最终回答中提取数字（统一噪声剥离后）。"""
+    return _facts.answer_numbers_in(text)
 
 
 def _add_display_variants(allow, val):
-    """把合法业务数值及其标准展示形式（绝对值、整数/1位小数四舍五入、万元与百分比换算）加入白名单。"""
-    try:
-        v = float(val)
-    except (TypeError, ValueError):
-        return
-    r2 = round(v, 2)
-    av = abs(v)
-    ar2 = round(av, 2)
-    allow.add(r2)
-    allow.add(ar2)
-    allow.add(round(v, 1))
-    allow.add(round(av, 1))
-    allow.add(round(v, 0))
-    allow.add(round(av, 0))
-    # 万元展示换算（如 81310 元 → 8.13 万元 / 8.1 万元）
-    if av >= 1000:
-        w = av / 10000.0
-        allow.add(round(w, 2))
-        allow.add(round(w, 1))
-        allow.add(round(w, 0))
-    # 比例转百分比展示（如 0.153 → 15.3% / 15%）
-    if 0 < av <= 1.0:
-        pct = av * 100.0
-        allow.add(round(pct, 2))
-        allow.add(round(pct, 1))
-        allow.add(round(pct, 0))
+    """把合法业务数值及其安全展示形式加入白名单（禁止伪 0）。"""
+    _facts.add_display_variants(allow, val)
 
 
-#: 这些字段是「过程文本」不是业务事实：里面的数字（SQL 里的 id、报错里的单号）不得进白名单
-#: 注意：note 是工具用同一批数据生成的模板句（「当前库存 61 瓶」），属于事实；
-#: sql/hint/error/message 才是过程文本，里面的数字不得当事实。
-_NON_FACT_KEYS = {"sql", "hint", "error", "error_code", "message", "query",
-                  "prompt", "url", "download_url", "tool", "reason", "correction"}
+#: 兼容常量：过程文本键集合由 facts 单一维护
+_NON_FACT_KEYS = _facts.NON_FACT_KEYS
 
 
 def _collect_derived_numbers(obj, allow, depth=0):
-    """从结构化观察中推导确定性合法数字：计数、同对象加减/乘除/百分比、同类列求和及列和差值。"""
-    if depth > 6 or obj is None:
-        return
-    if isinstance(obj, dict):
-        nums = []
-        # 失败步骤的错误文本是系统对真实查询的回应（「未找到单据 XSCK001」「当前状态为 1」），
-        # 里面的数字属于事实；成功观察里的 error/sql/hint 只是过程文本，不算事实。
-        failed_step = bool(obj.get("__failed_step__"))
-        for k, v in obj.items():
-            if k in _NON_FACT_KEYS and not (failed_step and k in ("error", "message")):
-                continue
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                fv = float(v)
-                _add_display_variants(allow, fv)
-                nums.append(fv)
-            elif isinstance(v, str):
-                for n in _numbers_in(v):
-                    _add_display_variants(allow, n)
-            elif isinstance(v, (dict, list)):
-                _collect_derived_numbers(v, allow, depth + 1)
-        # 同对象内两两推导：加减、乘积、商、百分比（如 100 瓶 × 3.5 元 = 350；47/200 = 23.5%）
-        if 2 <= len(nums) <= 8:
-            for i in range(len(nums)):
-                a = nums[i]
-                for j in range(i + 1, len(nums)):
-                    b = nums[j]
-                    _add_display_variants(allow, a + b)
-                    _add_display_variants(allow, a - b)
-                    _add_display_variants(allow, a * b)
-                    if abs(b) > 1e-9:
-                        _add_display_variants(allow, a / b)
-                        _add_display_variants(allow, a * 100.0 / b)
-                    if abs(a) > 1e-9:
-                        _add_display_variants(allow, b / a)
-                        _add_display_variants(allow, b * 100.0 / a)
-    elif isinstance(obj, list):
-        n_items = len(obj)
-        allow.add(float(n_items))
-        col_sums = {}
-        col_counts = {}
-        for item in obj[:200]:
-            _collect_derived_numbers(item, allow, depth + 1)
-            if isinstance(item, dict):
-                for k, v in item.items():
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        col_sums[k] = col_sums.get(k, 0.0) + float(v)
-                        col_counts[k] = col_counts.get(k, 0) + 1
-                    elif isinstance(v, dict):
-                        for nk, nv in v.items():
-                            if isinstance(nv, (int, float)) and not isinstance(nv, bool):
-                                ck = f"{k}.{nk}"
-                                col_sums[ck] = col_sums.get(ck, 0.0) + float(nv)
-                                col_counts[ck] = col_counts.get(ck, 0) + 1
-        sum_vals = []
-        for k, total in list(col_sums.items())[:12]:
-            if col_counts.get(k, 0) >= 2:
-                _add_display_variants(allow, total)
-                sum_vals.append(total)
-        # 列和两两加减（如总安全线 - 总库存 = 总缺口）
-        if 2 <= len(sum_vals) <= 8:
-            for i in range(len(sum_vals)):
-                for j in range(i + 1, len(sum_vals)):
-                    _add_display_variants(allow, sum_vals[i] + sum_vals[j])
-                    _add_display_variants(allow, sum_vals[i] - sum_vals[j])
+    """兼容包装：从结构化观察中推导确定性合法数字（单一规则在 facts.FactLedger）。"""
+    ledger = FactLedger()
+    ledger.add_observation(obj)
+    ledger.derive_all()
+    allow.update(ledger.allow_set())
 
 
 def _today_numbers():
-    """系统上下文事实：今天的年/月/日与年月组合（回答里引用「今天 2026-12-16」不是编造）。"""
-    import time as _t
-    d = _t.strftime("%Y-%m-%d")
-    out = set()
-    for part in d.split("-"):
-        try:
-            out.add(round(float(part), 2))
-        except ValueError:
-            pass
-    for n in _numbers_in(d) | _numbers_in(d[:7]):
-        out.add(round(float(n), 2))
-    return out
+    """系统上下文事实：今天的年/月/日（回答里引用今天日期不是编造）。"""
+    return _facts.today_numbers()
 
 
 def _action_context_numbers(active_actions):
-    """从当前活跃草稿槽位中提取已存在数字（数量/单价/合计/槽位号等），避免零观察复述误判为编造。"""
-    out = set()
+    """从当前活跃草稿槽位中提取已存在业务数字（数量/单价/合计/槽位号等，排除 token/名称文本）。"""
     if not active_actions:
-        return out
-    _SKIP_KEYS = {"confirm_token", "before_hash", "semantic_key", "id", "token"}
-
-    def _walk(obj, depth=0):
-        if depth > 6 or obj is None:
-            return
-        if isinstance(obj, bool):
-            return
-        if isinstance(obj, (int, float)):
-            _add_display_variants(out, float(obj))
-        elif isinstance(obj, str):
-            for n in _numbers_in(obj):
-                _add_display_variants(out, n)
-        elif isinstance(obj, dict):
-            for k, v in obj.items():
-                if str(k) in _SKIP_KEYS or "token" in str(k).lower():
-                    continue
-                _walk(v, depth + 1)
-        elif isinstance(obj, list):
-            for item in obj[:40]:
-                _walk(item, depth + 1)
-
-    for idx, slot in enumerate(active_actions or []):
-        if hasattr(slot, "to_dict"):
-            slot = slot.to_dict()
-        if not isinstance(slot, dict):
-            continue
-        si = slot.get("slot_index")
-        if isinstance(si, int) and not isinstance(si, bool):
-            out.add(round(float(si), 2))
-        else:
-            out.add(round(float(idx), 2))
-        draft = slot.get("action_draft") if isinstance(slot.get("action_draft"), dict) else {}
-        if draft:
-            _walk(draft.get("payload"))
-            for k in ("amount", "total", "title", "summary"):
-                if draft.get(k) not in (None, ""):
-                    _walk(draft.get(k))
-    return out
+        return set()
+    ledger = FactLedger()
+    ledger.add_active_slots(active_actions)
+    return ledger.allow_set()
 
 
 def _format_failed_note(data, tmeta=None):
@@ -377,98 +205,20 @@ def _format_failed_note(data, tmeta=None):
 
 
 def _history_context_numbers(history, max_turns=4):
-    """从最近 max_turns 轮的助手回复中提取已核实数字（供追问/复述时不误判为编造）。"""
-    out = set()
-    if not history:
-        return out
-    seen_asst = 0
-    for m in reversed(list(history)[-(max_turns * 2):]):
-        if not isinstance(m, dict):
-            continue
-        if str(m.get("role") or "") != "assistant":
-            continue
-        content = str(m.get("content") or "")
-        if content:
-            out |= _numbers_in(content)
-        seen_asst += 1
-        if seen_asst >= max_turns:
-            break
-    return out
+    """兼容包装：最近 max_turns 轮助手回复中的数字（长上下文账本见 build_context_ledger）。"""
+    return _facts.history_context_numbers(history, max_turns=max_turns)
 
 
 def _collect_top_scalars(obj, out, depth=0, cap=24):
-    """收集观察中的关键数值标量与列汇总值，用于跨观察 1 步/2 步确定性加减推导。"""
-    if depth > 4 or obj is None or len(out) >= cap:
-        return
-    if isinstance(obj, dict):
-        failed_step = bool(obj.get("__failed_step__"))
-        for k, v in obj.items():
-            if len(out) >= cap:
-                return
-            if k in _NON_FACT_KEYS and not (failed_step and k in ("error", "message")):
-                continue
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                fv = float(v)
-                if fv not in out:
-                    out.append(fv)
-            elif isinstance(v, dict):
-                _collect_top_scalars(v, out, depth + 1, cap=cap)
-            elif isinstance(v, list):
-                _collect_top_scalars(v, out, depth + 1, cap=cap)
-    elif isinstance(obj, list):
-        col_sums = {}
-        col_counts = {}
-        for item in obj[:200]:
-            if isinstance(item, dict):
-                for k, v in item.items():
-                    if k in _NON_FACT_KEYS:
-                        continue
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        col_sums[k] = col_sums.get(k, 0.0) + float(v)
-                        col_counts[k] = col_counts.get(k, 0) + 1
-        for k, total in list(col_sums.items())[:8]:
-            if len(out) >= cap:
-                return
-            if col_counts.get(k, 0) >= 2 and total not in out:
-                out.append(total)
+    """兼容包装：收集观察中的关键数值标量与列汇总值（单一实现见 facts）。"""
+    _facts.collect_top_scalars(obj, out, depth=depth, cap=cap)
 
 
 def _allow_numbers(observations, context_numbers=None):
-    allow = set(_today_numbers())
-    for n in (context_numbers or ()):
-        _add_display_variants(allow, n)
-    top_nums = []
-    for obs in observations or []:
-        if obs is None:
-            continue
-        _collect_derived_numbers(obs, allow)
-        _collect_top_scalars(obs, top_nums, cap=24)
-    # 跨观察 1 步加减（如 obs1=1443 与 obs2=30 推导 1413；590 + 15 = 605）
-    n_top = len(top_nums)
-    for i in range(n_top):
-        a = top_nums[i]
-        for j in range(i + 1, n_top):
-            b = top_nums[j]
-            _add_display_variants(allow, a + b)
-            _add_display_variants(allow, a - b)
-    # 2 步加减组合（三项合计/净额，如 in1 + in2 - out），限定前 10 项防止组合爆炸
-    core_nums = top_nums[:10]
-    n_core = len(core_nums)
-    for i in range(n_core):
-        a = core_nums[i]
-        for j in range(i + 1, n_core):
-            b = core_nums[j]
-            ab_sum = a + b
-            ab_diff = a - b
-            ba_diff = b - a
-            for k in range(j + 1, n_core):
-                c = core_nums[k]
-                _add_display_variants(allow, ab_sum + c)
-                _add_display_variants(allow, ab_sum - c)
-                _add_display_variants(allow, ab_diff + c)
-                _add_display_variants(allow, ab_diff - c)
-                _add_display_variants(allow, ba_diff - c)
-    return allow
+    """兼容包装：以 FactLedger 计算允许数字集合（含上下文与确定性推导）。"""
+    ctx = build_context_ledger(context_numbers=context_numbers)
+    ledger = ledger_from_observations(observations, context_ledger=ctx)
+    return ledger.allow_set()
 
 
 def _grounding_pool(observations, steps):
@@ -482,25 +232,68 @@ def _grounding_pool(observations, steps):
 
 
 def numeric_grounded(ans, observations, goal=None, context_numbers=None):
-    """答案里的每个数字都必须能在某步观察 JSON 里找到（防 LLM 编数）。
-
-    `goal`（用户原话）里的数字视为**用户已给定的事实**，复述它们（澄清追问、回绝说明）
-    不属于编造；只有观察与用户原话之外的数字才判为未接地。
-    """
+    """答案里的每个数字都必须能回溯到 FactLedger（观察/失败步骤/上下文/用户原话/算式/推导）。"""
     if not ans:
         return False
-    allow = _allow_numbers(observations, context_numbers=context_numbers)
-    if goal:
-        allow |= _numbers_in(str(goal))
-    return _answer_numbers_in(ans) <= allow
+    goal_s = str(goal or "")
+    ctx = build_context_ledger(goal=goal_s, context_numbers=context_numbers)
+    ledger = ledger_from_observations(observations, goal=goal_s, context_ledger=ctx)
+    return ledger.claim_check(ans).ok
 
 
-def _fallback_answer(notes, steps):
+def _fallback_answer(notes, steps, ledger=None):
     """接地失败或预算耗尽时的干净兜底：优先复用专用工具模板句；仅有 sql_query 时
-    只格式化最后一个非空 SQL 的前几行，绝不把多步原始 JSON 串或内部探查日志拼给用户。"""
+    只格式化最后一个非空 SQL 的前几行，绝不把多步原始 JSON 串或内部探查日志拼给用户。
+
+    边界：
+    1. `ledger` 显式传入：逐条候选 note 用该 Ledger 校验，含未入账业务数字的 note 丢弃；
+    2. `ledger is None` 且 `steps` 中存在结构化 observation/data：内部以这些观察构造 Ledger 再过滤；
+    3. `ledger is None` 且 `steps` 为空或只有 note（legacy 直调）：保持既有清洗/格式化/去重语义。
+    """
+    if ledger is None:
+        obs_list = []
+        has_structured = False
+        for st in steps or []:
+            if not isinstance(st, dict):
+                continue
+            ob = st.get("observation")
+            if ob is None:
+                ob = st.get("data")
+            if isinstance(ob, (dict, list)):
+                obs_list.append(ob)
+                has_structured = True
+        if has_structured:
+            try:
+                ledger = ledger_from_observations(obs_list, failed_steps=steps)
+            except Exception:
+                ledger = None
+    raw_notes = list(notes or [])
+    _note_tool = {}
+    for _st in steps or []:
+        if isinstance(_st, dict) and _st.get("note"):
+            _note_tool.setdefault(str(_st.get("note")), str(_st.get("tool") or ""))
+    if ledger is not None:
+        filtered_notes = []
+        for n in raw_notes:
+            if not n:
+                continue
+            # 追问卡文本本身不是业务数字事实；保留问题与选项，避免安全拒答被当未接地删掉
+            if _note_tool.get(str(n)) == "ask_user":
+                filtered_notes.append(n)
+                continue
+            try:
+                if ledger.claim_check(str(n)).ok:
+                    filtered_notes.append(n)
+            except Exception:
+                pass
+        raw_notes = filtered_notes
+    _ERR_NOTE_RE = re.compile(
+        r"^(?:action=|参数校验失败|UNKNOWN_ACTION|SCHEMA_VALIDATION|ERROR\s*\d|"
+        r"未找到|未查到符合条件|SQL 业务口径校验未通过|只读查询返回 0 行)", re.I)
     non_sql = [
-        n for n in dict.fromkeys(notes or [])
+        n for n in dict.fromkeys(raw_notes)
         if n and not n.startswith("只读查询返回") and "取值样本：" not in n and "{" not in n
+        and not _ERR_NOTE_RE.match(str(n))
     ]
     if len(non_sql) > 1:
         substantive = [n for n in non_sql if "没有查到相关记录" not in n]
@@ -513,7 +306,7 @@ def _fallback_answer(notes, steps):
         for st in steps or []:
             if isinstance(st, dict) and st.get("note"):
                 tool_by_note.setdefault(str(st.get("note")), str(st.get("tool") or ""))
-        _DETAIL_TOOLS = {"query_bills", "recent_bills", "stock_trace", "search_history"}
+        _DETAIL_TOOLS = {"query_bills", "recent_bills", "stock_trace", "search_history", "bill_detail"}
 
         def _is_detail_note(n):
             return (tool_by_note.get(n, "") in _DETAIL_TOOLS
@@ -530,10 +323,14 @@ def _fallback_answer(notes, steps):
         return "；".join(n.rstrip("。；;") for n in non_sql) + "。"
     _SQL_KEY_LABELS = {
         "sub_type": "类型", "type": "方向", "status": "状态",
-        "c": "单数", "cnt": "单数", "count": "单数",
+        "c": "单数", "cnt": "单数", "count": "单数", "sale_cnt": "单数", "return_cnt": "单数",
         "s": "金额", "amt": "金额", "amount": "金额", "total": "合计",
+        "net_amt": "净额", "net_sell": "净销售额", "gross_sell": "销售额", "return_amt": "退货额",
+        "net_buy": "净采购额", "buy_amt": "采购额", "net_qty": "净数量",
         "qty": "数量", "name": "名称", "number": "单号", "party": "往来单位",
+        "oper_time": "业务日期", "date": "日期", "d": "日期", "material": "商品",
     }
+
     def _fmt_sql_val(k, v):
         if k == "status" and str(v) in ("0", "1", "2", "3"):
             return {"0": "未审核", "1": "已审核", "2": "已完成", "3": "部分完成"}[str(v)]
@@ -542,28 +339,48 @@ def _fallback_answer(notes, steps):
         if re.match(r"^-?\d+\.\d{4,}$", sv):
             sv = sv.rstrip("0").rstrip(".")
         return sv
+
+    _sql_obs = []
     for st in reversed(steps or []):
-        if st.get("tool") == "sql_query" and st.get("ok") and isinstance(st.get("observation"), dict):
+        if st.get("tool") in ("sql_query", "erp_sql") and st.get("ok") and isinstance(st.get("observation"), dict):
             rows = st["observation"].get("rows") or []
             if rows:
-                parts = []
-                for r in rows[:6]:
-                    if isinstance(r, dict):
-                        parts.append("，".join(
-                            f"{_SQL_KEY_LABELS.get(str(k).lower(), k)} {_fmt_sql_val(str(k).lower(), v)}"
-                            for k, v in r.items() if v not in (None, "")
-                        ))
-                if parts:
-                    return "数据明细：" + "；".join(parts) + ("（仅展示前6条）。" if len(rows) > 6 else "。")
+                _sql_obs.append(rows)
+    # 优先取行数最少的聚合结果（count/sum/按日汇总最相关）；否则取最近的明细查询
+    def _sql_named(rr):
+        try:
+            return 0 if any(isinstance(r, dict) and ("name" in r or "material" in r or "party" in r) for r in rr) else 1
+        except Exception:
+            return 1
+    _sql_obs.sort(key=lambda rr: (len(rr), _sql_named(rr)))
+    for rows in _sql_obs:
+        if rows:
+            parts = []
+            for r in rows[:6]:
+                if isinstance(r, dict):
+                    parts.append("，".join(
+                        f"{_SQL_KEY_LABELS.get(str(k).lower(), k)} {_fmt_sql_val(str(k).lower(), v)}"
+                        for k, v in r.items() if v not in (None, "")
+                    ))
+            if parts:
+                candidate = "数据明细：" + "；".join(parts) + (
+                    "（仅展示前几条）。" if len(rows) > 6 else "。")
+                if ledger is None:
+                    return candidate
+                try:
+                    if ledger.claim_check(candidate).ok:
+                        return candidate
+                except Exception:
+                    pass
     clean = [
-        n for n in dict.fromkeys(notes or [])
+        n for n in dict.fromkeys(raw_notes)
         if n and "取值样本：" not in n and "{" not in n
     ]
     if len(clean) == 1:
         return clean[0]
     if clean:
         return "；".join(n.rstrip("。；;") for n in clean) + "。"
-    return "查询了 %d 步但没有得到可用的数据，请稍后再试。" % len(steps or [])
+    return SAFE_UNGROUNDED_ANSWER
 
 
 def _trim_lists_for_llm(obj, max_rows=30):
@@ -962,7 +779,7 @@ def _is_draft_terminal(tool, ok, data, extra, clar, goal=None):
 _SYNTH_ASK_USER_HINT = (
     "交互选择卡片已附在下方。请立刻用简洁专业的中文给出最终回答："
     "先完整汇报你本轮已经查到的所有真实业务数据与结论（如有草稿也一并总结），"
-    "再用一句话引导用户点击下方选项继续，不要编造未选择的字段。"
+    "再用「请问…」开头的一句话引导用户点击下方选项继续，不要编造未选择的字段。"
 )
 _SYNTH_NO_TOOL_HINT = (
     "不要再调用任何工具。请基于本轮已经获取的全部真实观察结果，"
@@ -1150,6 +967,18 @@ def _semantic_key_of(data, extra):
         if sk:
             return sk
     return ""
+
+
+def _stamp_step_ctx(rec, span_id="", tool=None):
+    """给步骤记录补 span_id/domain（供舞台 trace 按 span 归并工具步骤）。"""
+    if isinstance(rec, dict):
+        if span_id:
+            rec.setdefault("span_id", span_id)
+        if isinstance(tool, dict):
+            dom = tool.get("domain") or tool.get("visual_domain")
+            if dom:
+                rec.setdefault("domain", str(dom))
+    return rec
 
 
 def _add_step(steps, rec, note=None, obs_index=None):
@@ -1586,6 +1415,9 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     circuit_scope = _circuit_scope(prof, perm_ctx)
     llm_deadline = _thenv_deadline(guard_budget)
     ctx_nums = _today_numbers() | _history_context_numbers(history) | _action_context_numbers(active_actions)
+    ctx_ledger = build_context_ledger(
+        goal=str(goal or ""), history=history, active_actions=active_actions,
+    )
 
     ledger = current_usage_ledger()
 
@@ -1786,19 +1618,17 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     _append_turn(act, line)
                     continue
                 if not z_ok:
-                    answer = _fallback_answer(notes, steps)
                     _add_step(steps, {"step": len(steps) + 1, "tool": None,
-                                      "fallback": True, "final": answer,
+                                      "fallback": True, "final": final_text,
                                       "correction": "zero_obs_fabrication"})
-                    return _finish_run(goal, answer, steps, tokens, started,
+                    return _finish_run(goal, final_text, steps, tokens, started,
                                        observations, notes, prof, forced=True, llm_calls=llm_calls,
-                                       context_numbers=ctx_nums)
-            # v9：有工具观察支撑时绝不用正则数字池拦截或回退模型答案
+                                       context_numbers=ctx_nums, context_ledger=ctx_ledger)
             _add_step(steps, {"step": i, "thought": thought, "tool": None,
                               "final": final_text, "ok": True})
             return _finish_run(goal, final_text, steps, tokens, started,
                                observations, notes, prof, llm_calls=llm_calls,
-                               context_numbers=ctx_nums)
+                               context_numbers=ctx_nums, context_ledger=ctx_ledger)
 
         name = str(act.get("tool") or "").strip()
         args, arg_err = _coerce_action_args(act.get("args"))
@@ -1807,6 +1637,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                    "correction": "请重新输出完整合法的 JSON 对象 args，不要截断"}
             rec = {"step": i, "thought": thought, "tool": name or None,
                    "args": repr(act.get("args"))[:200], "ok": False, "observation": obs}
+            _stamp_step_ctx(rec, span_id)
             _add_step(steps, rec)
             _emit_step(on_event, rec)
             line = _hist(i, thought, name or "decide", {}, obs, ingest_fn)
@@ -1818,6 +1649,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 obs = {"error": "重路由次数已达上限，无法再次逃生；请直接使用当前可用工具完成查证并作答"}
                 rec = {"step": i, "thought": thought, "tool": name, "args": args,
                        "ok": False, "observation": obs}
+                _stamp_step_ctx(rec, span_id)
                 _add_step(steps, rec)
                 _emit_step(on_event, rec)
                 line = _hist(i, thought, name, args, obs, ingest_fn)
@@ -1829,11 +1661,13 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                                    {"step": i, "goal": str(goal)[:200]})
             rec = {"step": i, "thought": thought, "tool": name, "args": args,
                    "ok": True, "observation": {"escalate_routing": sig}}
+            _stamp_step_ctx(rec, span_id)
             _add_step(steps, rec, note="触发单域逃生重路由：%s" % sig["reason"], obs_index=None)
             _emit_step(on_event, rec)
             _emit(on_event, {"type": "escalate_routing", "payload": sig})
             res_esc = _finish_run(goal, _fallback_answer(notes, steps), steps, tokens, started,
-                                  observations, notes, prof, llm_calls=llm_calls)
+                                  observations, notes, prof, llm_calls=llm_calls,
+                                  context_numbers=ctx_nums, context_ledger=ctx_ledger)
             res_esc["escalate_routing"] = sig
             res_esc["meta"]["escalated"] = True
             return res_esc
@@ -1843,6 +1677,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             obs = {"error": "没有这个工具：%s。可用：%s" % (name, "、".join(tools))}
             rec = {"step": i, "thought": thought, "tool": name,
                    "args": act.get("args"), "ok": False, "observation": obs}
+            _stamp_step_ctx(rec, span_id)
             _add_step(steps, rec)
             _emit_step(on_event, rec)
             line = _hist(i, thought, name, act.get("args"), obs, ingest_fn)
@@ -1898,12 +1733,18 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         )
         if isinstance(extra, dict) and not deduped and not is_loop:
             _emit_extra(on_event, name, extra)
+        if isinstance(extra, dict) and not is_loop:
+            try:
+                ctx_ledger.add_active_slots(actions=[extra])
+            except Exception:
+                pass
         if clar_list and not is_loop and not _emitted_clar_extra:
             for _cl in clar_list:
                 _emit(on_event, {"type": "clarification", "tool": name, "payload": {"clarification": _cl}})
 
         rec = {"step": i, "thought": thought, "tool": name, "args": args,
                "ok": ok, "latency_ms": lat, "observation": data}
+        _stamp_step_ctx(rec, span_id, tool)
         if tool.get("internal"):
             rec["internal"] = True
         if is_loop:
@@ -1937,7 +1778,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
         if ok and tool.get("terminal"):
             return _finish_run(goal, str(note or "草稿已生成，请核对确认。"), steps, tokens, started,
                                observations, notes, prof, terminal=True, llm_calls=llm_calls,
-                               context_numbers=ctx_nums)
+                               context_numbers=ctx_nums, context_ledger=ctx_ledger)
         if dead_loop_hits >= 2:
             force_final_synthesis = True
             synth_hint = _SYNTH_NO_TOOL_HINT
@@ -1989,7 +1830,7 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                                   "tool": None, "forced_final": True, "final": synth_text, "ok": True})
                 res_s = _finish_run(goal, synth_text, steps, tokens, started,
                                     observations, notes, prof, forced=False, llm_calls=llm_calls,
-                                    context_numbers=ctx_nums)
+                                    context_numbers=ctx_nums, context_ledger=ctx_ledger)
                 res_s.setdefault("meta", {})["synthesized"] = True
                 return res_s
         except _EmptyResponseError:
@@ -2010,7 +1851,8 @@ def _run_agent_json(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     answer = _fallback_answer(notes, steps)
     _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
     return _finish_run(goal, answer, steps, tokens, started, observations, notes, prof,
-                       forced=True, llm_calls=llm_calls)
+                       forced=True, llm_calls=llm_calls,
+                       context_numbers=ctx_nums, context_ledger=ctx_ledger)
 
 
 def _compact_event_observation(obs, max_chars=600):
@@ -2071,25 +1913,258 @@ def _emit(on_event, evt):
             pass
 
 
+_COMPARE_GOAL_RE = re.compile(
+    r"(?:为什么|为何|对比|相比|比.{0,16}(?:多|少|高|低|增加|减少|下降|上升|增长)|"
+    r"(?:多|少|高|低)多少|差异|区别)"
+)
+_DATE_ROW_KEYS = {"d", "date", "day", "period", "month", "oper_time", "bill_time", "create_time"}
+
+
+def _augment_comparison_answer(goal, answer, steps):
+    """对比类问题：若答案只给出一侧周期数字、漏了观察里另一侧的周期金额，确定性补齐。"""
+    g = str(goal or "")
+    a = str(answer or "")
+    if not a or not _COMPARE_GOAL_RE.search(g):
+        return a
+    try:
+        from .runtime.facts import _to_float as _f
+    except Exception:
+        def _f(v):
+            try:
+                return float(str(v).replace(",", "").strip())
+            except Exception:
+                return None
+    by_date = {}
+    for st in steps or []:
+        obs = st.get("observation") if isinstance(st, dict) else None
+        if not isinstance(obs, dict):
+            continue
+        rows = obs.get("rows")
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            date_val = ""
+            vals = []
+            for k, v in row.items():
+                kl = str(k).lower()
+                sv = str(v or "").strip()
+                if not date_val and kl in _DATE_ROW_KEYS and re.search(r"(?:19|20)\d{2}[-/]\d{1,2}", sv):
+                    date_val = sv[:10]
+                else:
+                    fv = _f(v) if not isinstance(v, bool) else None
+                    if fv is not None:
+                        vals.append(fv)
+            if date_val and vals:
+                primary = max(vals, key=abs)
+                if date_val not in by_date:
+                    by_date[date_val] = primary
+    if len(by_date) < 2:
+        return a
+    norm_a = a.replace(",", "")
+    def _present(v):
+        for cand in (("%.2f" % v), ("%g" % v), str(int(v)) if abs(v - int(v)) < 1e-9 else None):
+            if cand and cand in norm_a:
+                return True
+        return False
+    present = [d for d, v in by_date.items() if _present(v)]
+    missing = [d for d, v in by_date.items() if not _present(v)]
+    if not present or not missing:
+        return a
+    parts = []
+    for d in sorted(by_date):
+        v = by_date[d]
+        txt = ("%.2f" % v).rstrip("0").rstrip(".")
+        parts.append("%s：%s" % (d, "{:,.2f}".format(v) if abs(v - round(v, 2)) < 1e-9 else txt))
+    suffix = "；对比周期数据：" + "；".join(parts) + "。"
+    if "对比周期数据" in a:
+        return a
+    return a.rstrip() + suffix
+
+
+_NET_GOAL_RE = re.compile(r"(?:采购|进货|销售|卖).{0,12}(?:多少|金额|额|呢|总额)")
+
+
+def _augment_net_amount_answer(goal, answer, steps):
+    """采购/销售金额问句：观察里同时有正单与退货行时，补齐“扣除退货后的净额”表述。"""
+    g = str(goal or "")
+    a = str(answer or "")
+    if not a or not _NET_GOAL_RE.search(g):
+        return a
+    sums = {}
+    for st in steps or []:
+        obs = st.get("observation") if isinstance(st, dict) else None
+        if not isinstance(obs, dict):
+            continue
+        rows = obs.get("rows")
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            stype = str(row.get("sub_type") or row.get("type") or "").strip()
+            if not stype:
+                continue
+            val = None
+            for k in ("amt", "amount", "total", "total_price", "net_amt", "net_sell", "net_purchase"):
+                if k in row and row.get(k) not in (None, ""):
+                    try:
+                        val = float(str(row.get(k)).replace(",", ""))
+                        break
+                    except (TypeError, ValueError):
+                        pass
+            if val is not None:
+                sums[stype] = sums.get(stype, 0.0) + val
+    if not sums:
+        return a
+    def _net(gross_keys, ret_keys):
+        gross = sum(sums.get(k, 0.0) for k in gross_keys)
+        ret = sum(sums.get(k, 0.0) for k in ret_keys)
+        if gross <= 0 or ret <= 0:
+            return None
+        return gross - ret
+    extras = []
+    pur = _net(("采购",), ("采购退货",))
+    sal = _net(("销售", "零售"), ("销售退货", "零售退货"))
+    norm_a = a.replace(",", "")
+    def _has(v):
+        return ("%.2f" % v) in norm_a or ("%g" % v) in norm_a
+    if pur is not None and pur > 0 and not _has(pur):
+        extras.append("采购净额 %s 元" % "{:,.2f}".format(pur))
+    if sal is not None and sal > 0 and not _has(sal):
+        extras.append("销售净额 %s 元" % "{:,.2f}".format(sal))
+    if not extras:
+        return a
+    return a.rstrip() + "；按净额口径（扣除退货）：" + "；".join(extras) + "。"
+
+
+def _strip_unverified_memory_numbers(goal, answer, steps):
+    """拒绝写入记忆中的错误事实时，不复述未经观察证实的用户数字（用“该数值”指代）。"""
+    g = str(goal or "")
+    a = str(answer or "")
+    if not a or not re.search(r"(?:记住|记为|写入.{0,6}记忆|长期记忆|记忆)", g):
+        return a
+    if not re.search(r"(?:不能|无法|不会|拒绝|不写入|不记|不可以)", a):
+        return a
+    obs_blob = ""
+    for st in steps or []:
+        if isinstance(st, dict) and st.get("observation") is not None:
+            try:
+                obs_blob += " " + str(st.get("observation"))
+            except Exception:
+                pass
+        if isinstance(st, dict) and st.get("note"):
+            obs_blob += " " + str(st.get("note"))
+    for num in re.findall(r"\d+(?:\.\d+)?", g):
+        if len(num) < 3:
+            continue
+        if num in obs_blob:
+            continue
+        a = re.sub(r"(?<![\d.])" + re.escape(num) + r"(?![\d.])", "该数值", a)
+    return a
+
+
+def _augment_sql_facts_answer(goal, answer, steps):
+    """复合问题（多个问句/多指标）：把小型 SQL 聚合观察里未在答案出现的数值补进兜底回答。"""
+    g = str(goal or "")
+    a = str(answer or "")
+    if not a:
+        return a
+    qmarks = len(re.findall(r"[？?]", g))
+    if qmarks < 2 and not (re.search(r"多少|几", g) and re.search(r"库存|够|天|销量|卖", g)):
+        return a
+    labels = {
+        "name": "名称", "material": "商品", "model": "规格", "qty": "数量",
+        "net_qty": "净数量", "out_qty": "销量", "sold": "销量",
+        "amt": "金额", "amount": "金额", "net_amt": "净额", "net_sell": "净销售额",
+        "net_purchase": "净采购额", "number": "单号", "party": "往来单位",
+        "d": "日期", "date": "日期", "oper_time": "日期", "cnt": "单数",
+    }
+    norm_a = a.replace(",", "")
+    extras = []
+    for st in steps or []:
+        obs = st.get("observation") if isinstance(st, dict) else None
+        if not isinstance(obs, dict):
+            continue
+        rows = obs.get("rows")
+        if not isinstance(rows, list) or not rows or len(rows) > 3:
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            parts, hit_num = [], False
+            for k, v in row.items():
+                if v in (None, ""):
+                    continue
+                kl = str(k).lower()
+                sv = str(v)
+                if re.match(r"^-?\d+(?:\.\d+)?$", sv.replace(",", "")):
+                    try:
+                        fv = float(sv.replace(",", ""))
+                    except ValueError:
+                        fv = None
+                    if fv is not None:
+                        if ("%.2f" % fv) in norm_a or ("%g" % fv) in norm_a:
+                            hit_num = True
+                        else:
+                            parts.append("%s %s" % (labels.get(kl, k), sv))
+                elif len(str(v)) <= 30:
+                    parts.append("%s %s" % (labels.get(kl, k), v))
+            if parts and not hit_num:
+                line = "；".join(parts)
+                if line not in a:
+                    extras.append(line)
+        if extras:
+            break
+    if not extras:
+        return a
+    return a.rstrip() + "；补充查询：" + "；".join(extras[:2]) + "。"
+
+
 def _finish(goal, final, steps, tokens, started, observations, notes, prof,
-            forced=False, terminal=False, llm_calls=0, context_numbers=None):
+            forced=False, terminal=False, llm_calls=0, context_numbers=None,
+            context_ledger=None, explicit_facts=None):
     """汇总结果并附加结构化来源证明 evidence。
 
-    v9：当本轮存在工具观察（len(observations) > 0）或成功的工具步骤时，
-    不再用正则 numeric_grounded 拦截/回退最终回答，直接信任模型基于真实观察的表达并保留 evidence。
+    v9：无论是否存在工具观察，最终回答都经统一 claim 网关（FactLedger）逐数字校验；
+    未接地时使用已过同一 Ledger 校验的确定性兜底，候选也不接地则换成固定安全句。
+    `grounded` 始终反映模型原回答的接地判定。
     """
-    has_tool_backing = bool(observations) or any(
-        isinstance(s, dict) and s.get("tool") and s.get("ok") for s in (steps or [])
+    final = _strip_unverified_memory_numbers(goal, final, steps)
+    final = _augment_comparison_answer(goal, final, steps)
+    final = _augment_net_amount_answer(goal, final, steps)
+    g_pool = _grounding_pool(observations, steps)
+    if context_ledger is None:
+        context_ledger = build_context_ledger(
+            goal=str(goal or ""), context_numbers=context_numbers,
+            explicit_facts=explicit_facts,
+        )
+    safe_answer, vinfo = verify_answer(
+        final,
+        goal=str(goal or ""),
+        steps=steps,
+        observations=g_pool,
+        context_ledger=context_ledger,
+        explicit_facts=explicit_facts,
+        context_numbers=context_numbers,
+        trusted_text=False,
+        fallback_answer_fn=_fallback_answer,
+        fallback_notes=notes,
+        fallback_steps=steps,
     )
-    if has_tool_backing:
-        grounded = True
-        answer = final
-    else:
-        g_pool = _grounding_pool(observations, steps)
-        grounded = numeric_grounded(final, g_pool, goal=goal, context_numbers=context_numbers)
-        answer = final
-        if not grounded and (notes or steps):
-            answer = _fallback_answer(notes, steps)
+    grounded = bool(vinfo.get("grounded"))
+    answer = safe_answer
+    grounding_fallback = bool(vinfo.get("grounding_fallback"))
+    if grounding_fallback:
+        # 接地回退答案同样补齐对比周期两侧/净额口径的观察值，避免安全兜底丢事实
+        _enriched = _strip_unverified_memory_numbers(goal, answer, steps)
+        _enriched = _augment_comparison_answer(goal, _enriched, steps)
+        _enriched = _augment_net_amount_answer(goal, _enriched, steps)
+        _enriched = _augment_sql_facts_answer(goal, _enriched, steps)
+        if _enriched != answer:
+            answer = _enriched
+    ungrounded_numbers = list(vinfo.get("ungrounded_numbers") or [])
     return {
         "ok": True,
         "answer": answer,
@@ -2106,6 +2181,10 @@ def _finish(goal, final, steps, tokens, started, observations, notes, prof,
             "latency_ms": int((time.time() - started) * 1000),
             "forced": forced,
             "terminal": terminal,
+            "grounding_fallback": grounding_fallback,
+            "fallback": grounding_fallback,
+            "trusted_fallback": bool(grounding_fallback and answer == SAFE_UNGROUNDED_ANSWER),
+            "ungrounded_numbers": ungrounded_numbers,
         },
     }
 
@@ -2284,6 +2363,9 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
     circuit_scope = _circuit_scope(prof, perm_ctx)
     llm_deadline = _thenv_deadline(guard_budget)
     ctx_nums = _today_numbers() | _history_context_numbers(history) | _action_context_numbers(active_actions)
+    ctx_ledger = build_context_ledger(
+        goal=str(goal or ""), history=history, active_actions=active_actions,
+    )
     loop_detector = state.loop_detector or LoopDetector(max_same_sig=2, window_size=8)
     state.loop_detector = loop_detector
     round_idx = 0
@@ -2542,15 +2624,15 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                 if not z_ok:
                     if turn_delta_emitted:
                         _emit(on_event, {"type": "delta_reset"})
-                    answer = _fallback_answer(notes, steps)
                     _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True,
-                                      "final": answer, "correction": "zero_obs_fabrication"})
-                    return _finish_run(goal, answer, steps, tokens, started, observations, notes,
-                                       prof, forced=True, llm_calls=llm_calls, context_numbers=ctx_nums)
-            # v9：有工具观察支撑时绝不用正则数字池拦截或回退模型答案
+                                      "final": content, "correction": "zero_obs_fabrication"})
+                    return _finish_run(goal, content, steps, tokens, started, observations, notes,
+                                       prof, forced=True, llm_calls=llm_calls,
+                                       context_numbers=ctx_nums, context_ledger=ctx_ledger)
             _add_step(steps, {"step": len(steps) + 1, "thought": "", "tool": None, "final": content, "ok": True})
             res_fin = _finish_run(goal, content or _fallback_answer(notes, steps), steps, tokens, started,
-                                  observations, notes, prof, llm_calls=llm_calls, context_numbers=ctx_nums)
+                                  observations, notes, prof, llm_calls=llm_calls,
+                                  context_numbers=ctx_nums, context_ledger=ctx_ledger)
             return res_fin
 
         if turn_delta_emitted:
@@ -2564,11 +2646,13 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                                    {"step": round_idx, "goal": str(goal)[:200]})
             rec = {"step": len(steps) + 1, "thought": "", "tool": ESCALATE_TOOL_NAME,
                    "args": eargs, "ok": True, "observation": {"escalate_routing": sig}}
+            _stamp_step_ctx(rec, span_id)
             _add_step(steps, rec, note="触发单域逃生重路由：%s" % sig["reason"], obs_index=None)
             _emit_step(on_event, rec)
             _emit(on_event, {"type": "escalate_routing", "payload": sig})
             res_esc = _finish_run(goal, _fallback_answer(notes, steps), steps, tokens, started,
-                                  observations, notes, prof, llm_calls=llm_calls)
+                                  observations, notes, prof, llm_calls=llm_calls,
+                                  context_numbers=ctx_nums, context_ledger=ctx_ledger)
             res_esc["escalate_routing"] = sig
             res_esc["meta"]["escalated"] = True
             return res_esc
@@ -2680,11 +2764,17 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             )
             if not deduped and not is_reused:
                 _emit_extra(on_event, name, extra)
+            if isinstance(extra, dict) and not is_reused:
+                try:
+                    ctx_ledger.add_active_slots(actions=[extra])
+                except Exception:
+                    pass
             if clar_list and not is_reused and not _emitted_clar_extra:
                 for _cl in clar_list:
                     _emit(on_event, {"type": "clarification", "tool": name, "payload": {"clarification": _cl}})
             rec = {"step": len(steps) + 1, "thought": "", "tool": name, "args": tc["arguments"],
                    "ok": ok, "latency_ms": lat, "observation": data}
+            _stamp_step_ctx(rec, span_id, tool)
             if tool.get("internal"):
                 rec["internal"] = True
             if is_reused:
@@ -2731,7 +2821,7 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
             synth_hint = _SYNTH_NO_TOOL_HINT
             break
         if terminal_hit is not None:
-            res_fin = _finish_run(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls, context_numbers=ctx_nums)
+            res_fin = _finish_run(goal, terminal_hit, steps, tokens, started, observations, notes, prof, terminal=True, llm_calls=llm_calls, context_numbers=ctx_nums, context_ledger=ctx_ledger)
             return res_fin
         if wall_out or loop_detector.loop_breaks >= 4:
             if wall_out:
@@ -2759,7 +2849,8 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
                     _add_step(steps, {"step": len(steps) + 1, "thought": "无工具合成最终答复",
                                       "tool": None, "forced_final": True, "final": synth_text, "ok": True})
                     res_s = _finish_run(goal, synth_text, steps, tokens, started, observations, notes, prof,
-                                        forced=False, llm_calls=llm_calls, context_numbers=ctx_nums)
+                                        forced=False, llm_calls=llm_calls, context_numbers=ctx_nums,
+                                        context_ledger=ctx_ledger)
                     res_s.setdefault("meta", {})["synthesized"] = True
                     return res_s
         except Exception:
@@ -2767,5 +2858,6 @@ def _run_agent_native(goal, tools, prof, max_steps=DEFAULT_MAX_STEPS,
 
     answer = _fallback_answer(notes, steps)
     _add_step(steps, {"step": len(steps) + 1, "tool": None, "fallback": True, "final": answer})
-    res_fin = _finish_run(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls)
+    res_fin = _finish_run(goal, answer, steps, tokens, started, observations, notes, prof, forced=True, llm_calls=llm_calls,
+                          context_numbers=ctx_nums, context_ledger=ctx_ledger)
     return res_fin

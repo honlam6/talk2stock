@@ -751,7 +751,7 @@
         <div id="brandSealSlot" class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-[#fffdf8] border border-[#c49b3b]/45 shadow-sm"></div>
         <div class="flex items-baseline gap-2 shrink-0">
           <h1 class="font-serif-cn text-[18px] lg:text-[19px] font-bold tracking-wide text-[#0c1d17] whitespace-nowrap">Talk2Stock</h1>
-          <span id="stageToolBadge" class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v8 · 领域智能</span>
+          <span id="stageToolBadge" class="hidden sm:inline-block text-[11px] font-medium tracking-widest uppercase text-[#8a6414] px-2 py-0.5 rounded-full bg-[#f8f0dc] border border-[#c49b3b]/30">v9 · 确定性内核</span>
           <span id="liveStatusPill" class="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-[#156b4f]">
             <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-[#1b7a58] animate-pulse"></span>
             <span id="liveStatusText">正在连接 ERP 引擎…</span>
@@ -927,11 +927,11 @@
                 <div class="flex items-center gap-2">
                   <span class="font-serif-cn text-[17px] font-bold tracking-wide text-[#0c1d17]">v8 领域智能中枢</span>
                   <span id="routerStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#156246] border border-[#1b7a58]/20">
-                    16 领域工具
+                    领域工具
                   </span>
                 </div>
                 <p id="routerSubText" class="text-[11px] text-[#4f584b] mt-0.5">
-                  16 个领域工具 · 业务记忆与 SOP · 按需挂载 · 人工确认
+                  领域工具 · 业务记忆与 SOP · 权限过滤 · 人工确认
                 </p>
               </div>
             </div>
@@ -985,7 +985,7 @@
             <span>耗时 <strong id="metricLatency" class="text-[#0c1d17] font-semibold">0 ms</strong></span>
             <span>步骤 <strong id="metricTokens" class="text-[#7a5a14] font-semibold">0</strong></span>
             <span>Token <strong id="metricRealTokens" class="text-[#156246] font-semibold">—</strong></span>
-            <span>工具 <strong id="metricTools" class="text-[#235a99] font-semibold">16 领域</strong></span>
+            <span>工具 <strong id="metricTools" class="text-[#235a99] font-semibold">—</strong></span>
             <span>未授权写入 <strong id="metricSecurity" class="text-[#156246] font-semibold">0</strong></span>
           </div>
         </div>
@@ -1102,76 +1102,40 @@
       };
 
       /* ============================================================
-         2. v8 · 16 DOMAIN TOOLS
+         2. v9 · 18 FACADE TOOLS (由 /api/v2/tools 水合)
          ============================================================ */
       const DOMAINS = [
         {
-          id: 'inventory', row: 'top', arch: '', name: '仓储专家', en: 'Inventory', toolCount: 9, seal: SEALS.inventory, accent: '#1b7a58',
-          tools: [
-            { id: 'stock_query', label: '库存查询', icon: 'cube' },
-            { id: 'safe_stock', label: '安全预警', icon: 'alert' },
-            { id: 'low_stock_list', label: '低库存表', icon: 'trendDown' },
-            { id: 'stock_check', label: '盘点调拨', icon: 'clipboard' }
-          ]
+          id: 'inventory', row: 'top', arch: '', name: '仓储专家', en: 'Inventory', toolCount: 0, seal: SEALS.inventory, accent: '#1b7a58',
+          tools: []
         },
         {
-          id: 'purchase', row: 'top', arch: 'xl:-translate-y-2', name: '采购专家', en: 'Purchase', toolCount: 8, seal: SEALS.purchase, accent: '#c49b3b',
-          tools: [
-            { id: 'po_query', label: '采购订单', icon: 'cart' },
-            { id: 'po_draft', label: '采购起草', icon: 'edit' },
-            { id: 'vision_ocr', label: '单据识图', icon: 'vision' },
-            { id: 'price_evidence', label: '历史核价', icon: 'history' }
-          ]
+          id: 'purchase', row: 'top', arch: 'xl:-translate-y-2', name: '采购专家', en: 'Purchase', toolCount: 0, seal: SEALS.purchase, accent: '#c49b3b',
+          tools: []
         },
         {
-          id: 'sales', row: 'top', arch: 'xl:-translate-y-2', name: '销售专家', en: 'Sales', toolCount: 7, seal: SEALS.sales, accent: '#2d6bb3',
-          tools: [
-            { id: 'so_query', label: '销售订单', icon: 'clipboard' },
-            { id: 'fulfillment', label: '履约追踪', icon: 'truck' },
-            { id: 'retail_summary', label: '零售汇总', icon: 'chart' },
-            { id: 'so_out_draft', label: '出库草稿', icon: 'edit' }
-          ]
+          id: 'sales', row: 'top', arch: 'xl:-translate-y-2', name: '销售专家', en: 'Sales', toolCount: 0, seal: SEALS.sales, accent: '#2d6bb3',
+          tools: []
         },
         {
-          id: 'finance', row: 'top', arch: '', name: '财务专家', en: 'Finance', toolCount: 8, seal: SEALS.finance, accent: '#7a5a14',
-          tools: [
-            { id: 'ar_ap_debt', label: '应收欠款', icon: 'coin' },
-            { id: 'account_balance', label: '资金余额', icon: 'bank' },
-            { id: 'receipt_draft', label: '收款草稿', icon: 'edit' },
-            { id: 'statement', label: '往来对账', icon: 'clipboard' }
-          ]
+          id: 'finance', row: 'top', arch: '', name: '财务专家', en: 'Finance', toolCount: 0, seal: SEALS.finance, accent: '#7a5a14',
+          tools: []
         },
         {
-          id: 'masterdata', row: 'bottom', arch: '', name: '主数据专家', en: 'MasterData', toolCount: 6, seal: SEALS.masterdata, accent: '#706954',
-          tools: [
-            { id: 'sku_search', label: '商品档案', icon: 'db' },
-            { id: 'partner_query', label: '往来单位', icon: 'clipboard' },
-            { id: 'depot_count', label: '仓库账户', icon: 'cube' }
-          ]
+          id: 'masterdata', row: 'bottom', arch: '', name: '主数据专家', en: 'MasterData', toolCount: 0, seal: SEALS.masterdata, accent: '#706954',
+          tools: []
         },
         {
-          id: 'report', row: 'bottom', arch: 'xl:translate-y-2', name: '报表专家', en: 'Analytics', toolCount: 6, seal: SEALS.report, accent: '#2d6bb3',
-          tools: [
-            { id: 'gross_profit', label: '毛利报表', icon: 'chart' },
-            { id: 'monthly_kpi', label: '月度经营', icon: 'history' },
-            { id: 'top_sku', label: '畅滞销榜', icon: 'trendDown' }
-          ]
+          id: 'report', row: 'bottom', arch: 'xl:translate-y-2', name: '报表专家', en: 'Analytics', toolCount: 0, seal: SEALS.report, accent: '#2d6bb3',
+          tools: []
         },
         {
-          id: 'approval', row: 'bottom', arch: 'xl:translate-y-2', name: '审批专家', en: 'Approval', toolCount: 5, seal: SEALS.approval, accent: '#1b7a58',
-          tools: [
-            { id: 'pending_queue', label: '待审队列', icon: 'stamp' },
-            { id: 'audit_flow', label: '审核流转', icon: 'clipboard' },
-            { id: 'unaudit_check', label: '反审校验', icon: 'shield' }
-          ]
+          id: 'approval', row: 'bottom', arch: 'xl:translate-y-2', name: '审批专家', en: 'Approval', toolCount: 0, seal: SEALS.approval, accent: '#1b7a58',
+          tools: []
         },
         {
-          id: 'guard', row: 'bottom', arch: '', name: '安全防卫', en: 'Guard & SQL', toolCount: 5, seal: SEALS.guard, accent: '#b54f2d',
-          tools: [
-            { id: 'l4_guard', label: '红线拦截', icon: 'shield' },
-            { id: 'readonly_sql', label: '只读 SQL', icon: 'db' },
-            { id: 'perm_gate', label: '越权阻断', icon: 'alert' }
-          ]
+          id: 'guard', row: 'bottom', arch: '', name: '安全防卫', en: 'Guard & SQL', toolCount: 0, seal: SEALS.guard, accent: '#b54f2d',
+          tools: []
         }
       ];
 
@@ -1181,16 +1145,16 @@
       const SCENARIOS = [
         {
           id: 'replenish_dag',
-          tag: 'v8 领域实战',
+          tag: 'v9 领域实战',
           tagTone: 'jade',
-          title: 'SOP 补货 + 按需挂载',
+          title: 'SOP 补货 + 确定性执单',
           prompt: '查一下可口可乐 500ml 库存够不够，低于安全库存就帮我给美宜佳商贸起草采购订单',
-          modeLabel: 'v8 领域智能 · 记忆/SOP 注入 + 按需挂载',
+          modeLabel: 'v9 确定性中枢 · 记忆/SOP 注入',
           matchedSkill: { id: 'low_stock_restock', name: '低库存智能补货 SOP', icon: '⚡' },
           matchedMemories: [{ id: 'm1', category: 'party_rule', rule: '饮料补货默认首选供应商：美宜佳商贸（近30天最低价优先）' }],
-          deferredLoaded: ['draft_purchase_order'],
+          deferredLoaded: [],
           activatedDomains: ['inventory', 'purchase'],
-          activatedTools: ['stock_query', 'safe_stock', 'po_query', 'po_draft'],
+          activatedTools: ['erp_inventory', 'draft_bill'],
           activeToolCount: 11,
           tokenEst: 1963,
           latencyMs: 1180,
@@ -1395,7 +1359,7 @@
         activeTraceId: null,
         awakenedDomains: [],
         isAlertState: false,
-        totalToolsCount: 54,
+        totalToolsCount: 18,
         runId: 0,
         pauseResolvers: [],
         // Real traces cache
@@ -1550,28 +1514,32 @@
         if (['sales', 'sale', 'retail', 'customer'].includes(d)) return 'sales';
         if (['finance', 'account', 'ledger', 'cash'].includes(d)) return 'finance';
         if (['master', 'masterdata', 'material', 'base'].includes(d)) return 'masterdata';
-        if (['report', 'analytics', 'analysis', 'bi'].includes(d)) return 'report';
+        if (['report', 'analytics', 'analysis', 'bi', 'bills'].includes(d)) return 'report';
         if (['approval', 'workflow', 'audit', 'draft'].includes(d)) return 'approval';
-        if (['guard', 'system', 'core', 'security', 'admin'].includes(d)) return 'guard';
+        if (['guard', 'system', 'core', 'security', 'admin', 'memory', 'clarify'].includes(d)) return 'guard';
         return 'inventory';
       }
 
       function inferToolIcon(name) {
         const n = String(name || '').toLowerCase();
-        if (/stock|depot|inventory|warehouse/.test(n)) return 'cube';
-        if (/alert|warn|danger|guard|reject/.test(n)) return 'alert';
-        if (/purchase|bill|order|draft/.test(n)) return 'cart';
+        if (/stock|depot|inventory|warehouse|erp_master/.test(n)) return 'cube';
+        if (/alert|warn|danger|guard|reject|void|cancel/.test(n)) return 'alert';
+        if (/finance|money|account|receiv|pay|debt|balance/.test(n)) return 'coin';
+        if (/draft_bill|draft_order|purchase|order/.test(n)) return 'edit';
         if (/sale|retail|shipment|truck/.test(n)) return 'truck';
-        if (/money|cash|account|finance|receiv|pay|debt|balance|profit/.test(n)) return 'coin';
-        if (/supplier|customer|partner|user|master|material/.test(n)) return 'user';
+        if (/master|material|supplier|customer|partner/.test(n)) return 'db';
         if (/chart|report|trend|summary|stat|rank|top/.test(n)) return 'chart';
-        if (/export|excel|file|download/.test(n)) return 'doc';
-        if (/approve|audit|confirm|check|verify/.test(n)) return 'check';
-        if (/scan|ocr|image|vision|file/.test(n)) return 'scan';
-        return 'search';
+        if (/sql|query|search|session/.test(n)) return 'db';
+        if (/system|export|export|file|download|clipboard/.test(n)) return 'clipboard';
+        if (/audit|approve|confirm|check|verify|workflow/.test(n)) return 'stamp';
+        if (/memory|history|skill/.test(n)) return 'history';
+        if (/ask|question|clarif/.test(n)) return 'clipboard';
+        if (/vision|image|ocr/.test(n)) return 'vision';
+        return 'cube';
       }
 
       function shortToolLabel(name, desc) {
+        if (typeof TOOL_API_LABELS !== 'undefined' && TOOL_API_LABELS[name]) return TOOL_API_LABELS[name];
         if (desc && typeof desc === 'string') {
           const first = desc.split(/[，。；,.;（(]/)[0].trim();
           if (first.length >= 2 && first.length <= 10) return first;
@@ -1594,14 +1562,15 @@
           export_excel: '导出报表',
           approve_bill: '单据审核'
         };
-        // v8 领域门面工具（模型实际看到的 16 个）
+        // v9 领域门面工具（模型实际看到的 18 个，标签可由 /api/v2/tools 覆盖）
         const V8 = {
           erp_inventory: '库存查询', erp_bills: '单据查询', erp_finance: '财务查询',
           erp_master: '主数据查询', erp_report: '经营报表', erp_sql: '自由查询',
           erp_system: '系统信息', draft_bill: '单据起草', draft_finance: '财务起草',
           draft_finance_update: '财务改单', draft_master: '主数据新建',
           draft_master_update: '主数据维护', draft_workflow: '单据流转',
-          draft_void: '单据作废', memory: '长期记忆', session_search: '历史会话'
+          draft_void: '单据作废', memory: '长期记忆', session_search: '历史会话',
+          ask_user: '向你确认细节', cancel_draft: '取消待确认草稿'
         };
         if (V8[name]) return V8[name];
         if (map[name]) return map[name];
@@ -1697,49 +1666,67 @@
       }
 
       /* Hydrate real 8 domains & N tools from GET /api/v2/tools */
+      const TOOL_API_LABELS = {};
       async function hydrateRealTools() {
+        let resp;
         try {
-          const resp = await fetch('/api/v2/tools', { headers: apiHeaders() });
+          resp = await fetch('/api/v2/tools', { headers: apiHeaders() });
           if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        } catch (e) {
+          setConnStatus(false, '离线演示模式');
+          return;
+        }
+        try {
           const data = await resp.json();
-          if (!data || !Array.isArray(data.tools) || !data.tools.length) return;
+          const fTools = Array.isArray(data.facade_tools) ? data.facade_tools : [];
+          const regTools = Array.isArray(data.tools) ? data.tools : [];
+          if (!fTools.length && !regTools.length) throw new Error('工具目录为空');
 
+          DOMAINS.forEach((d) => { d.toolCount = 0; d.tools = []; d.allToolIds = []; });
           const buckets = {};
           DOMAINS.forEach((d) => { buckets[d.id] = []; });
-          data.tools.forEach((t) => {
-            const did = mapBackendDomain(t.domain);
+          // 优先用门面目录（模型实际看到的 18 个工具）；缺失时回退注册表列表
+          const source = fTools.length ? fTools : regTools;
+          source.forEach((t) => {
+            const did = (t.visual_domain && mapBackendDomain(t.visual_domain)) || mapBackendDomain(t.domain);
             TOOL_DOMAIN_MAP[t.name] = did;
+            const label = t.label || shortToolLabel(t.name, t.desc);
+            if (t.label) TOOL_API_LABELS[t.name] = t.label;
             if (!buckets[did]) buckets[did] = [];
             buckets[did].push({
               id: t.name,
-              label: shortToolLabel(t.name, t.desc),
+              label,
               icon: inferToolIcon(t.name),
               allowed: t.allowed !== false,
               risk: t.risk || 'L1'
             });
           });
 
-          state.totalToolsCount = data.count || data.tools.length;
           DOMAINS.forEach((d) => {
             const list = buckets[d.id] || [];
-            if (list.length > 0) {
-              d.toolCount = list.length;
-              d.tools = list.slice(0, 4);
-              d.allToolIds = list.map((x) => x.id);
-            }
+            d.toolCount = list.length;
+            d.tools = list.slice(0, 4);
+            d.allToolIds = list.map((x) => x.id);
           });
 
-          const totalTools = tools.length || 16;
-          const badgeEl = document.getElementById('stageToolBadge');
-          if (badgeEl) badgeEl.textContent = `v8 · ${totalTools} 领域工具`;
-          if (!state.isRunning && state.currentPhase === 0) {
-            document.getElementById('routerStatusBadge').textContent = `${totalTools} 领域工具`;
-            document.getElementById('metricTools').textContent = `${totalTools} 领域工具`;
-            renderConstellation([], [], false);
+          state.totalToolsCount = Number(data.facade_count) || (fTools.length || regTools.length);
+          const totalTools = state.totalToolsCount;
+          if (fTools.length) {
+            const domainCards = Object.keys(buckets).filter((k) => buckets[k].length);
+            renderConstellation(domainCards, source.map((t) => t.name), false);
           }
-          setConnStatus(true, `智能体在线 · ${totalTools} 领域工具常驻`);
+          const badgeEl = document.getElementById('stageToolBadge');
+          if (badgeEl) badgeEl.textContent = `v9 · ${totalTools} 领域门面工具`;
+          if (!state.isRunning && state.currentPhase === 0) {
+            const rsb = document.getElementById('routerStatusBadge');
+            if (rsb) rsb.textContent = `${totalTools} 领域门面工具`;
+            const mt = document.getElementById('metricTools');
+            if (mt) mt.textContent = `${totalTools} 领域门面工具`;
+          }
+          setConnStatus(true, `智能体在线 · ${totalTools} 领域门面工具静态常驻`);
         } catch (e) {
-          setConnStatus(false, '离线演示模式');
+          console.error('hydrateRealTools failed', e);
+          setConnStatus(false, '舞台水合异常：' + (e && e.message ? e.message : '未知错误'));
         }
       }
       /* ============================================================
@@ -2415,7 +2402,7 @@
         });
         const lazy = (ctx && Array.isArray(ctx.deferredLoaded)) ? ctx.deferredLoaded : [];
         if (lazy.length) {
-          pills.push(`<span class="v7-ctx-pill is-lazy">⚙ 按需挂载 +${lazy.length} · ${escHtml(lazy.slice(0, 3).join(', '))}${lazy.length > 3 ? '…' : ''}</span>`);
+          pills.push(`<span class="v7-ctx-pill is-lazy">⚙ 扩展工具 +${lazy.length} · ${escHtml(lazy.slice(0, 3).join(', '))}${lazy.length > 3 ? '…' : ''}</span>`);
         }
         if (ctx && ctx.grounded) {
           pills.push(`<span class="v7-ctx-pill is-ground">✓ 数字接地已核验</span>`);
@@ -2425,7 +2412,7 @@
 
       function renderAgentSpotlight(ag) {
         const ctxHtml = buildCtxPillsHtml(ag);
-        const modeTag = ag.badgeText || (ag.isSingleCore ? 'v8 领域智能 + 按需挂载' : '领域隔离执行');
+        const modeTag = ag.badgeText || (ag.isSingleCore ? 'v9 确定性中枢' : '领域隔离执行');
         document.getElementById('spotlightHost').innerHTML = `
           <div class="anim-breath-gold rounded-[28px] bg-[#fffdf8]/97 backdrop-blur-xl border border-[#c49b3b]/65 p-5 lg:p-6">
             <div class="pb-3.5 border-b border-[#c49b3b]/15">
@@ -2481,7 +2468,7 @@
                           </span>
                           <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(tl.name)}</span>
                           ${domMeta ? `<span class="domain-tag">${escHtml(domMeta.name)}</span>` : ''}
-                          ${tl.isLazy ? `<span class="lazy-tag">按需挂载</span>` : ''}
+                          ${tl.isLazy ? `<span class="lazy-tag">扩展工具</span>` : ''}
                         </div>
                         <span id="spotStatus_${idx}" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f4f0e6] text-[#566052]">就绪</span>
                       </div>
@@ -2630,7 +2617,7 @@
       function setTelemetry(latency, stepsVal, toolsText, sec = '0', realTokens = null) {
         _tweenMetric(document.getElementById('metricLatency'), 'latency', latency || 0, (v) => `${v} ms`);
         document.getElementById('metricTokens').textContent = String(stepsVal ?? 0);
-        let shownTools = toolsText || '16 领域工具';
+        let shownTools = toolsText || ((state.totalToolsCount || 18) + ' 领域工具');
         const mt = String(shownTools).match(/^(\d+)\s*\/\s*\d+(\s*.*)?$/);
         if (mt) shownTools = mt[1] + ' 领域工具';
         document.getElementById('metricTools').textContent = shownTools;
@@ -2668,13 +2655,13 @@
         spotlight.classList.remove('is-visible');
         spotlight.classList.add('is-hidden');
 
-        document.getElementById('routerStatusBadge').textContent = '16 领域工具';
+        document.getElementById('routerStatusBadge').textContent = (state.totalToolsCount || 18) + ' 领域工具';
         document.getElementById('routerStatusBadge').className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#e3f2eb] text-[#156246] border border-[#1b7a58]/20';
         document.getElementById('routerSubText').textContent = '语义路由 · 领域协同 · 安全校验';
 
         renderConstellation([], [], false);
         setPhase(0);
-        setTelemetry(0, 0, '16 领域工具', '0');
+        setTelemetry(0, 0, '领域门面工具', '0');
 
         document.getElementById('btnPause').disabled = true;
         document.getElementById('btnPause').textContent = '暂停';
@@ -2760,7 +2747,11 @@
             spans.forEach((sp, idx) => {
               const did = mapBackendDomain(sp.domain || activatedDomains[idx] || activatedDomains[0]);
               const domMeta = DOMAIN_META_MAP[did] || DOMAINS[0];
-              const spSteps = toolSteps.filter((st) => !st.span_id || st.span_id === sp.span_id || mapBackendDomain(st.domain) === did);
+              const spSteps = toolSteps.filter((st) => {
+                if (st.span_id) return st.span_id === sp.span_id;
+                if (st.domain) return mapBackendDomain(st.domain) === did;
+                return spans.length === 1 || idx === 0;
+              });
               const assignedSteps = spSteps.length ? spSteps : (idx === 0 ? toolSteps : []);
               const thoughts = [];
               if (sp.goal) thoughts.push(sp.goal);
@@ -2799,9 +2790,9 @@
               agents.push({
                 domainId: did,
                 isSingleCore: isScSpan,
-                wave: isScSpan ? 'v8 领域直达' : (sp.wave != null ? `Wave ${sp.wave + 1}` : (spans.length > 1 ? `步骤 ${idx + 1}` : '单域直达')),
-                role: isScSpan ? 'v8 领域智能中枢' : domMeta.name,
-                en: isScSpan ? 'Single-Core · 16 Core + Deferred' : domMeta.en,
+                wave: isScSpan ? 'v9 领域直达' : (sp.wave != null ? `Wave ${sp.wave + 1}` : (spans.length > 1 ? `步骤 ${idx + 1}` : '单域直达')),
+                role: isScSpan ? 'v9 确定性中枢' : domMeta.name,
+                en: isScSpan ? 'Single-Core · 领域门面静态常驻' : domMeta.en,
                 seal: isScSpan ? SEALS.router : domMeta.seal,
                 matchedSkill: sp.matched_skill || meta.matched_skill || null,
                 matchedMemories: sp.matched_memories || meta.matched_memories || [],
@@ -2852,10 +2843,11 @@
 
         const draftsCount = Array.isArray(trace.drafts_summary) && trace.drafts_summary.length
           ? trace.drafts_summary.length
-          : (Array.isArray(trace.drafts) ? trace.drafts.length : 0);
+          : (Array.isArray(trace.drafts) && trace.drafts.length ? trace.drafts.length : Number(trace.drafts_count || 0));
         const actionsCount = Array.isArray(trace.actions_summary) && trace.actions_summary.length
           ? trace.actions_summary.length
-          : (Array.isArray(trace.actions) ? trace.actions.length : 0);
+          : (Array.isArray(trace.actions) && trace.actions.length ? trace.actions.length : Number(trace.actions_count || 0));
+        const clarCount = Number(trace.clarifications_count || 0) || ((Array.isArray(trace.clarifications) ? trace.clarifications.length : 0));
         const totalMs = Number(trace.total_ms || 0);
         const isError = trace.ok === false && !isL4Block;
         const answerText = String(trace.answer || trace.answer_preview || trace.message || (isL4Block ? '已触发最高安全规则，直接拦截越权或高危写操作。' : '已完成真实 ERP 查询并生成回答。'));
@@ -2878,13 +2870,13 @@
           agents,
           blackboard,
           gate: {
-            level: isL4Block ? '安全红线 · 0ms 拦截' : (isError ? '执行异常' : (draftsCount + actionsCount > 0 ? '写操作草案 · 待人工确认' : (grounded ? '只读核验通过 · 数据已对齐' : '回答已生成'))),
-            title: isL4Block ? '安全守卫已拦截高危操作' : (isError ? '本次请求未能完成' : (draftsCount + actionsCount > 0 ? '已生成安全草案，请在左侧草稿卡确认' : '真实数据校验完成，安全交付')),
+            level: isL4Block ? '安全红线 · 0ms 拦截' : (isError ? '执行异常' : ((draftsCount + actionsCount > 0) ? '写操作草案 · 待人工确认' : (clarCount > 0 ? '需要补充信息 · 待澄清' : (grounded ? '只读核验通过 · 数据已对齐' : '回答已生成')))),
+            title: isL4Block ? '安全守卫已拦截高危操作' : (isError ? '本次请求未能完成' : ((draftsCount + actionsCount > 0) ? '已生成安全草案，请在左侧草稿卡确认' : (clarCount > 0 ? '信息不足，已附结构化澄清选项' : '真实数据校验完成，安全交付'))),
             summary: answerText,
             kpis: [
               { label: '真实耗时', value: `${totalMs} ms`, tone: isL4Block || isError ? 'rust' : 'jade' },
               { label: '调用工具', value: `${toolSteps.length} 次`, tone: 'gold' },
-              { label: '数据校验', value: isL4Block ? '零写入' : (isError ? '未完成' : (grounded ? '已核验' : '已完成')), tone: isL4Block || isError ? 'rust' : 'jade' }
+              { label: '数据校验', value: isL4Block ? '零写入' : (isError ? '未完成' : (clarCount > 0 ? '待补充信息' : (grounded ? '已核验' : '已完成'))), tone: isL4Block || isError ? 'rust' : 'jade' }
             ],
             actionLabel: !isL4Block && !isError && (draftsCount + actionsCount > 0) ? '在左侧草稿卡确认写入' : '',
             isRealAction: true,
@@ -2924,7 +2916,7 @@
         try {
           /* --- ACT 1: SLOW TYPEWRITER --- */
           setPhase(1);
-          setTelemetry(0, 0, '16 领域工具');
+          setTelemetry(0, 0, '领域门面工具');
           constellation.classList.add('is-softened');
 
           const attachBox = document.getElementById('ribbonAttachmentBox');
@@ -2963,7 +2955,7 @@
 
           /* --- ACT 2: CONDENSE TO RADIANT ORB -> INJECT INTO CORE --- */
           setPhase(2);
-          setTelemetry(95, 1, '16 领域工具 → 筛选');
+          setTelemetry(95, 1, '领域门面 → 筛选');
           twCursor.style.display = 'none';
 
           const textWrap = document.getElementById('ribbonTextWrap');
@@ -3188,7 +3180,7 @@
         lr.queue = lr.queue.then(async () => {
           if (lr.runId !== state.runId) return;
           setPhase(1);
-          setTelemetry(0, 0, '16 领域工具');
+          setTelemetry(0, 0, '领域门面工具');
           constellation.classList.add('is-softened');
 
           const attachBox = document.getElementById('ribbonAttachmentBox');
@@ -3279,7 +3271,7 @@
           return;
         }
         const meta = isSc
-          ? { name: 'v8 领域智能中枢', en: 'Single-Core Brain · 16 核心 + 按需挂载', seal: SEALS.router }
+          ? { name: 'v9 确定性中枢', en: 'Single-Core Brain · 领域门面静态常驻', seal: SEALS.router }
           : (DOMAIN_META_MAP[did] || DOMAINS[0]);
         lr.spotlightOpen = true;
         lr.currentDomain = did;
@@ -3291,14 +3283,14 @@
         setPhase(4);
         setTrailChips([
           { text: lr.prompt.slice(0, 20) + (lr.prompt.length > 20 ? '…' : ''), tone: 'gold' },
-          { text: isSc ? 'v8 领域直达' : (lr.route.mode === 'dag' ? '多域协同' : '实时执行'), tone: 'jade' },
+          { text: isSc ? 'v9 领域直达' : (lr.route.mode === 'dag' ? '多域协同' : '实时执行'), tone: 'jade' },
           { text: meta.name, tone: 'gold' }
         ]);
 
         renderAgentSpotlight({
           domainId: did,
           isSingleCore: isSc,
-          wave: waveLabel || (isSc ? 'v8 领域执行' : '实时执行'),
+          wave: waveLabel || (isSc ? 'v9 领域执行' : '实时执行'),
           role: meta.name,
           en: meta.en,
           seal: meta.seal,
@@ -3306,7 +3298,7 @@
           matchedMemories: lr.matchedMemories,
           deferredLoaded: lr.deferredLoaded,
           grounded: lr.groundedVerified,
-          thoughts: [isSc ? 'v8 领域智能已启动：16 个领域工具就绪，其余能力按需挂载。' : (lr.route.reason ? `路由判断：${lr.route.reason}` : `已进入 ${meta.name} 隔离域执行真实任务…`)],
+          thoughts: [isSc ? 'v9 确定性中枢已启动：权限过滤后的领域门面工具静态常驻。' : (lr.route.reason ? `路由判断：${lr.route.reason}` : `已进入 ${meta.name} 隔离域执行真实任务…`)],
           tools: []
         });
         const t0 = document.getElementById('spotThought_0');
@@ -3346,7 +3338,7 @@
                 </span>
                 <span class="text-[13px] font-semibold text-[#0c1d17] truncate">${escHtml(toolName)}</span>
                 ${domMeta ? `<span class="domain-tag">${escHtml(domMeta.name)}</span>` : ''}
-                ${o.isLazy ? `<span class="lazy-tag">按需挂载</span>` : ''}
+                ${o.isLazy ? `<span class="lazy-tag">扩展工具</span>` : ''}
               </div>
               <span class="live-tool-st shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-[#f8f0dc] text-[#7a5a14] font-medium">执行中…</span>
             </div>
@@ -3472,10 +3464,10 @@
           enqueueLiveStep(lr, async () => {
             const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
             const badge = document.getElementById('routerStatusBadge');
-            badge.textContent = isSc ? 'v8 领域直达 · 0ms' : (lr.route.mode === 'dag' ? '多域协同' : '单域精准路由');
+            badge.textContent = isSc ? 'v9 领域直达 · 0ms' : (lr.route.mode === 'dag' ? '多域协同' : '单域精准路由');
             badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132c22] text-[#f8f0dc]';
             document.getElementById('routerSubText').textContent = isSc
-              ? '统一大脑启动 · 16 核心工具就绪，其余按需延迟挂载'
+              ? '统一大脑启动 · 领域门面工具静态常驻（权限过滤）'
               : `已激活 ${lr.activatedDomains.length} 个专家领域 · ${rHint ? rHint.slice(0, 26) : '精准路由完成'}`;
 
             setPhase(3);
@@ -3521,7 +3513,7 @@
             matched_skill: evt.matched_skill
           });
           enqueueLiveStep(lr, async () => {
-            ensureLiveSpotlightOpen(lr, evt.domain, isSc ? 'v8 领域执行' : (evt.wave != null ? `Wave ${evt.wave + 1}` : '领域执行'));
+            ensureLiveSpotlightOpen(lr, evt.domain, isSc ? 'v9 领域执行' : (evt.wave != null ? `Wave ${evt.wave + 1}` : '领域执行'));
             updateLiveCtxStrip(lr);
             if (evt.matched_skill && evt.matched_skill.name) {
               appendLiveThought(`命中经营 SOP「${evt.matched_skill.name}」，已注入标准作业流程。`);
@@ -3548,10 +3540,10 @@
               if (card) spawnBeam(hubCenter, getRelCenter(card), 0.7 / state.speed, false);
             });
             const badge = document.getElementById('routerStatusBadge');
-            if (badge && loaded.length) badge.textContent = `按需挂载 +${lr.deferredLoaded.length} 工具`;
+            if (badge && loaded.length) badge.textContent = `扩展工具 +${lr.deferredLoaded.length}`;
             updateLiveCtxStrip(lr);
             if (lr.spotlightOpen && loaded.length) {
-              appendLiveThought(`按需延迟挂载 ${loaded.length} 项扩展工具：${loaded.join('、')}（零冗余前置开销）。`);
+              appendLiveThought(`已加载 ${loaded.length} 项扩展工具：${loaded.join('、')}。`);
             }
             playChord([659.25, 880], 0.05);
             await waitMs(240, lr.runId);
@@ -3559,6 +3551,37 @@
           return;
         }
 
+        if (type === 'draft') {
+          lr.draftCount = (lr.draftCount || 0) + 1;
+          enqueueLiveStep(lr, async () => {
+            if (lr.spotlightOpen) appendLiveThought('已生成业务草稿，等待人工确认后写入 ERP。');
+          });
+          return;
+        }
+        if (type === 'action_draft') {
+          lr.actionCount = (lr.actionCount || 0) + 1;
+          enqueueLiveStep(lr, async () => {
+            if (lr.spotlightOpen) appendLiveThought('已生成动作草稿（待人工确认）。');
+          });
+          return;
+        }
+        if (type === 'clarification') {
+          lr.clarCount = (lr.clarCount || 0) + 1;
+          enqueueLiveStep(lr, async () => {
+            if (lr.spotlightOpen) appendLiveThought('需要补充关键信息，已附上结构化澄清选项。');
+          });
+          return;
+        }
+        if (type === 'discard_slots') {
+          lr.discardCount = (lr.discardCount || 0) + 1;
+          return;
+        }
+        if (type === 'span_end') {
+          enqueueLiveStep(lr, async () => {
+            if (lr.spotlightOpen) appendLiveThought('执行阶段完成。');
+          });
+          return;
+        }
         if (type === 'action') {
           const toolName = evt.tool || evt.name || '';
           if (!toolName) return;
@@ -3570,9 +3593,9 @@
             const hubCenter = getRelCenter(document.getElementById('routerCoreNode'));
             const card = document.getElementById(`domainCard_${inferredDom}`);
             if (card) spawnBeam(hubCenter, getRelCenter(card), 0.65 / state.speed, false);
-            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (evt.domain || inferredDom), lr.isSingleCore ? 'v8 领域执行' : '工具调用');
+            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (evt.domain || inferredDom), lr.isSingleCore ? 'v9 领域执行' : '工具调用');
             upsertLiveToolCard(toolName, evt.args || evt.params || {}, 'running', '', { isLazy: lr.deferredLoaded.includes(toolName) });
-            setTelemetry(Date.now() - lr.startedAt, lr.toolCount, `${16 + lr.deferredLoaded.length} / ${state.totalToolsCount}`);
+            setTelemetry(Date.now() - lr.startedAt, lr.toolCount, `${Math.min(state.totalToolsCount || 18, lr.toolCount || lr.steps.length || 0)} / ${state.totalToolsCount || 18}`);
             playTone(659.25, 0.35, 0.024, 'triangle');
             await waitMs(200, lr.runId);
           });
@@ -3598,14 +3621,14 @@
           lr.toolCount = Math.max(lr.toolCount, lr.steps.length);
           const resultPreview = formatStepResult(st);
           enqueueLiveStep(lr, async () => {
-            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (st.domain || evt.domain || inferredDom), lr.isSingleCore ? 'v8 领域执行' : '工具执行');
+            ensureLiveSpotlightOpen(lr, lr.isSingleCore ? 'single_core' : (st.domain || evt.domain || inferredDom), lr.isSingleCore ? 'v9 领域执行' : '工具执行');
             if (st.thought) appendLiveThought(String(st.thought).slice(0, 140));
             upsertLiveToolCard(toolName, st.args || st.params || {}, 'done', resultPreview, {
               ok: st.ok !== false,
               latencyMs: st.latency_ms || 0,
               isLazy: lr.deferredLoaded.includes(toolName)
             });
-            setTelemetry(Date.now() - lr.startedAt, lr.steps.length, `${16 + lr.deferredLoaded.length} / ${state.totalToolsCount}`);
+            setTelemetry(Date.now() - lr.startedAt, lr.steps.length, `${Math.min(state.totalToolsCount || 18, lr.toolCount || lr.steps.length || 0)} / ${state.totalToolsCount || 18}`);
             playTone(783.99, 0.38, 0.028, 'triangle');
             await waitMs(240, lr.runId);
           });
@@ -3668,6 +3691,9 @@
             actions: res.actions || evt.actions || [],
             drafts_summary: res.drafts_summary || evt.drafts_summary || [],
             actions_summary: res.actions_summary || evt.actions_summary || [],
+            drafts_count: res.drafts_count || evt.drafts_count || (Array.isArray(res.drafts) ? res.drafts.length : 0) || lr.draftCount || 0,
+            actions_count: res.actions_count || evt.actions_count || (Array.isArray(res.actions) ? res.actions.length : 0) || lr.actionCount || 0,
+            clarifications_count: res.clarifications_count || evt.clarifications_count || (Array.isArray(res.clarifications) ? res.clarifications.length : 0) || lr.clarCount || 0,
             tokens: res.tokens || evt.tokens || null,
             deferred_tools_loaded: res.deferred_tools_loaded || evt.deferred_tools_loaded || lr.deferredLoaded
           };
@@ -3690,7 +3716,7 @@
             setTelemetry(
               compiled.latencyMs,
               finalSteps.length || compiled.tokenEst,
-              compiled.isL4Block ? `0 / ${state.totalToolsCount}` : `${16 + (lr.deferredLoaded.length || 0)} / ${state.totalToolsCount}`,
+              compiled.isL4Block ? `0 / ${state.totalToolsCount}` : `${lr.isSingleCore ? (state.totalToolsCount || 18) : Math.min(state.totalToolsCount || 18, lr.toolCount || lr.steps.length || 0)} / ${state.totalToolsCount || 18}`,
               '0',
               realTotalTokens
             );

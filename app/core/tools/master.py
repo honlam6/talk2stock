@@ -22,6 +22,7 @@ _ENT_ALIASES = {
     "person": "person", "经手人": "person",
     "in_out_item": "in_out_item", "收支项目": "in_out_item",
     "unit": "unit", "单位": "unit",
+    "department": "department", "部门": "department",
 }
 
 
@@ -193,6 +194,9 @@ def _master_search_sql(ent_norm, ent_label, kw_raw, ctx):
         "unit": ("jsh_unit", "u", "delete_flag",
                  "u.id, u.name, CAST(u.enabled AS UNSIGNED) AS enabled",
                  "IFNULL(u.name,'') LIKE '%{lk}%'"),
+        "department": ("jsh_organization", "org", "delete_flag",
+                       "org.id, org.org_abr AS name, org.org_no AS serialNo",
+                       "(IFNULL(org.org_abr,'') LIKE '%{lk}%' OR IFNULL(org.org_no,'') LIKE '%{lk}%')"),
     }[ent_norm]
     tbl, al, del_col, sel_cols, kw_tpl = table_spec
     wheres = [f"IFNULL({al}.{del_col},'0')!='1'", f"{al}.tenant_id={t}"]
@@ -211,11 +215,11 @@ def _master_search_sql(ent_norm, ent_label, kw_raw, ctx):
 
 @register_tool(
     name="master_search", domain="master", risk="L0", read_only=True,
-    desc="按关键词检索主数据（商品/供应商/客户/会员/仓库/账户/经手人/收支项目/单位）",
+    desc="按关键词检索主数据（商品/供应商/客户/会员/仓库/账户/经手人/收支项目/单位/部门）",
     args_schema={
         "type": "object",
         "properties": {
-            "entity": {"type": "string", "description": "material|supplier|customer|member|depot|account|person|in_out_item|unit"},
+            "entity": {"type": "string", "description": "material|supplier|customer|member|depot|account|person|in_out_item|unit|department"},
             "keyword": {"type": "string", "description": "搜索关键词，可空"},
         },
         "required": ["entity"],
@@ -313,7 +317,7 @@ def _draft_master_create(args, ctx):
             "entity": {"type": "string", "description": MASTER_ENTITY_IDS},
             "id": {"type": "integer", "description": "档案 ID（与 name 二选一；不确定 ID 时直接传 name，禁止先跑 SQL 查 ID）"},
             "name": {"type": "string", "description": "档案名称（与 id 二选一，自动解析；同名多条会返回澄清候选）"},
-            "changes": {"type": "object", "description": "需要修改的字段键值对"},
+            "changes": {"type": "object", "additionalProperties": True, "description": "需要修改的字段键值对"},
             "unit": {"type": "string", "description": "多单位商品改价时指定目标单位，可选"},
             "bar_code": {"type": "string", "description": "多单位商品改价时指定目标条码，可选"},
             "reason": {"type": "string", "description": "变更原因（必填，WP-1 已升为 HARD_REQUIRED）"},

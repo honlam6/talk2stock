@@ -577,6 +577,7 @@ class TestV9OverhaulContracts(unittest.TestCase, _TempDataMixin):
         ctx = toolsmod.ToolContext(erp=_LowStockErp(), perm_ctx=self.adm, omni_cfg=self.cfg_sc)
         obs, note, extra = sp.handler(
             {
+                "kind": "batch",
                 "bills": [
                     {
                         "biz": "purchase_in", "party": "美宜佳商贸", "depot": "总仓",
@@ -679,7 +680,7 @@ class TestV9OverhaulContracts(unittest.TestCase, _TempDataMixin):
         self.assertFalse(info0["zero_obs_ok"])
         self.assertNotIn("888888", safe0)
 
-        # 有工具观察则非阻断并保留回答
+        # 有工具观察同样必须逐数字接地：观察只有 qty=10，123.45 必须被拦下并回退安全兜底
         safe1, info1 = rtmod.verify_final_response(
             "参考合计 123.45 元", goal="查一下",
             steps=[{"tool": "erp_inventory", "ok": True, "note": "库存 10"}],
@@ -690,9 +691,9 @@ class TestV9OverhaulContracts(unittest.TestCase, _TempDataMixin):
             allow_numbers_fn=agentmod._allow_numbers,
             fallback_answer_fn=agentmod._fallback_answer,
         )
-        self.assertTrue(info1["grounded"])
-        self.assertFalse(info1["grounding_fallback"])
-        self.assertEqual(safe1, "参考合计 123.45 元")
+        self.assertFalse(info1["grounded"])
+        self.assertTrue(info1["grounding_fallback"])
+        self.assertNotIn("123.45", safe1)
 
     def test_stream_delta_event_propagation(self):
         events = []

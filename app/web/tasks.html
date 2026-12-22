@@ -36,7 +36,7 @@
     <div id="eventList" class="hint">加载中…</div>
   </div>
 
-  <div class="foot-note">Talk2Stock v8 领域智能 ERP Agent ｜ 巡检任务绝不自动落库，全部写入须人工确认</div>
+  <div class="foot-note">Talk2Stock v9 确定性中枢 ERP Agent ｜ 巡检任务绝不自动落库，全部写入须人工确认</div>
 </div>
 
 <script src="/common.js"></script>
@@ -264,6 +264,10 @@ function renderTasks(tasks) {
             curDraft = nd;
             t.action_draft = nd;
             refreshedState = { action: nd, token: rf.confirm_token || '' };
+            if (rf.changed && rf.changed.length) {
+              return {ok: true, merge_status: 'conflict_requires_choice', changed: rf.changed,
+                      action: nd, confirm_token: rf.confirm_token || ''};
+            }
             return {ok: true, merge_status: 'no_concurrent_change',
                     action: nd, confirm_token: rf.confirm_token || ''};
           }),
@@ -373,8 +377,8 @@ async function loadAll() {
   ]);
   isAdmin = me && me.role === 'admin';
   const enabled = !!(st && st.omni && st.omni.enabled);
-  const toolCount = (st && (st.tool_count || (st.omni && st.omni.tool_count))) || null;
-  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'}` + (toolCount ? ` · ${toolCount} 领域工具` : '');
+  const toolCount = (st && (st.facade_tool_count || st.tool_count || (st.omni && st.omni.tool_count))) || null;
+  $('#omniStat').textContent = `Omni ${enabled ? '已开启' : '未开启'}` + (toolCount ? ` · ${toolCount} 领域门面工具` : '');
   curJobs = (tk && tk.jobs) || [];
   renderJobs(curJobs);
   renderTasks((tk && tk.tasks) || []);

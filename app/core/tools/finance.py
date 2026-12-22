@@ -185,7 +185,14 @@ def _party_statement(args, ctx):
             "current_unpaid": unpaid_total,
             "bills": bills[:20],
         }
-        return data, f"{sp.get('supplier')}（{sp.get('type')}）共 {len(bills)} 张业务单，当前未结清欠款 {unpaid_total} 元。"
+        note = f"{sp.get('supplier')}（{sp.get('type')}）共 {len(bills)} 张业务单，当前未结清欠款 {unpaid_total} 元。"
+        if bills:
+            recent = []
+            for r in bills[:3]:
+                recent.append("%s（%s，%s，%s 元）" % (
+                    r.get("number"), r.get("sub_type"), r.get("oper_date"), r.get("amount")))
+            note += "最近单据：" + "；".join(recent) + "。"
+        return data, note
     except Exception as e:
         return {"error": f"对账单生成失败：{str(e)[:120]}"}, None
 
@@ -233,6 +240,14 @@ def _unpaid_bills(args, ctx):
             f"（应收 {len(recv_rows)} 张 {recv_tot} 元，应付 {len(pay_rows)} 张 {pay_tot} 元）"
             + (f"，已按欠款金额降序返回前 {len(shown)} 张。" if truncated else "，已按欠款金额降序排列。")
         )
+        if shown:
+            top = []
+            for r in shown[:3]:
+                top.append("%s（%s，%s，未结 %s 元）" % (
+                    r.get("number") or r.get("bill_no") or "",
+                    r.get("sub_type") or "", r.get("organ_name") or r.get("party") or "",
+                    r.get("unpaid")))
+            note += "金额最大：" + "；".join(top) + "。"
         return {
             "count": len(shown),
             "total_count": len(rows),
@@ -284,18 +299,9 @@ def _draft_finance(args, ctx):
     if p.get("oper_time") and not p.get("bill_time"):
         p["bill_time"] = p["oper_time"]
     action = actmod.resolve_action("finance.create", p, ctx.erp, omni_cfg=getattr(ctx, "omni_cfg", None))
-    res = draft_result(action, ctx, "财务草稿")
-    if p.get("replace_slot") is not None and isinstance(res, tuple) and len(res) == 3 and isinstance(res[2], dict):
-        try:
-            slot = int(p["replace_slot"])
-            res[2]["replace_slot"] = slot
-            if isinstance(res[2].get("action_draft"), dict):
-                res[2]["action_draft"]["replace_slot"] = slot
-                if isinstance(res[2]["action_draft"].get("payload"), dict):
-                    res[2]["action_draft"]["payload"]["replace_slot"] = slot
-        except (TypeError, ValueError):
-            pass
-    return res
+    # replace_slot 已在 actions.base.make_action_draft 阶段写入 meta（签名前），
+    # 这里绝不能在 prepare_action 签发令牌之后改写 action/payload（否则 gate 内容哈希不匹配）。
+    return draft_result(action, ctx, "财务草稿")
 
 
 @register_tool(
@@ -306,7 +312,7 @@ def _draft_finance(args, ctx):
         "properties": {
             "number": {"type": "string", "description": "财务单编号，如 SK001（也可用 bill_no）"},
             "bill_no": {"type": "string", "description": "财务单编号别名，与 number 等价"},
-            "changes": {"type": "object", "description": "要修改的表头字段，如 remark"},
+            "changes": {"type": "object", "additionalProperties": True, "description": "要修改的表头字段，如 remark"},
             "header_ops": {"type": "array", "description": "结构化表头变更，可选"},
             "item_ops": {"type": "array", "description": "结构化行级变更（绑定 account_item.id），可选"},
             "reason": {"type": "string", "description": "修改原因（必填，WP-1 已升为 HARD_REQUIRED）"},

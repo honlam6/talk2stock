@@ -525,7 +525,7 @@
         nav.appendChild(h('button', {
           class: 'ae-tab ae-slot-pill' + (on ? ' is-on' : '') + ' is-' + stKey, type: 'button', role: 'tab',
           'aria-selected': on ? 'true' : 'false',
-          'aria-label': '草稿 ' + (i + 1) + '：' + kindTxt + ' ' + titleTxt + '（' + labelStatus(stKey) + '）',
+          'aria-label': '草稿 ' + (typeof s.slot_index === 'number' ? s.slot_index + 1 : i + 1) + '：' + kindTxt + ' ' + titleTxt + '（' + labelStatus(stKey) + '）',
           onclick: function () { store.selectSlot(i); render(); }
         }, [
           h('span', {class: 'ae-pill-dot', 'aria-hidden': 'true'}),
@@ -595,14 +595,22 @@
       var prov = (d.field_provenance || {})[f];
       var isObj = rawVal !== null && typeof rawVal === 'object';
       var input;
-      if (isObj || f === 'changes' || f === 'fields') {
+      if (f === 'enabled') {
+        var boolVal = rawVal === true || rawVal === 'true' || rawVal === 1;
+        input = h('input', {
+          class: 'ae-input', type: 'checkbox', 'aria-label': '字段 ' + labelField(f),
+          'data-field': f, disabled: locked,
+          onchange: function (e) { store.setField(s.slot_index, f, !!e.target.checked); }
+        });
+        input.checked = boolVal;
+      } else if (isObj || f === 'changes' || f === 'fields') {
         input = h('textarea', {
           class: 'ae-input ae-textarea', rows: 3, 'aria-label': '字段 ' + labelField(f),
           'data-field': f, disabled: locked,
           oninput: function (e) {
             var txt = e.target.value;
             try { store.setField(s.slot_index, f, JSON.parse(txt)); }
-            catch (_) { store.setField(s.slot_index, f, txt); }
+            catch (_) { /* JSON 尚未完整：不把字符串写进结构化字段 */ }
           }
         });
         input.value = fmtVal(rawVal);

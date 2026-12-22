@@ -29,15 +29,15 @@
 
   /* 每类草稿的内置可编辑规格（服务端 editable_fields 优先） */
   var KIND_SPECS = {
-    'bill.create': {risk: 'L1', header: ['party', 'depot', 'oper_time', 'remark', 'pay_type', 'pay_amount',
-      'account_id', 'discount_money', 'link_number'], items: ['name', 'qty', 'unit', 'price', 'remark'], ops: false},
+    'bill.create': {risk: 'L1', header: ['biz', 'party', 'depot', 'to_depot', 'oper_time', 'remark', 'pay_type', 'pay_amount',
+      'deposit', 'account', 'account_id', 'link_number', 'link_apply', 'discount_money'], items: ['name', 'qty', 'unit', 'price', 'tax_rate', 'm_type', 'sn_list', 'batch_number', 'actual_qty', 'remark'], ops: false},
     'bill.update': {risk: 'L2', header: HEADER_FIELDS_BILL, items: ['qty', 'price', 'remark'], ops: true, locator: 'number'},
     'bill.audit': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
     'bill.unaudit': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
     'bill.void': {risk: 'L3', header: ['reason'], items: [], ops: false, locator: 'number'},
     'order.close': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
-    'finance.create': {risk: 'L1', header: ['party', 'account_id', 'bill_time', 'remark', 'total_price',
-      'change_amount'], items: ['inOutItemId', 'accountId', 'billNumber', 'eachAmount', 'remark'], ops: false},
+    'finance.create': {risk: 'L1', header: ['ftype', 'party', 'account_id', 'bill_time', 'remark', 'total_price',
+      'discount_money', 'hands_person_id'], items: ['inOutItemId', 'accountId', 'billNumber', 'eachAmount', 'remark'], ops: false},
     'finance.update': {risk: 'L2', header: HEADER_FIELDS_FINANCE, items: ['amount', 'remark'], ops: true, locator: 'number'},
     'finance.audit': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
     'finance.unaudit': {risk: 'L2', header: ['reason'], items: [], ops: false, locator: 'number'},
@@ -109,6 +109,8 @@
     var ops = isObject(draft.ops) ? draft.ops : {};
     return {
       slot_index: typeof raw.slot_index === 'number' ? raw.slot_index : index,
+      slot_id: str(raw.slot_id || ''),
+      slot_rev: typeof raw.slot_rev === 'number' ? raw.slot_rev : 0,
       kind: str(raw.kind || draft.kind),
       domain: str(raw.domain || draft.domain || 'core'),
       status: SLOT_STATUSES.indexOf(str(raw.status)) >= 0 ? str(raw.status) : (isObject(raw.clarification) ? 'clarifying' : 'draft'),

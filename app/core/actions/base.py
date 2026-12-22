@@ -532,7 +532,7 @@ def make_clarification(kind, domain, missing, question="", candidates=None,
                        suggestions=None, partial_payload=None, title=""):
     """构造 ClarificationRequest dict（status=needs_clarification，confirm_token=""）。"""
     labels = "、".join(dict.fromkeys(str(m.get("label") or m.get("field")) for m in (missing or [])))
-    q = question or f"执行 {kind} 还缺少：{labels}。请补充后再试（系统不会替你编造交易要素）。"
+    q = question or f"执行 {kind} 还缺少：{labels}。无法替你编造交易要素；请补充后再试（写入必须先生成草稿并经人工确认）。"
     clar = ClarificationRequest(
         kind=str(kind or ""), domain=str(domain or "core"),
         title=title or "需要补充关键信息",

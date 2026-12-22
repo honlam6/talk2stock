@@ -455,13 +455,16 @@ def _erp_ui_url():
 
 def api_meta(_q, _body):
     """已登录任意角色可访问的系统元信息（非管理员也可获取 ERP UI 入口与工具数）。"""
+    from core import tools as toolsmod
     from core.tools import v8_facade as facademod
+    toolsmod.ensure_loaded()
     return {
         "ok": True,
         "erp_ui_url": _erp_ui_url(),
         "llm_configured": bool(llmmod.is_configured()),
         "tool_count": len(facademod.V8_FACADE_SPECS),
-        "version": "v8",
+        "registry_tool_count": len(toolsmod.REGISTRY.all_specs()),
+        "version": "v9",
     }
 
 
@@ -1968,6 +1971,7 @@ def api_v2_omni_status(_q, _body):
 def api_v2_tools(q, _body):
     from core import perms as permsmod
     from core import tools as toolsmod
+    from core.tools import v8_facade as facademod
     toolsmod.ensure_loaded()
     cfg = cfgmod.omni_config()
     pctx = permsmod.resolve_permissions()
@@ -1983,7 +1987,10 @@ def api_v2_tools(q, _body):
             "risk": sp.risk, "read_only": sp.read_only, "core": sp.core,
             "allowed": allowed, "reason": reason,
         })
-    return {"ok": True, "count": len(items), "tools": items}
+    fd = facademod.facade_directory(perm_ctx=pctx, omni_cfg=cfg)
+    return {"ok": True, "count": len(items), "tools": items,
+            "registry_count": len(items), "facade_count": fd.get("facade_count", 0),
+            "facade_tools": fd.get("facade_tools", []), "visual_domains": fd.get("visual_domains", [])}
 
 
 def api_v2_action_resolve(_q, body):

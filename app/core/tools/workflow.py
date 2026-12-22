@@ -138,7 +138,7 @@ def _draft_bill_audit(args, ctx):
         "type": "object",
         "properties": {
             "number": {"type": "string", "description": "原单据编号（单号即名称式定位，无需先查 ID）"},
-            "changes": {"type": "object", "description": "要修改的表头字段，如 remark"},
+            "changes": {"type": "object", "additionalProperties": True, "description": "要修改的表头字段，如 remark"},
             "header_ops": {"type": "array", "description": "结构化表头变更，可选"},
             "item_ops": {"type": "array", "description": "结构化行级变更（绑定 depot_item.id），可选"},
             "reason": {"type": "string", "description": "修改原因（必填，WP-1 已升为 HARD_REQUIRED）"},

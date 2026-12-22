@@ -441,6 +441,21 @@ def _stock_query_single(args, erp, mrow, kind):
         data["safe_stock"] = safe_val
     if depot_filter:
         data["depot_matched"] = dkind
+    equiv_note = ""
+    try:
+        gid = mrow.get("unitId")
+        grp = erp.unit_group_by_id(gid) if (gid and hasattr(erp, "unit_group_by_id")) else None
+        if isinstance(grp, dict):
+            ratio = float(grp.get("ratio") or 0)
+            basic = str(grp.get("basicUnit") or "").strip()
+            other = str(grp.get("otherUnit") or "").strip()
+            if ratio > 0 and basic and other and unit == basic:
+                equiv = round(total / ratio, 2)
+                data["unit_group"] = {"basic_unit": basic, "other_unit": other,
+                                      "ratio": ratio, "other_unit_equiv": equiv}
+                equiv_note = f"（按 1{other}={ratio:g}{basic}，约 {equiv:g}{other}）"
+    except Exception:
+        equiv_note = ""
     detail = "；".join(f"{r['depot']} {r['stock']:g}" for r in rows) if rows else "各仓均无库存记录"
     trail = ""
     if flow.get("initial"):
@@ -450,23 +465,38 @@ def _stock_query_single(args, erp, mrow, kind):
     safe_note = ""
     if safe_val and total < safe_val and not depot_filter:
         safe_note = f"低于安全库存 {safe_val:g}{unit}。"
-    return data, (f"「{mrow.get('name')}」当前库存 {total:g}{unit}。{detail}。{trail}{safe_note}"
+    return data, (f"「{mrow.get('name')}」当前库存 {total:g}{unit}{equiv_note}。{detail}。{trail}{safe_note}"
                   if rows else f"「{mrow.get('name')}」在系统里没有库存记录。")
 
 
 def _low_stock(_args, erp):
     ov = stock_overview(erp, safe_map=_safe_stock_map(erp))
     warn = ov.get("warn_list") or []
+    def _gap(w):
+        try:
+            line = float((w.get("tight") or {}).get("low") or w.get("threshold") or ov.get("threshold") or 0)
+            return max(0.0, line - float(w.get("stock") or 0))
+        except (TypeError, ValueError):
+            return 0.0
+    warn_out = []
+    for w in warn[:12]:
+        ww = dict(w)
+        ww["gap"] = _gap(w)
+        warn_out.append(ww)
     data = {"kinds": ov.get("kinds"), "negative": ov.get("negative"),
             "low": ov.get("low"), "threshold": ov.get("threshold"),
-            "warn_list": warn[:12]}
+            "warn_list": warn_out}
     head = f"共 {ov.get('kinds')} 种商品，其中 {ov.get('negative')} 种负库存、{ov.get('low')} 种低于安全库存。"
     def _wlabel(w):
         if w.get("tight"):
             t = w["tight"]
-            return ("%s 合计 %g%s（%s %g，安全线 %g）"
-                    % (w["name"], w["stock"], w["unit"], t["depot"], t["stock"], t["low"]))
-        return "%s %g%s（安全线 %g）" % (w["name"], w["stock"], w["unit"], w.get("threshold") or ov.get("threshold") or 0)
+            gap = max(0.0, float(t.get("low") or 0) - float(w.get("stock") or 0))
+            return ("%s 合计 %g%s（%s %g，安全线 %g，缺 %g%s）"
+                    % (w["name"], w["stock"], w["unit"], t["depot"], t["stock"], t["low"], gap, w.get("unit") or ""))
+        threshold = float(w.get("threshold") or ov.get("threshold") or 0)
+        gap = max(0.0, threshold - float(w.get("stock") or 0))
+        return "%s %g%s（安全线 %g，缺 %g%s）" % (
+            w["name"], w["stock"], w["unit"], threshold, gap, w.get("unit") or "")
 
     body = "最紧张：" + "；".join(_wlabel(w) for w in warn[:5]) if warn else "暂无紧张库存。"
     return data, head + body
@@ -707,27 +737,41 @@ def _procurement_suggest(args, erp):
 
 
 def _master_count(args, erp):
-    """主数据计数（走 ERP REST 业务口径：自动排除软删除/停用档案）。"""
+    """主数据计数（单一实体注册表：未知实体 fail-closed；部门读取组织表，绝不 fallback 成商品）。"""
+    from . import kernel as kernelmod
     raw = str(args.get("entity") or args.get("kind") or "").strip()
-    alias = {"supplier": "供应商", "customer": "客户", "material": "商品", "product": "商品",
-             "depot": "仓库", "warehouse": "仓库", "account": "账户", "unit": "单位", "category": "分类"}
-    ent = alias.get(raw.lower(), raw) or "商品"
-    fetch = {
-        "供应商": lambda: erp.suppliers("供应商"),
-        "客户": lambda: erp.suppliers("客户"),
-        "商品": lambda: erp.materials(), "产品": lambda: erp.materials(),
-        "仓库": lambda: erp.depots(), "账户": lambda: erp.accounts(),
-        "单位": lambda: erp.units(), "分类": lambda: erp.categories(),
-        "收支项目": lambda: erp.in_out_items(),
-    }
-    rows = (fetch.get(ent) or fetch["商品"])() or []
-    unit = {"供应商": "家", "客户": "家", "商品": "种", "产品": "种",
-            "分类": "类"}.get(ent, "个")
+    spec = kernelmod.resolve_query_entity(raw)
+    if spec is None:
+        supported = "、".join(kernelmod.ENTITY_REGISTRY.keys())
+        msg = "不支持的主数据类型：%s（支持：%s）" % (raw or "空", supported)
+        return {"error": msg, "supported_entities": list(kernelmod.ENTITY_REGISTRY.keys())}, msg
+    ent = spec["label"]
+    unit = spec.get("unit") or "个"
+    if spec.get("kind") == "sql_org":
+        try:
+            from . import dbread as dbmod
+            from . import ledger as ledgermod
+            t = ledgermod.tenant_subquery()
+            rows = dbmod._run(
+                "SELECT org_no, org_abr FROM jsh_organization "
+                "WHERE IFNULL(delete_flag,'0')!='1' AND tenant_id=%s ORDER BY id LIMIT 100" % t,
+                limit=100,
+            ).get("rows") or []
+        except Exception as e:
+            msg = "部门查询失败：%s" % str(e)[:100]
+            return {"error": msg}, msg
+    elif spec.get("kind") == "erp_party":
+        rows = erp.suppliers(spec.get("party_type") or ent) or []
+    else:
+        fn = getattr(erp, spec.get("method") or "", None)
+        rows = fn() if callable(fn) else []
+
     def label(r):
-        for k in ("supplier", "name", "userName"):
+        for k in ("supplier", "name", "userName", "org_abr", "org_no"):
             if r.get(k):
                 return str(r[k])
         return ""
+
     names = [x for x in (label(r) for r in rows) if x][:6]
     data = {"entity": ent, "count": len(rows), "sample": names}
     tpl = f"系统里共有 {len(rows)} {unit}{ent}。"
@@ -1132,7 +1176,7 @@ def _draft_order(args, erp, on_event=None, images=None, previous_draft=None, att
         text = "请把图片中的业务内容整理成单据草稿。"
     if not text:
         return ({"error": "缺少 text 参数（用户的录单原话）"},
-                "draft_order 需要 text 参数：把用户的录单需求原话传进来。")
+                "起草单据需要提供原话或结构化明细（biz+items / bills）。")
     check_text = raw_user_text or text
     if _DRAFT_DENY.search(check_text):
         return ({"refused": "modification_not_supported", "text": check_text},
@@ -1188,6 +1232,29 @@ def _draft_order(args, erp, on_event=None, images=None, previous_draft=None, att
         attach_meta = [{"path": selected["path"], "name": selected.get("name") or "附件"}]
         for d in drafts:
             d["file_name"] = selected["path"]
+    # RequestFrame 确定性约束强制（文本录单路径同样不可把显式负数擅自改成正数）
+    try:
+        from .request_frame import RequestFrame, request_scope
+        _rf = RequestFrame.from_text(text)
+        if _rf.numbers:
+            for _d in list(drafts or []):
+                _enf = _rf.enforce_action("bill.create", _d)
+                if _enf.violations:
+                    _v = _enf.violations[0]
+                    from .actions.base import make_clarification
+                    _clar = make_clarification(
+                        "bill.create", "purchase",
+                        [{"field": _v.get("field") or "constraint",
+                          "label": _v.get("label") or "输入约束",
+                          "reason": _v.get("reason") or ""}],
+                        question=_v.get("message") or "输入约束冲突，请确认后再起草。",
+                        partial_payload={},
+                    )
+                    return ({"needs_clarification": True, **_clar},
+                            str(_clar.get("question") or "输入约束冲突"),
+                            {"clarification": _clar})
+    except Exception:
+        pass
     batch_id = uuid.uuid4().hex[:12]
     bills = draftmod.prepare_bills(drafts, meta, erp, "ai", text, batch_id)
     for b in bills:
@@ -1428,6 +1495,63 @@ def _greeting_reply(text):
         "route": "greeting",
         "tokens": {"prompt": 0, "completion": 0, "estimated": False},
         "meta": {"mode": "greeting", "omni": True},
+    }
+
+
+_SUPPLIER_AS_CUSTOMER_RE = re.compile(
+    r"^(?:请|帮我|帮忙)?\s*(?:给|向|为)?\s*供应商\s*([^\s，,。；;：:\d]{2,20}?)\s*"
+    r"(?:开|下|做|建|来|起草|新建)?\s*(?:一?张|一?份)?\s*(?:销售出库单|销售订单|零售出库单|零售单)"
+)
+
+
+def _party_role_conflict_reply(text):
+    """明确“给供应商开销售单”的往来单位角色冲突 → 确定性澄清（不猜客户档案、不写库）。"""
+    m = _SUPPLIER_AS_CUSTOMER_RE.search(str(text or "").strip())
+    if not m:
+        return None
+    party = m.group(1).strip()
+    ans = (f"「{party}」在系统中是供应商，不是客户，不能直接用于销售出库单；"
+           "请确认是否要为其新建客户档案，或改用采购入库单。")
+    clar = {
+        "question": ans, "field": "往来单位", "options": [
+            {"label": f"为「{party}」新建客户档案后开销售出库单", "value": "new_customer"},
+            {"label": "改用采购入库单", "value": "purchase_in"},
+            {"label": "取消", "value": "cancel"},
+        ],
+        "allow_custom": True, "multi_select": False, "source": "ask.party_role_conflict",
+    }
+    return {
+        "ok": True, "answer": ans, "steps": [], "drafts": [], "actions": [],
+        "action_slots": [], "clarifications": [clar], "grounded": True,
+        "route": "clarify", "tokens": {"prompt": 0, "completion": 0, "estimated": False},
+        "meta": {"mode": "clarify", "omni": True},
+    }
+
+
+_VAGUE_RE = re.compile(r"^(?:帮我|帮忙|请)?\s*(?:看看|看下|看一下|看|查一下|查一查|查查|查|来点数据|随便看看)[\s？?。.!！]*$")
+
+
+def _vague_reply(text):
+    """极短无对象请求（如“帮我看看”）直接给澄清选项，避免模型随机猜一个报表。"""
+    if not _VAGUE_RE.match(str(text or "").strip()):
+        return None
+    ans = ("请问你想先看哪方面？可以直接查询：本月经营概览、库存与缺货预警、往来账款、"
+           "单据动态，或告诉我想查的商品/客户/单号。")
+    clar = {
+        "question": ans, "field": "查看方向",
+        "options": [
+            {"label": "本月经营概览", "value": "本月经营概览"},
+            {"label": "库存与缺货预警", "value": "库存与缺货预警"},
+            {"label": "往来账款", "value": "往来账款"},
+            {"label": "近期单据动态", "value": "近期单据动态"},
+        ],
+        "allow_custom": True, "multi_select": False, "source": "ask.vague",
+    }
+    return {
+        "ok": True, "answer": ans, "steps": [], "drafts": [], "actions": [],
+        "action_slots": [], "clarifications": [clar], "grounded": True,
+        "route": "clarify", "tokens": {"prompt": 0, "completion": 0, "estimated": False},
+        "meta": {"mode": "clarify", "omni": True},
     }
 
 

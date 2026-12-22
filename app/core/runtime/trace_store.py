@@ -111,7 +111,8 @@ def _lean_steps(steps):
         if not isinstance(s, dict):
             continue
         rec = {}
-        for k in ("tool", "ok", "latency_ms", "thought", "note", "correction", "error"):
+        for k in ("tool", "ok", "latency_ms", "thought", "note", "correction", "error",
+                  "step", "span_id", "domain"):
             if s.get(k) is not None:
                 rec[k] = sanitize_stage_payload(s.get(k), max_str=800)
         if isinstance(s.get("args"), dict):
@@ -201,7 +202,8 @@ def save_trace(trace_dict, result_dict=None, timeline=None):
     meta_keep = {}
     for k in ("model", "mode", "router_ms", "planner_ms", "steps_ms", "waves",
               "tools_injected", "tools_injected_names", "llm_calls",
-              "escalations", "escalated_from", "budget_exhausted"):
+              "escalations", "escalated_from", "budget_exhausted",
+              "architecture", "deferred_tools_loaded", "matched_skill", "matched_memories"):
         if k in meta_raw:
             meta_keep[k] = sanitize_stage_payload(meta_raw.get(k), max_str=200, max_list=32)
 
@@ -231,6 +233,9 @@ def save_trace(trace_dict, result_dict=None, timeline=None):
         "clarifications": sanitize_stage_payload(res.get("clarifications") or [], max_str=400, max_list=6),
         "drafts_summary": _summarize_drafts(res.get("drafts")),
         "actions_summary": _summarize_actions(res.get("actions")),
+        "drafts_count": int(res.get("drafts_count") or len(res.get("drafts") or [])),
+        "actions_count": int(res.get("actions_count") or len(res.get("actions") or [])),
+        "clarifications_count": int(res.get("clarifications_count") or len(res.get("clarifications") or [])),
         "timeline": sanitize_stage_payload(list(timeline or [])[:120], max_str=600, max_list=30),
     }
     rec = sanitize_stage_payload(rec, max_str=4000, max_list=120)

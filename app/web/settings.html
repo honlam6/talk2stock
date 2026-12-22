@@ -42,17 +42,17 @@
     <div id="masterStat" class="hint" style="margin-top:10px"></div>
   </div>
 
-  <!-- v8 领域智能 能力开关（仅管理员） -->
+  <!-- v9 确定性中枢能力开关（仅管理员） -->
   <div class="card" id="omniCard">
-    <h2><span class="bar"></span>全能 ERP Agent (v8) 开关
+    <h2><span class="bar"></span>全能 ERP Agent (v9) 开关
       <span class="flex-1"></span>
       <span id="omniBadge"></span>
     </h2>
-    <div class="hint" id="omniDesc" style="margin:-6px 0 14px">开启后主助手使用 v8 领域智能，写操作须人工确认，高危操作永久禁止。</div>
+    <div class="hint" id="omniDesc" style="margin:-6px 0 14px">开启后主助手使用 v9 确定性中枢，写操作须人工确认，高危操作永久禁止。</div>
     <div class="field" style="margin-bottom:10px">
       <label for="o_enabled" style="display:flex;align-items:center;gap:8px;cursor:pointer">
         <input id="o_enabled" type="checkbox" style="width:18px;height:18px">
-        启用 Omni ERP Agent v8（关闭时使用基础对话模式）
+        启用 Omni ERP Agent v9（关闭时使用基础对话模式）
       </label>
     </div>
     <div class="grid">
@@ -263,10 +263,10 @@ async function renderOmni() {
   try {
     const st = await api('/api/v2/omni/status');
     const on = !!(st && st.omni && st.omni.enabled);
-    const tc = (st && (st.tool_count || (st.omni && st.omni.tool_count))) || null;
-    const tcTxt = tc ? ` · ${tc} 领域工具` : '';
+    const tc = (st && (st.facade_tool_count || st.tool_count || (st.omni && st.omni.tool_count))) || null;
+    const tcTxt = tc ? ` · ${tc} 领域门面工具` : '';
     const desc = $('#omniDesc');
-    if (desc && tc) desc.textContent = `开启后主助手使用 v8 领域智能（${tc} 个领域工具），写操作须人工确认，高危操作永久禁止。`;
+    if (desc && tc) desc.textContent = `开启后主助手使用 v9 确定性中枢（${tc} 个模型可见门面工具），写操作须人工确认，高危操作永久禁止。`;
     $('#omniBadge').innerHTML = on
       ? `<span class="tag tag-ok">已启用${tcTxt}</span>`
       : `<span class="tag">基础模式${tcTxt ? tcTxt + '就绪' : ''}</span>`;

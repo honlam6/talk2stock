@@ -27,7 +27,7 @@ from ..runtime import FSMState, verify_final_response
 from ..tools import v8_facade as facademod
 from . import router as routermode
 
-SINGLE_CORE_MAX_STEPS = 10
+SINGLE_CORE_MAX_STEPS = 9
 
 # 核心规则已收敛至 core.prompts.V8_SYSTEM_BASE（单一事实来源），此处不再重复灌入矛盾指令。
 _SINGLE_CORE_BASE_RULES = []
@@ -111,6 +111,14 @@ def run_single_core_ask(
         previous_draft=previous_draft, attachments=attachments, perm_ctx=eff_perm,
         omni_cfg=omni_cfg,
     )
+    try:
+        from ..request_frame import RequestFrame, current_request_frame
+        _rf = current_request_frame()
+        if not getattr(_rf, "text", ""):
+            _rf = RequestFrame.from_text(text)
+        tool_ctx.request_frame = _rf
+    except Exception:
+        pass
     run_tools = toolsmod.to_agent_tools(active_specs, tool_ctx)
 
     # 注意：不再把单核预算擅自升到 120k 覆盖请求级配置；预算由统一 ExecutionBudget 账本控制。
@@ -155,6 +163,8 @@ def run_single_core_ask(
                 "deferred_tools": [],
                 "write_tools_mounted": True,
                 "memory_snapshot": mem_meta,
+                "matched_skill": None,
+                "matched_memories": [],
                 "goal": str(text or "")[:160],
             })
         except Exception:
@@ -181,6 +191,27 @@ def run_single_core_ask(
         deferred_tools=None,
         perm_ctx=eff_perm,
     )
+    # 模型漏调起草工具时的确定性补货兜底：识别到“给库存最低/缺货 N 个起草补货采购单”
+    # 且本轮未产生任何草稿/动作时，直接由服务端按真实库存+采购建议算法生成草稿并广播事件。
+    try:
+        from ..request_frame import request_scope
+        _rf = getattr(tool_ctx, "request_frame", None)
+        if _rf is None and isinstance(out, dict):
+            _rf = None
+        _n_restock = _rf.restock_draft_count() if _rf is not None else None
+        if _n_restock and not action_events and not draft_events:
+            _h = facademod._make_handler("draft_bill")
+            with request_scope(_rf):
+                _res = _h({"kind": "batch"}, tool_ctx)
+            _extra = _res[2] if isinstance(_res, tuple) and len(_res) == 3 and isinstance(_res[2], dict) else {}
+            for _ad in (_extra.get("action_drafts") or []):
+                if emit:
+                    try:
+                        emit({"type": "action_draft", "tool": "draft_bill", "payload": _ad})
+                    except Exception:
+                        pass
+    except Exception:
+        pass
     ms = int((time.time() - t0) * 1000)
     out = out or {"ok": False, "message": "AI 执行失败"}
 
@@ -240,6 +271,28 @@ def run_single_core_ask(
         except TypeError:
             return build_slots_fn(prev_slots, actions_in, clars_in)
 
+    def _filter_actions_to_slots(actions_in, slots_out):
+        """返回的 actions 只保留当前活跃槽位中的动作，剔除同轮被 replace_slot 取代的旧草稿。"""
+        active_ids = set()
+        for sl in slots_out or []:
+            if not isinstance(sl, dict):
+                continue
+            if sl.get("status") not in ("draft", "clarifying"):
+                continue
+            ad = sl.get("action_draft") if isinstance(sl.get("action_draft"), dict) else {}
+            aid = str(ad.get("id") or "").strip()
+            if aid:
+                active_ids.add(aid)
+        if not active_ids:
+            return list(actions_in or [])
+        kept = []
+        for evt in actions_in or []:
+            ad = evt.get("action_draft") if isinstance(evt, dict) and isinstance(evt.get("action_draft"), dict) else evt
+            aid = str((ad or {}).get("id") or "").strip() if isinstance(ad, dict) else ""
+            if not aid or aid in active_ids:
+                kept.append(evt)
+        return kept
+
     def _filter_discarded_actions(actions_in, slots_out):
         if not discard_events:
             return list(actions_in or [])
@@ -280,6 +333,7 @@ def run_single_core_ask(
         res["action_slots"] = _call_build_slots(res["actions"], res["clarifications"])
         if discard_events:
             res["actions"] = _filter_discarded_actions(res["actions"], res["action_slots"])
+        res["actions"] = _filter_actions_to_slots(res["actions"], res["action_slots"])
         res["partial"] = bool(dedup_drafts or res["actions"])
         if fsm is not None:
             fsm.force_terminal(
@@ -294,7 +348,8 @@ def run_single_core_ask(
         fsm.transition(FSMState.VERIFYING, "single_core_verify")
 
     grounding = agentmod._grounding_pool(total_obs, total_steps)
-    ctx_nums = agentmod._today_numbers() | agentmod._history_context_numbers(history)
+    ctx_nums = (agentmod._today_numbers() | agentmod._history_context_numbers(history)
+                | agentmod._action_context_numbers(prev_slots))
     answer = str(out.get("answer") or "")
     safe_answer, vinfo = verify_final_response(
         answer,
@@ -376,6 +431,7 @@ def run_single_core_ask(
 
     action_slots = _call_build_slots(dedup_actions, total_clars)
     final_actions = _filter_discarded_actions(dedup_actions, action_slots) if discard_events else dedup_actions
+    final_actions = _filter_actions_to_slots(final_actions, action_slots)
     res = {
         "ok": True,
         "tool": used[0] if len(used) == 1 else "omni_agent",

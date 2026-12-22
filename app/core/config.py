@@ -79,7 +79,7 @@ DEFAULTS = {
     "omni": {
         "enabled": False,
         "architecture": "single_core",   # "single_core" (v7 单核架构，默认) | "multi_agent" (v6 多域 DAG)
-        "single_core_max_steps": 10,
+        "single_core_max_steps": 9,
         "single_core_lazy_tools": True,  # v7 单核延迟加载低频只读工具（高频核心常驻 + load_tools 按需扩展）
         "write_levels": ["L1"],
         "allow_l3_admin": False,

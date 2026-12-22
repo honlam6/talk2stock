@@ -598,7 +598,7 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
         self.assertTrue(info2["write_claim_rewritten"])
         self.assertIn("尚未写入 ERP 系统", safe2)
 
-        # 3) v9：有工具观察时 verify_dag_grounding 变为非阻断 provenance（保留模型回答，不回退模板）
+        # 3) v9 根因：有工具观察也必须逐数字接地；99999 非观察事实，应回退接地兜底句
         safe3, info3 = rtmod.verify_final_response(
             "可乐库存 99999 瓶。", goal="查可乐库存",
             steps=[{"tool": "stock_query", "ok": True, "note": "可乐当前库存 6 瓶"}],
@@ -610,9 +610,10 @@ class TestMultiAgentStressAndTrace(ChaosTestBase):
             allow_numbers_fn=agentmod._allow_numbers,
             fallback_answer_fn=agentmod._fallback_answer,
         )
-        self.assertTrue(info3["grounded"])
-        self.assertFalse(info3["grounding_fallback"])
-        self.assertEqual(safe3, "可乐库存 99999 瓶。")
+        self.assertFalse(info3["grounded"])
+        self.assertTrue(info3["grounding_fallback"])
+        self.assertNotIn("99999", safe3)
+        self.assertEqual(safe3, "可乐当前库存 6 瓶")
 
         # 4) 澄清追问（以 ？ 结尾）即便存在观察且无 fallback_notes 也必须原样保留，不得被默认摘要覆盖
         q_text = "请确认您要采购的供应商名称和数量，以及预计到货日期（可选）？"
