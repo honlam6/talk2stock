@@ -78,8 +78,8 @@ Clean V9 静态挂载 **23 个模型可见工具**（18 门面 + 5 独立原子�
 </tr>
 </table>
 
-> **在线演示**：<http://<服务器IP>:8090/>（云服务器实测部署，已开启 ERP 账号登录鉴权；演示账号由管理员分配）。
-> 部署与运维见 [`docs/生产部署与运维.md`](docs/生产部署与运维.md)。
+> **在线演示**：<https://t2s.honlam.top/>（Caddy HTTPS，语音等安全上下文功能可用）· 直连 <http://honlam.top:8090/>。
+> 云服务器实测部署，已开启 ERP 账号登录鉴权；演示账号由管理员分配。部署与运维见 [`docs/生产部署与运维.md`](docs/生产部署与运维.md)。
 
 ---
 
@@ -428,7 +428,7 @@ cp app/.env.example app/.env
 
 | 项 | 值 |
 |---|---|
-| Talk2Stock | <http://<服务器IP>:8090/> · 云服务器 Debian 12，2 vCPU / 2 GB，已开 `T2S_REQUIRE_AUTH=1` |
+| Talk2Stock | <https://t2s.honlam.top/>（Caddy HTTPS → 本机 :8090）· 直连 <http://honlam.top:8090/> · 云服务器 Debian 12，2 vCPU / 2 GB，已开 `T2S_REQUIRE_AUTH=1` |
 | 原版 ERP | <http://<服务器IP>:8080/>（容器 `erp-web`，报表/权限/财务等仍回原系统） |
 | ERP 接口 | <http://<服务器IP>:9999/jshERP-boot> · Swagger `/doc.html` |
 | 进程守护 | systemd `talk2stock.service`（`Restart=always`，`ExecStart=/usr/bin/python3 /opt/talk2stock/app/server.py`） |
