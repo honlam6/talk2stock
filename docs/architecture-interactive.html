@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Talk2Stock · Clean V9 Architecture Explorer</title>
+<style>
+  :root {
+    --bg: #F7F5F0;
+    --paper: #FFFDF8;
+    --ink: #17241E;
+    --ink-2: #4B5A51;
+    --muted: #7B867E;
+    --green: #0D2B23;
+    --green-2: #14443A;
+    --gold: #C9A34E;
+    --gold-soft: #F3E7CB;
+    --line: #DDD5C3;
+    --line-soft: #EAE3D4;
+    --red: #A63D2F;
+    --red-soft: #F7E7DF;
+    --teal: #2F6B52;
+    --teal-soft: #E7F0EA;
+    --radius: 14px;
+    --shadow: 0 10px 30px rgba(19, 36, 30, .08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif; }
+  body { min-height: 100vh; }
+  a { color: inherit; }
+  header {
+    background: radial-gradient(900px 420px at 82% -10%, rgba(201,163,78,.22), transparent 64%),
+                linear-gradient(135deg, #0A2A22, #12382C 60%, #0D2B23);
+    color: #F6F1E4; padding: 26px 34px 24px; border-bottom: 1px solid #1F4638;
+  }
+  .topline { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo { width: 46px; height: 46px; border-radius: 12px; background: var(--gold);
+    color: #112B22; font-weight: 900; font-size: 26px; display: grid; place-items: center; }
+  .brand h1 { font-size: 21px; margin: 0; letter-spacing: .2px; }
+  .brand .sub { color: #C9A34E; font-size: 10.5px; letter-spacing: 2px; font-weight: 700; margin-top: 3px; }
+  .top-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+  .btn { border: 1px solid rgba(201,163,78,.42); background: rgba(255,255,255,.04); color: #F2EAD8;
+    padding: 8px 13px; border-radius: 999px; font-size: 12px; cursor: pointer; transition: .18s; }
+  .btn:hover { background: rgba(201,163,78,.16); border-color: var(--gold); transform: translateY(-1px); }
+  .btn.active { background: var(--gold); color: #112B22; border-color: var(--gold); font-weight: 700; }
+  .hero { margin-top: 18px; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+  .hero h2 { margin: 0; font-size: 29px; letter-spacing: -.4px; font-weight: 800; }
+  .hero p { margin: 7px 0 0; color: #B9C7BC; font-size: 13px; max-width: 760px; line-height: 1.65; }
+  .stats { display: flex; gap: 8px; flex-wrap: wrap; }
+  .stat { border: 1px solid rgba(201,163,78,.26); background: rgba(255,255,255,.035);
+    border-radius: 10px; padding: 8px 12px; min-width: 96px; }
+  .stat b { display: block; font-size: 14px; color: #F6F1E4; }
+  .stat span { font-size: 10px; color: #AFC2B5; }
+
+  main { max-width: 1320px; margin: 0 auto; padding: 22px 22px 40px; }
+  .workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .75fr); gap: 18px; }
+  .panel { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .diagram { padding: 16px 18px 18px; position: relative; overflow: hidden; }
+  .diagram-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .diagram-head h3 { margin: 0; font-size: 14px; }
+  .hint { font-size: 11px; color: var(--muted); }
+  .flow { display: flex; flex-direction: column; gap: 10px; }
+  .layer { border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 11px 11px; background: #FFFFFF;
+    transition: .2s; }
+  .layer .lhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .layer .lname { font-size: 11px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+  .layer .lfile { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .nodes { display: grid; gap: 8px; }
+  .nodes.c4 { grid-template-columns: repeat(4, 1fr); }
+  .nodes.c3 { grid-template-columns: repeat(3, 1fr); }
+  .node { position: relative; border: 1px solid var(--line); background: var(--paper); border-radius: 10px;
+    padding: 9px 10px; cursor: pointer; transition: .18s; text-align: left; }
+  .node:hover { transform: translateY(-2px); border-color: var(--gold); box-shadow: 0 8px 18px rgba(19,36,30,.09); }
+  .node .nt { font-size: 12.5px; font-weight: 750; display: flex; align-items: center; gap: 6px; }
+  .node .nd { font-size: 10.5px; color: var(--ink-2); margin-top: 4px; line-height: 1.45; }
+  .node .badge { font-size: 9.5px; color: var(--muted); background: #F4F0E6; border-radius: 999px; padding: 2px 7px; margin-top: 7px; display: inline-block; }
+  .node.selected { border-color: var(--gold); background: #FFFBF1; box-shadow: 0 0 0 3px rgba(201,163,78,.16); }
+  .node.dimmed { opacity: .32; filter: grayscale(.25); }
+  .pulse .node.dimmed { pointer-events: none; }
+  .layer.dim .node { opacity: .35; }
+  .layer.focus { border-color: rgba(201,163,78,.65); background: #FFFDF6; }
+  .node.hl-read { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(47,107,82,.14); }
+  .node.hl-draft { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(201,163,78,.18); }
+  .node.hl-write { border-color: var(--red); box-shadow: 0 0 0 3px rgba(166,61,47,.14); }
+  .down { display: flex; justify-content: center; align-items: center; height: 16px; color: var(--muted); font-size: 10.5px; gap: 8px; }
+  .down::before { content: ""; width: 1px; height: 10px; background: var(--line); }
+  .down::after { content: "▼"; font-size: 7px; color: #A89E8A; }
+
+  .side { display: flex; flex-direction: column; gap: 14px; }
+  .detail { padding: 16px 17px; }
+  .detail .kicker { font-size: 10px; letter-spacing: 1.4px; color: var(--gold); font-weight: 800; text-transform: uppercase; }
+  .detail h3 { margin: 7px 0 8px; font-size: 17px; }
+  .detail p { margin: 0 0 10px; font-size: 12.5px; color: var(--ink-2); line-height: 1.65; }
+  .detail ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
+  .detail li { font-size: 12px; color: var(--ink-2); background: #FBF8F0; border: 1px solid var(--line-soft);
+    border-radius: 8px; padding: 7px 9px; line-height: 1.45; }
+  .detail code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #3C5A4E; }
+  .legend { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; font-size: 11px; color: var(--ink-2); }
+  .legend .row { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .dot.read { background: var(--teal); } .dot.draft { background: var(--gold); } .dot.write { background: var(--red); }
+
+  .toolbelt { margin-top: 18px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .tcard { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px; cursor: pointer; transition: .18s; }
+  .tcard:hover { border-color: var(--gold); transform: translateY(-2px); box-shadow: var(--shadow); }
+  .tcard .num { font-size: 20px; font-weight: 850; color: var(--ink); }
+  .tcard .lbl { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .tcard .bar { height: 4px; border-radius: 99px; background: #EFE9DA; margin-top: 10px; overflow: hidden; }
+  .tcard .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), #E4C47E); width: 72%; }
+
+  .footnote { margin-top: 18px; padding: 14px 16px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--muted); }
+  .footnote a { color: var(--teal); text-decoration: none; border-bottom: 1px solid rgba(47,107,82,.3); }
+
+  .pulse .node.hl-read::after, .pulse .node.hl-draft::after, .pulse .node.hl-write::after {
+    content: ""; position: absolute; inset: -1px; border-radius: 10px; pointer-events: none;
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  .pulse .node.hl-read::after { border: 2px solid rgba(47,107,82,.35); }
+  .pulse .node.hl-draft::after { border: 2px solid rgba(201,163,78,.45); }
+  .pulse .node.hl-write::after { border: 2px solid rgba(166,61,47,.35); }
+  @keyframes pulse { 0%,100% { opacity: .2; transform: scale(1); } 50% { opacity: .8; transform: scale(1.015); } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  @media (max-width: 1020px) {
+    .workspace { grid-template-columns: 1fr; }
+    .nodes.c4 { grid-template-columns: repeat(2, 1fr); }
+    .toolbelt { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 640px) {
+    header { padding: 18px 16px; } main { padding: 14px 12px 28px; }
+    .hero h2 { font-size: 22px; }
+    .nodes.c4, .nodes.c3 { grid-template-columns: 1fr; }
+    .toolbelt { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="topline">
+    <div class="brand">
+      <div class="logo">T</div>
+      <div>
+        <h1>Talk2Stock</h1>
+        <div class="sub">CLEAN V9 · ARCHITECTURE EXPLORER</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn" data-focus="read">Read path</button>
+      <button class="btn" data-focus="draft">Draft path</button>
+      <button class="btn" data-focus="write">Write gate</button>
+      <button class="btn" data-focus="reset">Reset</button>
+    </div>
+  </div>
+  <div class="hero">
+    <div>
+      <h2>Model handles meaning. Server guarantees correctness.</h2>
+      <p>Click any node to inspect its responsibility. Use the top pills to highlight the read pipeline, the draft pipeline, or the human-confirmed write gate. Every path ends at the same trust boundary.</p>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>115 / 115</b><span>invariants</span></div>
+      <div class="stat"><b>651 / 651</b><span>unit tests</span></div>
+      <div class="stat"><b>23</b><span>visible tools</span></div>
+      <div class="stat"><b>98.3%</b><span>audit pass</span></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="workspace">
+    <section class="panel diagram" aria-label="Interactive architecture diagram">
+      <div class="diagram-head">
+        <h3>Clean V9 · Runtime Architecture</h3>
+        <span class="hint">Click a node · hover to lift · switch path pills above</span>
+      </div>
+      <div class="flow">
+        <div class="layer focus" data-layer="entry">
+          <div class="lhead"><span class="lname">① Entry &amp; Experience</span><span class="lfile">app/web · server.py</span></div>
+          <div class="nodes c4">
+            <button class="node" data-node="ask" data-tags="read draft">
+              <div class="nt">💬 Unified Assistant</div>
+              <div class="nd">/ask single chat entry · SSE step streaming · text / voice / image / Excel</div>
+              <span class="badge">action_slots authority</span>
+            </button>
+            <button class="node" data-node="stage" data-tags="read">
+              <div class="nt">◇ Stage</div>
+              <div class="nd">/stage deterministic hub · live event visualization · tool catalog from API</div>
+              <span class="badge">same source as /api/v2/tools</span>
+            </button>
+            <button class="node" data-node="dashboard" data-tags="read">
+              <div class="nt">📊 Dashboard &amp; Tasks</div>
+              <div class="nd">AI insights · deep diagnosis · procurement draft · /tasks pending queue</div>
+              <span class="badge">rule facts + grounded narration</span>
+            </button>
+            <button class="node" data-node="confirm" data-tags="draft write">
+              <div class="nt">✓ Confirmation Card</div>
+              <div class="nd">Field provenance · editable slots · explicit human commit only</div>
+              <span class="badge">no silent writes</span>
+            </button>
+          </div>
+        </div>
+        <div class="down">HTTPS · SSE: route · action · step · draft · action_slots · done</div>
+
+        <div class="layer" data-layer="agent">
+          <div class="lhead"><span class="lname">② Agent Orchestration &amp; Guardrails</span><span class="lfile">app/core/agents · runtime · tools</span></div>
+          <div class="nodes c4">
+            <button class="node" data-node="single" data-tags="read draft">
+              <div class="nt">🧠 Single-Core Agent</div>
+              <div class="nd">agents/single_core.py · native OpenAI tools first → JSON action loop fallback</div>
+              <span class="badge">one unified loop</span>
+            </button>
+            <button class="node" data-node="surface" data-tags="read draft">
+              <div class="nt">🧰 Visible Tool Surface</div>
+              <div class="nd">18 domain facades + 5 standalone atomic tools · permission-filtered · fail-closed</div>
+              <span class="badge">23 visible · 55 registry</span>
+            </button>
+            <button class="node" data-node="runtime" data-tags="read draft write">
+              <div class="nt">⚙ Runtime Control</div>
+              <div class="nd">RunFSM · ExecutionBudget · ToolExecutor · CircuitBreaker · RunTrace</div>
+              <span class="badge">steps / tokens / wall-clock</span>
+            </button>
+            <button class="node" data-node="grounding" data-tags="read draft">
+              <div class="nt">🛡 Grounding &amp; Safety</div>
+              <div class="nd">FactLedger / Claim · 1 local self-repair · request_frame explicit guards</div>
+              <span class="badge">every claim traceable</span>
+            </button>
+          </div>
+        </div>
+        <div class="down">tool calls · draft_* only creates ActionDraft</div>
+
+        <div class="layer" data-layer="llm">
+          <div class="lhead"><span class="lname">③ LLM Processing Layer</span><span class="lfile">app/core/llm.py · prompts.py</span></div>
+          <div class="nodes c3">
+            <button class="node" data-node="profiles" data-tags="read draft">
+              <div class="nt">🔌 Model Profiles</div>
+              <div class="nd">OpenAI-compatible gateway · DeepSeek / Qwen / GPT / local Ollama · keys only in .env</div>
+              <span class="badge">reasoning_effort · extra_body</span>
+            </button>
+            <button class="node" data-node="native" data-tags="read draft">
+              <div class="nt">🔧 Native Tool Calling</div>
+              <div class="nd">OpenAI tools first · 3-tier stream fallback · empty-response self-heal · JSON fallback</div>
+              <span class="badge">protocol resilient</span>
+            </button>
+            <button class="node" data-node="multimodal" data-tags="read draft">
+              <div class="nt">🖼 Multimodal &amp; Tables</div>
+              <div class="nd">Image / vision receipts · Excel/CSV header mapping · guarded repair suggestions</div>
+              <span class="badge">same draft contract</span>
+            </button>
+          </div>
+        </div>
+        <div class="down">read-only SQL · official REST · no direct DB mutation</div>
+
+        <div class="layer" data-layer="kernel">
+          <div class="lhead"><span class="lname">④ Deterministic Kernel, Tools &amp; Write Gate</span><span class="lfile">app/core/kernel.py · actions · gate.py</span></div>
+          <div class="nodes c4">
+            <button class="node" data-node="kernel" data-tags="read draft write">
+              <div class="nt">📐 Kernel &amp; Registry</div>
+              <div class="nd">15 bill types · 6 finance · entity registry incl. departments · 55 tools (38 L0 / 10 L1 / 6 L2 / 1 L3)</div>
+              <span class="badge">single source of truth</span>
+            </button>
+            <button class="node" data-node="readtools" data-tags="read">
+              <div class="nt">🔎 Read-Only Access</div>
+              <div class="nd">erp_sql + erp_* tools · RO transaction + SELECT whitelist · dynamic schema index</div>
+              <span class="badge">no write via query</span>
+            </button>
+            <button class="node" data-node="actions" data-tags="draft">
+              <div class="nt">📝 Actions &amp; Slots</div>
+              <div class="nd">ActionDraft v2 · action_slots · clarify · replace/cancel · zero-trust patch/refresh</div>
+              <span class="badge">clarification token = ""</span>
+            </button>
+            <button class="node" data-node="gate" data-tags="write">
+              <div class="nt">🔐 Gate v2 &amp; Audit</div>
+              <div class="nd">HMAC token + content hash + flock nonce · L2/L3 fail-closed lock · full audit trail</div>
+              <span class="badge">human confirmation required</span>
+            </button>
+          </div>
+        </div>
+        <div class="down">official jshERP REST API after human confirmation</div>
+
+        <div class="layer" data-layer="erp">
+          <div class="lhead"><span class="lname">⑤ ERP Backend &amp; Storage</span><span class="lfile">jshERP-latest · app/data</span></div>
+          <div class="nodes c3">
+            <button class="node" data-node="erp" data-tags="read write">
+              <div class="nt">🏢 jshERP Core (Unmodified)</div>
+              <div class="nd">Spring Boot REST API · Vue UI · MySQL 8.0 · Redis · Docker Compose</div>
+              <span class="badge">no upstream source changes</span>
+            </button>
+            <button class="node" data-node="audit" data-tags="write">
+              <div class="nt">📋 Audit &amp; Regression</div>
+              <div class="nd">audit.jsonl writes/rejections · regression.jsonl · oplog.jsonl · ERP native operator log</div>
+              <span class="badge">every attempt recorded</span>
+            </button>
+            <button class="node" data-node="memory" data-tags="read draft">
+              <div class="nt">🧭 Memory &amp; Token Ledger</div>
+              <div class="nd">memory / habits jsonl · usage.jsonl per-user · session_search FTS5</div>
+              <span class="badge">per-user isolation</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="panel detail" id="detail">
+        <div class="kicker">Inspector</div>
+        <h3 id="d-title">Select a node</h3>
+        <p id="d-desc">Click any card in the diagram to see its role, key files, and invariants. The pills above highlight a complete path.</p>
+        <ul id="d-list">
+          <li>Read path: tools → FactLedger → grounded answer.</li>
+          <li>Draft path: draft_* → ActionDraft v2 + action_slots → Confirmation Card.</li>
+          <li>Write gate: human confirm → Gate v2 → official REST API → audit.</li>
+        </ul>
+      </section>
+      <section class="panel legend">
+        <div class="row"><span class="dot read"></span> Read-only query &amp; verified execution</div>
+        <div class="row"><span class="dot draft"></span> Drafting &amp; multi-turn feedback</div>
+        <div class="row"><span class="dot write"></span> Trust boundary / human-confirmed commit</div>
+      </section>
+      <section class="panel legend">
+        <div class="row"><b>Trust boundary</b></div>
+        <div style="color:var(--ink-2);line-height:1.6">Agent autonomy stops at draft. Real writes require a human confirmation card plus a one-time HMAC token bound to the draft content hash.</div>
+      </section>
+    </aside>
+  </div>
+
+  <div class="toolbelt" aria-label="Registry summary">
+    <div class="tcard"><div class="num">55</div><div class="lbl">registered tools</div><div class="bar"><i style="width:100%"></i></div></div>
+    <div class="tcard"><div class="num">23</div><div class="lbl">model-visible (18 + 5)</div><div class="bar"><i style="width:42%"></i></div></div>
+    <div class="tcard"><div class="num">38 / 10</div><div class="lbl">L0 read-only / L1 draft</div><div class="bar"><i style="width:88%"></i></div></div>
+    <div class="tcard"><div class="num">6 / 1</div><div class="lbl">L2 change / L3 high-risk</div><div class="bar"><i style="width:14%"></i></div></div>
+    <div class="tcard"><div class="num">0</div><div class="lbl">L4 forbidden writes</div><div class="bar"><i style="width:0%"></i></div></div>
+  </div>
+
+  <div class="panel footnote">
+    <span>Talk2Stock · Clean V9 (2026-12-23) · <a href="../README.md">README</a> · <a href="architecture.md">ADR log</a> · <a href="system-architecture-en.svg">Architecture SVG</a> · <a href="system-design-en.svg">System Design SVG</a></span>
+    <span>Python standard library only · no third-party runtime dependencies</span>
+  </div>
+</main>
+
+<script>
+const details = {
+  ask: ["Unified Assistant /ask", "The single conversational entry for querying, drafting, revising and importing. Streams SSE events so every tool step and draft slot is visible.", ["app/web/ask.html", "app/server.py — /api/ask/stream", "Response: actions · action_slots · clarifications · trace_id"]],
+  stage: ["Deterministic Stage", "Real-time visualization hub. Tool counts, labels and visual domains are derived from /api/v2/tools so the stage never drifts from the registry.", ["app/web/stage.html", "Server: /api/v2/tools → facade_tools · visual_domains", "SSE: /api/v2/stage/stream"]],
+  dashboard: ["Dashboard & Tasks", "Boss-view read-only dashboard with rule facts + grounded narration; /tasks queues scheduled drafts and re-issues tokens only at approval time.", ["app/core/insight.py · diagnosis.py · procurement.py", "GET /api/dashboard · /api/procurement/suggest", "GET /api/v2/tasks · POST /api/v2/tasks/refresh"]],
+  confirm: ["Confirmation Card", "Human-in-the-loop interface between draft and write. Fields carry provenance, slots are editable, and nothing is committed without an explicit click.", ["app/web/action_editor_core.js", "POST /api/v2/action/patch · /refresh", "A token never lives in localStorage or conversation storage"]],
+  single: ["Single-Core Agent", "Clean V9 runs one unified agent loop. It statically mounts the permission-filtered visible tool set, prefers native OpenAI tool calls, and falls back to a JSON action loop.", ["app/core/agents/single_core.py", "app/core/agent.py", "SINGLE_CORE_MAX_STEPS = 9"]],
+  surface: ["Visible Tool Surface", "23 model-visible tools: 18 domain facades plus 5 standalone strongly-required atomic tools. Default L1 mounts 22; L3 draft_void requires admin.", ["app/core/tools/v8_facade.py", "18 facades + 5 atoms: bill_detail · draft_bill_update · draft_bill_audit · master_search · draft_stocktake", "Unknown selector/parameter → fail-closed"]],
+  runtime: ["Runtime Control", "Deterministic guardrails around every request: explicit state machine, 3D budget (steps / tokens / wall-clock), tool middleware, circuit breaker and full trace.", ["app/core/runtime/fsm.py · budget.py · executor.py · circuit.py", "app/core/runtime/trace.py", "ToolExecutor: schema → permission → breaker → timeout → retry policy"]],
+  grounding: ["Grounding & Safety", "FactLedger validates every numeric claim against observations, tool failures, context, history and user arithmetic. First failure triggers at most one light local self-repair.", ["app/core/runtime/facts.py · verifier.py", "app/core/request_frame.py — explicit negatives/dates/bill numbers guarded", "Unverified writes claims are blocked"]],
+  profiles: ["Model Profiles", "Any OpenAI-compatible endpoint can be configured; secrets live only in app/.env. Supports reasoning effort, vendor extra_body, extra headers and fallback streaming.", ["app/core/config.py · llm.py", "T2S_KEY_<PROFILE> / T2S_BASE_<PROFILE>", "DeepSeek V4.1 Flash · qwen/qwen4-35b-a3b"]],
+  native: ["Native Tool Calling", "The agent prefers the standard OpenAI tools protocol, falls back to hand-written JSON action loops when a gateway misbehaves, and self-heals empty responses.", ["app/core/agent.py", "app/core/llm.py", "Native tools + JSON fallback share one system prompt"]],
+  multimodal: ["Multimodal & Tables", "Photos, scanned receipts, Excel/CSV and attachments are mapped and repaired, then converge on the same ActionDraft confirmation contract.", ["app/core/repair.py · draft.py", "app/web/import.js", "Repair whitelist: item name & party only"]],
+  kernel: ["Kernel & Registry", "kernel.py is the single source of truth for bill types, posting/status semantics, entity registry (including departments), dates and safe arithmetic.", ["app/core/kernel.py", "app/core/tools/__init__.py", "55 tools: 38 L0 / 10 L1 / 6 L2 / 1 L3"]],
+  readtools: ["Read-Only Access", "All read paths use declarative tools or a guarded read-only SQL channel; writes never pass through query tools.", ["app/core/tools/*.py", "app/core/dbread.py — SELECT whitelist + read-only transaction", "Schema index loaded dynamically"]],
+  actions: ["Actions & Slots", "ActionDraft v2 is the shared contract for 15 bill types, 6 finance types, master data and workflow ops. Slots preserve multi-turn draft state and clarifications.", ["app/core/actions/", "app/core/contracts.py", "Clarification requests always carry confirm_token = \"\""]],
+  gate: ["Gate v2 & Audit", "A write succeeds only through Gate v2: HMAC-signed one-time token bound to the draft hash, with a cross-process flock nonce blacklist and fail-closed L2/L3 locks.", ["app/core/gate.py", "POST /api/v2/action/commit", "Every rejected attempt is written to audit.jsonl"]],
+  erp: ["jshERP Core (Unmodified)", "Real jshERP runs in Docker Compose with MySQL and Redis. Talk2Stock writes only through its official REST API and never modifies upstream source.", ["jshERP-latest/", "Official REST API only", "MySQL 8.0 · Redis · Spring Boot · Vue"]],
+  audit: ["Audit & Regression", "Durable evidence for every write and rejection, plus regression samples and operation logs.", ["app/data/audit.jsonl", "app/data/regression.jsonl · oplog.jsonl", "ERP native operator log"]],
+  memory: ["Memory & Token Ledger", "Long-term memory and operator habits are isolated per user; token spend is metered per call and per user.", ["app/core/memory.py · habits.py", "app/data/usage.jsonl", "session_search — SQLite FTS5"]]
+};
+
+function focusPath(mode, btn) {
+  document.querySelectorAll('[data-node]').forEach(n => {
+    n.classList.remove('hl-read', 'hl-draft', 'hl-write');
+  });
+  document.querySelectorAll('.layer').forEach(l => l.classList.remove('dim', 'focus'));
+  document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+  document.body.classList.remove('pulse');
+  if (!mode || mode === 'reset') return;
+  btn && btn.classList.add('active');
+  document.body.classList.add('pulse');
+  document.querySelectorAll('[data-node]').forEach(n => {
+    const tags = (n.dataset.tags || '').split(' ');
+    if (tags.includes(mode)) n.classList.add('hl-' + mode);
+    else n.classList.add('dimmed');
+  });
+  document.querySelectorAll('.layer').forEach(l => {
+    const any = Array.from(l.querySelectorAll('[data-node]')).some(n => (n.dataset.tags || '').split(' ').includes(mode));
+    if (any) l.classList.add('focus');
+  });
+}
+document.querySelectorAll('.btn[data-focus]').forEach(btn => btn.addEventListener('click', () => focusPath(btn.dataset.focus, btn)));
+
+function selectNode(node) {
+  document.querySelectorAll('[data-node]').forEach(n => n.classList.remove('selected'));
+  node.classList.add('selected');
+  const key = node.dataset.node;
+  const d = details[key] || ["Node", node.textContent.trim(), []];
+  document.getElementById('d-title').textContent = d[0];
+  document.getElementById('d-desc').textContent = d[1];
+  const ul = document.getElementById('d-list');
+  ul.innerHTML = '';
+  d[2].forEach(item => { const li = document.createElement('li'); li.textContent = item; ul.appendChild(li); });
+}
+document.querySelectorAll('[data-node]').forEach(n => n.addEventListener('click', () => selectNode(n)));
+</script>
+</body>
+</html>
