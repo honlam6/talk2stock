@@ -740,16 +740,32 @@ def _make_handler(name):
         tprops = tsp.args_schema.get("properties") or {}
         # 只读动作安全同义参数归一化（仅限非空/正值语义等价别名，不破坏 D3 零值保真与业务过滤校验）
         if tsp.read_only:
+            _summary_no_limit = ("low_stock", "procurement_suggest", "stock_warning_detail",
+                                 "ops_summary", "account_balance", "today_stats", "stock_value")
             if "limit" in payload and "limit" not in tprops and isinstance(payload.get("limit"), int) and payload.get("limit") > 0:
                 if "top" in tprops:
                     payload.setdefault("top", payload.pop("limit"))
-                elif target in ("low_stock", "procurement_suggest", "stock_warning_detail",
-                                "ops_summary", "account_balance", "today_stats", "stock_value"):
+                elif target in _summary_no_limit:
                     payload.pop("limit", None)
-            if "top" in payload and "top" not in tprops and "limit" in tprops and isinstance(payload.get("top"), int) and payload.get("top") > 0:
-                payload.setdefault("limit", payload.pop("top"))
+            if "top" in payload and "top" not in tprops and isinstance(payload.get("top"), int) and payload.get("top") > 0:
+                if "limit" in tprops:
+                    payload.setdefault("limit", payload.pop("top"))
+                elif target in _summary_no_limit:
+                    payload.pop("top", None)
             if "type" in payload and "type" not in tprops and "ftype" in tprops and str(payload.get("type") or "").strip():
                 payload.setdefault("ftype", payload.pop("type"))
+            if (name == "erp_report" and "month" in payload and "month" not in tprops
+                    and "begin_date" in tprops and "end_date" in tprops):
+                import calendar as _cal, re as _re_m
+                _ms = str(payload.get("month") or "").strip()
+                _mm = _re_m.match(r"^(\d{4})-(\d{2})$", _ms)
+                if _mm:
+                    _y, _mo = int(_mm.group(1)), int(_mm.group(2))
+                    if 1 <= _mo <= 12:
+                        _last = _cal.monthrange(_y, _mo)[1]
+                        payload.pop("month", None)
+                        payload.setdefault("begin_date", "%04d-%02d-01" % (_y, _mo))
+                        payload.setdefault("end_date", "%04d-%02d-%02d" % (_y, _mo, _last))
         # 通用动作默认参数：stock 空参时确定性走按仓/阈值 TopN（不是按问句特判）
         if name == "erp_inventory" and action_s == "stock":
             has_any = any([
