@@ -977,17 +977,31 @@ function openSettingsDrawer() {
 window.openSettingsDrawer = openSettingsDrawer;
 window.closeSettingsDrawer = function () { if (__settingsDrawer) __settingsDrawer.close(); };
 
+// ---------- 统一精绘线性 SVG 图标库（双端清晰锐利，零外部依赖） ----------
+const T2S_SVG = {
+  workbench: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/><path d="M19 15l1 2.2L22 18l-2 .8L19 21l-1-2.2L16 18l2-.8L19 15z"/></svg>',
+  dashboard: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="9" rx="2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2"/><rect x="3" y="15" width="7.5" height="6" rx="2"/></svg>',
+  tasks: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.8-5.2"/></svg>',
+  memory: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8L20 7.4v9.2L12 21.2 4 16.6V7.4L12 2.8z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+  settings: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  account: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>',
+  stage: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5l1.7 3.8L17.5 12l-3.8 1.7L12 17.5l-1.7-3.8L6.5 12l3.8-1.7L12 6.5z"/></svg>',
+  table: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>',
+  external: '<svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 14L20 4"/><path d="M18 14v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>',
+};
+window.T2S_SVG = T2S_SVG;
+
 // ---------- 命令面板（⌘K / Ctrl+K） ----------
 /** 只做导航与触发就地抽屉/工具，绝不触发解析/提交。 */
 const CMD_ITEMS = [
-  { sec: '工作区', ico: '❝', t: '智能工作台', d: '查账随口问；录单直接说，草稿确认后写入', go: () => '/ask' },
-  { sec: '工作区', ico: '◫', t: '经营驾驶舱', d: '趋势 / 账龄 / 预警 / 智能补货，一页看完', go: () => '/dashboard' },
-  { sec: '工作区', ico: '☑', t: '待办中心', d: '巡检队列、待确认任务与事件通知', go: () => '/tasks' },
-  { sec: '效率工具', ico: '▦', t: '表格导入与修复', d: 'Excel / CSV 批量导入，先核对再入草稿', go: () => (typeof window.openImportTool === 'function' ? (window.openImportTool(), null) : '/ask?open=import') },
-  { sec: '效率工具', ico: '◈', t: '业务记忆', d: '维护常驻经营规则、往来别名与价格政策', go: () => (typeof window.toggleMemDrawer === 'function' ? (window.toggleMemDrawer(true), null) : '/ask?open=memory') },
-  { sec: '系统', ico: '✦', t: '演示舞台', d: '输入 → 取证 → 结论，实时轨迹与回放', go: () => '/stage' },
-  { sec: '系统', ico: '⚙', t: '系统设置', d: 'ERP 连接 · 共享模型 · 我的模型', go: () => (typeof openSettingsDrawer === 'function' ? (openSettingsDrawer(), null) : '/settings') },
-  { sec: '系统', ico: '↗', t: '原版 ERP', d: '新标签页打开 jshERP 本体', go: () => { window.open(ERP_URL, '_blank', 'noopener'); return null; } },
+  { sec: '工作区', ico: T2S_SVG.workbench, t: '智能工作台', d: '查账随口问；录单直接说，草稿确认后写入', go: () => '/ask' },
+  { sec: '工作区', ico: T2S_SVG.dashboard, t: '经营驾驶舱', d: '趋势 / 账龄 / 预警 / 智能补货，一页看完', go: () => '/dashboard' },
+  { sec: '工作区', ico: T2S_SVG.tasks, t: '待办中心', d: '巡检队列、待确认任务与事件通知', go: () => '/tasks' },
+  { sec: '效率工具', ico: T2S_SVG.table, t: '表格导入与修复', d: 'Excel / CSV 批量导入，先核对再入草稿', go: () => (typeof window.openImportTool === 'function' ? (window.openImportTool(), null) : '/ask?open=import') },
+  { sec: '效率工具', ico: T2S_SVG.memory, t: '业务记忆', d: '维护常驻经营规则、往来别名与价格政策', go: () => (typeof window.toggleMemDrawer === 'function' ? (window.toggleMemDrawer(true), null) : '/ask?open=memory') },
+  { sec: '系统', ico: T2S_SVG.stage, t: '演示舞台', d: '输入 → 取证 → 结论，实时轨迹与回放', go: () => '/stage' },
+  { sec: '系统', ico: T2S_SVG.settings, t: '系统设置', d: 'ERP 连接 · 共享模型 · 我的模型', go: () => (typeof openSettingsDrawer === 'function' ? (openSettingsDrawer(), null) : '/settings') },
+  { sec: '系统', ico: T2S_SVG.external, t: '原版 ERP', d: '新标签页打开 jshERP 本体', go: () => { window.open(ERP_URL, '_blank', 'noopener'); return null; } },
 ];
 
 function commandPalette() {
@@ -1130,12 +1144,12 @@ document.addEventListener('keydown', e => {
 // 统一 3 项清晰工作区视图：智能工作台 / 经营驾驶舱 / 待办中心（带实时待确认角标）。
 // 底部固定触发器：业务记忆 / 系统设置（就地抽屉） / 账号。
 const NAV_ITEMS = [
-  ['/ask', '智能工作台', '❝', '工作台'],
-  ['/dashboard', '经营驾驶舱', '◫', '驾驶舱'],
-  ['/tasks', '待办中心', '☑', '待办'],
+  ['/ask', '智能工作台', T2S_SVG.workbench, '工作台'],
+  ['/dashboard', '经营驾驶舱', T2S_SVG.dashboard, '驾驶舱'],
+  ['/tasks', '待办中心', T2S_SVG.tasks, '待办'],
 ];
 const NAV_SETTINGS_TITLE = '系统设置';
-const NAV_SETTINGS_ICO = '⚙';
+const NAV_SETTINGS_ICO = T2S_SVG.settings;
 const NAV_SETTINGS_SHORT = '设置';
 const PAGE_TITLE = { '/ask': '智能工作台', '/stage': '演示舞台', '/dashboard': '经营驾驶舱', '/tasks': '待办中心', '/settings': '系统设置', '/': '智能工作台' };
 
@@ -1173,7 +1187,7 @@ function shell(active) {
       `<a class="nav-item${h === active ? ' on' : ''}" href="${h}"${h === active ? ' aria-current="page"' : ''}><span class="ico">${i}</span><span>${t}</span>${h === '/tasks' ? '<em class="nav-badge" data-tasks-badge hidden>0</em>' : ''}</a>`).join('')}
     <div class="nav-foot">
       <div class="shell-foot-triggers">
-        <a class="nav-item nav-item-sub" href="/ask?open=memory" title="管理持久业务记忆"><span class="ico">◈</span><span>业务记忆</span></a>
+        <a class="nav-item nav-item-sub" href="/ask?open=memory" title="管理持久业务记忆"><span class="ico">${T2S_SVG.memory}</span><span>业务记忆</span></a>
         ${settingsEntry}
       </div>
       <div class="nav-status"><span class="nav-dot" id="__navDot"></span><span id="__navStat">连接检查中…</span></div>
@@ -1204,7 +1218,7 @@ function shell(active) {
       <span class="agent-presence" id="__hdrPresence">正在连接 ERP</span>
     </div>
     <div class="agent-header-actions">
-      <a href="/ask" class="hdr-ask-pill" title="前往智能工作台"><span class="ha-ico">❝</span><span class="ha-txt">工作台</span></a>
+      <a href="/ask" class="hdr-ask-pill" title="前往智能工作台"><span class="ha-ico">${T2S_SVG.workbench}</span><span class="ha-txt">工作台</span></a>
       <button type="button" class="header-cmd-btn" id="__hdrCmd" title="命令面板 (⌘/Ctrl+K)">⌘K</button>
     </div>`;
   main.prepend(hdr);
@@ -1219,7 +1233,7 @@ function shell(active) {
     + (onSettingsPage
       ? `<a href="/settings" class="on" aria-current="page"><span class="ico">${NAV_SETTINGS_ICO}</span><span>${NAV_SETTINGS_SHORT}</span></a>`
       : `<button type="button" id="__tabSettings" aria-haspopup="dialog"><span class="ico">${NAV_SETTINGS_ICO}</span><span>${NAV_SETTINGS_SHORT}</span></button>`)
-    + '<button type="button" id="__tabAcct"><span class="ico">◉</span><span>账号</span></button>';
+    + '<button type="button" id="__tabAcct"><span class="ico">' + T2S_SVG.account + '</span><span>账号</span></button>';
   document.body.appendChild(tab);
   const tabAcct = $('#__tabAcct');
   if (tabAcct) tabAcct.onclick = () => accountSheet();

@@ -377,10 +377,10 @@ function renderKPI() {
 
   $('#mTitle').textContent = D.month + ' 经营概况';
   $('#kpiRow').innerHTML =
-    kpi('', '本月采购', m.buy, `${t.buy_n || 0} 张单 · 今日 ￥${money(t.buy)}`) +
-    kpi('g', '本月销售', m.sell, `${t.sell_n || 0} 张单 · 今日 ￥${money(t.sell)}`) +
-    kpi(m.profit >= 0 ? 'b' : 'r', '本月毛利（销售 − 采购）', m.profit, '') +
-    kpi('o', '库存货值（成本价）', sm.total_value, `${sm.total_stock || 0} 件 · ${(D.stock || {}).kinds || 0} 种商品`);
+    kpi('kpi-buy', '本月采购', m.buy, `${t.buy_n || 0} 张单 · 今日 ￥${money(t.buy)}`, 'buy') +
+    kpi('g kpi-sale', '本月销售', m.sell, `${t.sell_n || 0} 张单 · 今日 ￥${money(t.sell)}`, 'sale') +
+    kpi((m.profit >= 0 ? 'b' : 'r') + ' kpi-profit', '本月毛利（销售 − 采购）', m.profit, '', 'profit') +
+    kpi('o kpi-stock', '库存货值（成本价）', sm.total_value, `${sm.total_stock || 0} 件 · ${(D.stock || {}).kinds || 0} 种商品`, 'stock');
 
   // 环比 chip 塞进 KPI（销售/毛利着色，采购中性）
   const cards = $('#kpiRow').children;
@@ -394,10 +394,17 @@ function renderKPI() {
   v8RevealKPI();
 }
 
-function kpi(cls, label, val, subTxt) {
+const KPI_ICONS = {
+  buy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l-1.2 11H7.2L6 7z"/><path d="M9 7V5.5a3 3 0 0 1 6 0V7"/></svg>',
+  sale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>',
+  profit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.5 8.5L12 11.5l2.5-3M9 12.2h6M9 15h6M12 11.5V17"/></svg>',
+  stock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>',
+};
+function kpi(cls, label, val, subTxt, iconKey) {
   const numVal = Number(val) || 0;
+  const ico = KPI_ICONS[iconKey] ? `<span class="kpi-ico">${KPI_ICONS[iconKey]}</span>` : '';
   return `<div class="kpi ${cls}">
-    <div class="lbl">${esc(label)}</div>
+    <div class="kpi-top-row"><div class="lbl">${esc(label)}</div>${ico}</div>
     <div class="val" data-countup="${numVal}">￥${money(numVal)}</div>
     <div class="sub">${esc(subTxt || '')}</div>
   </div>`;

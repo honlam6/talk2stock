@@ -16,17 +16,17 @@
       <button class="chat-side-fold" id="sideFold" title="收起侧栏" aria-label="收起侧栏">«</button>
     </div>
     <nav class="chat-side-nav" aria-label="主要入口">
-      <a href="/ask" class="is-on" aria-current="page"><span class="csn-ico">❝</span><span>智能工作台</span></a>
-      <a href="/dashboard"><span class="csn-ico">◫</span><span>经营驾驶舱</span></a>
-      <a href="/tasks"><span class="csn-ico">☑</span><span>待办中心</span><em class="nav-badge" data-tasks-badge hidden>0</em></a>
+      <a href="/ask" class="is-on" aria-current="page"><span class="csn-ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/><path d="M19 15l1 2.2L22 18l-2 .8L19 21l-1-2.2L16 18l2-.8L19 15z"/></svg></span><span>智能工作台</span></a>
+      <a href="/dashboard"><span class="csn-ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="9" rx="2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2"/><rect x="3" y="15" width="7.5" height="6" rx="2"/></svg></span><span>经营驾驶舱</span></a>
+      <a href="/tasks"><span class="csn-ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.8-5.2"/></svg></span><span>待办中心</span><em class="nav-badge" data-tasks-badge hidden>0</em></a>
     </nav>
-    <div class="chat-side-actions"><button type="button" class="chat-side-new" id="sideNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
+    <div class="chat-side-actions"><button type="button" class="chat-side-new" id="sideNew" title="新对话" aria-label="新对话"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新对话</span></button></div>
     <div class="chat-side-sec">历史对话</div>
     <div class="chat-side-list" id="sideList" role="list"></div>
     <div class="chat-side-foot">
       <div class="chat-side-triggers">
-        <button type="button" class="csn-btn" id="sideMemBtn" title="管理持久业务记忆"><span class="csn-ico">◈</span><span>业务记忆</span></button>
-        <button type="button" class="csn-btn" id="navSettings" aria-haspopup="dialog" title="就地打开系统设置"><span class="csn-ico">⚙</span><span>系统设置</span></button>
+        <button type="button" class="csn-btn" id="sideMemBtn" title="管理持久业务记忆"><span class="csn-ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8L20 7.4v9.2L12 21.2 4 16.6V7.4L12 2.8z"/><circle cx="12" cy="12" r="2.8"/></svg></span><span>业务记忆</span></button>
+        <button type="button" class="csn-btn" id="navSettings" aria-haspopup="dialog" title="就地打开系统设置"><span class="csn-ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span><span>系统设置</span></button>
       </div>
       <div class="chat-side-acct-row"><span class="chat-side-user" id="sideUser"></span><button type="button" class="chat-side-acct" id="sideAcct" title="查看账号">账号</button></div>
     </div>
@@ -35,7 +35,7 @@
   <div class="agent-shell">
   <header class="agent-header">
     <div class="agent-brand"><button class="agent-menu" id="menuBtn" title="展开导航与历史" aria-label="展开导航与历史" aria-expanded="false">☰</button><span class="agent-mark" id="brandMark" title="Talk2Stock · ERP Agent"></span><strong>ERP Agent</strong><span class="agent-presence">正在连接 ERP</span></div>
-    <div class="agent-header-actions"><button type="button" class="header-mem-btn" id="headerMemBtn" title="持久业务记忆"><span class="ha-ico">◈</span><span class="ha-txt">记忆</span><em id="memCountBadge" hidden>0</em></button><button type="button" class="header-cmd-btn" id="headerCmd" title="快捷指令 (⌘/Ctrl+K)">⌘K</button><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
+    <div class="agent-header-actions"><button type="button" class="header-mem-btn" id="headerMemBtn" title="持久业务记忆"><span class="ha-ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8L20 7.4v9.2L12 21.2 4 16.6V7.4L12 2.8z"/><circle cx="12" cy="12" r="2.8"/></svg></span><span class="ha-txt">记忆</span><em id="memCountBadge" hidden>0</em></button><button type="button" class="header-cmd-btn" id="headerCmd" title="快捷指令 (⌘/Ctrl+K)">⌘K</button><button type="button" class="agent-new" id="headerNew" title="新对话" aria-label="新对话">＋ 新对话</button></div>
   </header>
   <main class="agent-main" id="main"><div class="agent-log" id="log" role="log" aria-live="polite"></div></main>
   <footer class="agent-dock">
@@ -57,11 +57,11 @@
   </div>
 </div>
 <nav class="tabbar" aria-label="快捷导航">
-  <a href="/ask" class="on" aria-current="page"><span class="ico">❝</span><span>工作台</span></a>
-  <a href="/dashboard"><span class="ico">◫</span><span>驾驶舱</span></a>
-  <a href="/tasks"><span class="ico">☑</span><span>待办</span><em class="tab-badge" data-tasks-badge hidden>0</em></a>
-  <button type="button" id="tabSettings" aria-haspopup="dialog"><span class="ico">⚙</span><span>设置</span></button>
-  <button type="button" id="tabAcct"><span class="ico">◉</span><span>账号</span></button>
+  <a href="/ask" class="on" aria-current="page"><span class="ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/><path d="M19 15l1 2.2L22 18l-2 .8L19 21l-1-2.2L16 18l2-.8L19 15z"/></svg></span><span>工作台</span></a>
+  <a href="/dashboard"><span class="ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="9" rx="2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2"/><rect x="3" y="15" width="7.5" height="6" rx="2"/></svg></span><span>驾驶舱</span></a>
+  <a href="/tasks"><span class="ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.8-5.2"/></svg></span><span>待办</span><em class="tab-badge" data-tasks-badge hidden>0</em></a>
+  <button type="button" id="tabSettings" aria-haspopup="dialog"><span class="ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span><span>设置</span></button>
+  <button type="button" id="tabAcct"><span class="ico"><svg class="t2s-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg></span><span>账号</span></button>
 </nav>
 <div class="mem-mask" id="memMask" hidden></div>
 <aside class="mem-drawer" id="memDrawer" role="dialog" aria-modal="true" aria-labelledby="memTitle" hidden>
@@ -412,31 +412,60 @@ function scrollEnd(smooth = true) {
     if (m) m.scrollTo({top:m.scrollHeight,behavior:smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth':'auto'});
   });
 }
+const CAP_ICONS = {
+  pulse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>',
+  profit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 15v-4M12 15V7M17 15v-6"/><path d="M15.5 5.5L17 4l1.5 1.5"/></svg>',
+  draft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.2L18 9l-4.1 1.8L12 15l-1.9-4.2L6 9l4.1-1.8L12 3z"/><path d="M5 19h14"/></svg>',
+  audit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L21 5"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>',
+  finance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.5 8.5L12 11.5l2.5-3M9 12.2h6M9 15h6M12 11.5V17"/></svg>',
+  restock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>',
+};
 const CAPS = [
-  {ico:'◔', t:'经营体检', d:'今日与本月采销、余额与待办', q:'帮我做一次今日与本月经营体检：汇总采销净额、各结算账户实时余额，以及待审核和待收付款单据情况', send:true},
-  {ico:'▦', t:'毛利与导出', d:'商品毛利排行 + 一键导出 Excel', q:'统计本月各商品的销售收入、参考成本和毛利排行，并帮我导出成 Excel 报表文件', send:true},
-  {ico:'✦', t:'多单起草', d:'一句话拆单核价 · 可修改后发送', q:'向美宜佳商贸采购可口可乐 500ml 20瓶（按上次进价）；同时卖给永辉超市农夫山泉 550ml 10瓶单价2元，帮我核价验库存并生成草稿', send:false},
-  {ico:'⚡', t:'审核与改单', d:'查待审单据 · 起草审核或修改', q:'查一下最近未审核的出入库单和财务单有哪些，列出单号、往来单位和金额，我挑单据让你起草审核或修改', send:true},
-  {ico:'¥', t:'账款与收付', d:'应收应付排行与未结清核销明细', q:'核算目前谁欠我钱、我欠谁钱，列出重点往来欠款排行和未结清的应收应付单据明细', send:true},
-  {ico:'↻', t:'预警与补货', d:'安全库存排查 + 30天销量补货', q:'排查低于安全库存和负库存的商品，结合近30天销量计算建议补货量，并汇总当前库存总货值', send:true},
+  {ico:CAP_ICONS.pulse, tone:'jade', t:'经营体检', d:'今日与本月采销、余额与待办', q:'帮我做一次今日与本月经营体检：汇总采销净额、各结算账户实时余额，以及待审核和待收付款单据情况', send:true},
+  {ico:CAP_ICONS.profit, tone:'gold', t:'毛利与导出', d:'商品毛利排行 + 一键导出 Excel', q:'统计近期各商品的销售收入、参考成本和毛利排行，并按实际查询结果帮我导出成 Excel 报表文件', send:true},
+  {ico:CAP_ICONS.draft, tone:'blue', t:'多单起草', d:'一句话拆单核价 · 可修改后发送', q:'向美宜佳商贸采购可口可乐 500ml 20瓶（按最近进价）；同时卖给永辉超市农夫山泉 550ml 10瓶，单价2元，请核对库存与历史价格后起草单据', send:false},
+  {ico:CAP_ICONS.audit, tone:'amber', t:'审核与改单', d:'查待审单据 · 起草审核或修改', q:'查一下最近待审核的出入库单和财务单有哪些，列出单号、往来单位和金额，方便我挑单起草审核或修改', send:true},
+  {ico:CAP_ICONS.finance, tone:'emerald', t:'账款与收付', d:'应收应付排行与未结清核销明细', q:'核算目前客户应收欠款和供应商应付欠款，列出重点往来欠款排行及未结清单据明细', send:true},
+  {ico:CAP_ICONS.restock, tone:'rust', t:'预警与补货', d:'安全库存排查 + 30天销量补货', q:'排查低于安全库存和负库存的商品，结合近30天销量计算建议补货量，并汇总当前库存总货值', send:true},
 ];
+const isTouchDevice = () =>
+  (window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(max-width: 900px)').matches))
+  || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+function focusInputDesktop() {
+  if (isTouchDevice()) return;
+  try { q.focus({ preventScroll: true }); } catch (_) {}
+}
 let prefillTimer = null;
 function prefillInput(text, triggerEl) {
   q.value = text || '';
   resizeInput();
-  q.focus({ preventScroll: true });
-  try { q.setSelectionRange(q.value.length, q.value.length); } catch (_) {}
+  if (!isTouchDevice()) {
+    try {
+      q.focus({ preventScroll: true });
+      q.setSelectionRange(q.value.length, q.value.length);
+    } catch (_) {}
+  } else {
+    try { q.blur(); } catch (_) {}
+  }
   const comp = $id('composer');
   if (comp) {
     comp.classList.remove('is-prefilled');
     void comp.offsetWidth;
     comp.classList.add('is-prefilled');
     clearTimeout(prefillTimer);
-    prefillTimer = setTimeout(() => comp.classList.remove('is-prefilled'), 850);
+    prefillTimer = setTimeout(() => comp.classList.remove('is-prefilled'), 950);
+  }
+  if (send) {
+    send.classList.remove('is-ready-pulse');
+    void send.offsetWidth;
+    send.classList.add('is-ready-pulse');
+    setTimeout(() => send.classList.remove('is-ready-pulse'), 900);
   }
   document.querySelectorAll('.agent-cap-grid button.is-selected').forEach(el => el.classList.remove('is-selected'));
   if (triggerEl && triggerEl.closest('.agent-cap-grid')) triggerEl.classList.add('is-selected');
-  $id('draftState').textContent = '已预填到输入框，可修改后发送';
+  $id('draftState').textContent = isTouchDevice()
+    ? '已填入问题 · 点右侧 ↑ 发送，点输入框可修改'
+    : '已预填到输入框，可修改后发送';
 }
 function openImportTool() {
   const launch = () => {
@@ -515,7 +544,9 @@ function welcome() {
   log.innerHTML = '<section class="agent-welcome v8-welcome">'
     + '<div class="am-hero">'
     + '<div class="am-avatar-wrap">'
+    + '<span class="am-aura" aria-hidden="true"></span>'
     + '<span class="am-ring" aria-hidden="true"></span>'
+    + '<span class="am-ring am-ring-outer" aria-hidden="true"></span>'
     + '<span class="am-portrait" id="heroAgent" role="img" aria-label="Talk2Stock ERP Agent">' + avatarHTML('agent') + '</span>'
     + '</div>'
     + '<span class="am-nameplate"><i class="am-dot"></i>Talk2Stock v9 · 确定性中枢</span>'
@@ -523,15 +554,33 @@ function welcome() {
     + '<p class="am-lede">查库存、看毛利、对往来、起草单据，一句话直达</p>'
     + '</div>'
     + '<div class="agent-cap-grid v8-cap-grid">' + CAPS.map((c, idx) =>
-      '<button type="button" data-q="' + esc(c.q) + '" style="--cap-i:' + idx + '">'
-      + '<span class="cap-top"><span class="cap-ico">' + c.ico + '</span><b>' + c.t + '</b><span class="cap-fill">填入</span></span>'
+      '<button type="button" class="cap-card tone-' + c.tone + '" data-q="' + esc(c.q) + '" style="--cap-i:' + idx + '">'
+      + '<span class="cap-top"><span class="cap-ico">' + c.ico + '</span><b>' + c.t + '</b><span class="cap-fill">填入 <i aria-hidden="true">→</i></span></span>'
       + '<small>' + c.d + '</small></button>').join('') + '</div>'
     + '<div class="welcome-sop-strip" id="sopQuickStrip" aria-label="经营 SOP 快捷指令" hidden></div>'
-    + '<a class="am-demo-link" href="/stage">◈ 打开演示舞台（实时轨迹与回放）</a>'
+    + '<a class="am-demo-link" href="/stage">'
+    + '<span class="am-demo-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6.5l1.7 3.8L17.5 12l-3.8 1.7L12 17.5l-1.7-3.8L6.5 12l3.8-1.7L12 6.5z"/></svg></span>'
+    + '<span class="am-demo-txt"><strong>打开演示舞台</strong><small>实时轨迹与星盘回放</small></span>'
+    + '<span class="am-demo-arrow" aria-hidden="true">→</span>'
+    + '</a>'
     + '</section>';
   if (typeof renderWelcomeSops === 'function') renderWelcomeSops();
   if (typeof syncSopStrips === 'function') syncSopStrips();
+  bindCapSpotlight();
   animateWelcome();
+}
+function bindCapSpotlight() {
+  if (!motionOK()) return;
+  const grid = log.querySelector('.agent-cap-grid');
+  if (!grid || grid._spotBound) return;
+  grid._spotBound = true;
+  grid.addEventListener('pointermove', e => {
+    const card = e.target.closest('.cap-card');
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty('--mx', (e.clientX - r.left).toFixed(1) + 'px');
+    card.style.setProperty('--my', (e.clientY - r.top).toFixed(1) + 'px');
+  }, { passive: true });
 }
 /* 首屏动效：全部走共享层 V8Motion（墨金手感），总时长 ≤400ms 且不阻塞输入；
    prefers-reduced-motion 时 V8Motion 自动落到终态。 */
@@ -580,7 +629,7 @@ function editTurn(i) {
   turns = turns.slice(0, i);
   activeDraft = null; activeActions = [];
   $id('draftState').textContent = '草稿确认后写入';
-  renderHistory(); ctxNote(); resizeInput(); q.focus({preventScroll:true});
+  renderHistory(); ctxNote(); resizeInput(); focusInputDesktop();
   persist();
   toast('已放回输入框，修改后发送', 'ok');
 }
@@ -679,7 +728,7 @@ function retryTurn(t) {
   if (u < 0) { toast('找不到对应的提问','warn'); return; }
   const user = turns[u];
   if ((user.files || []).some(f => !/^image\//.test(f.type || ''))) {
-    q.value = user.text || ''; resizeInput(); q.focus({preventScroll:true});
+    q.value = user.text || ''; resizeInput(); focusInputDesktop();
     toast('附件消息请重新选择附件后发送','warn');
     return;
   }
@@ -1968,11 +2017,12 @@ async function doAskWithFiles(text) {
     turns.push({kind:'answer',answer:msg,error:true,steps:[]});
     save(); persist(); renderHistory();
   } finally {
-    clearTimeout(watchdog); controller = null; setBusy(false); q.focus({preventScroll:true});
+    clearTimeout(watchdog); controller = null; setBusy(false); focusInputDesktop();
   }
 }
 async function doAsk(text, planOverride) {
   text = (text || '').trim(); if (busy) return;
+  if (isTouchDevice()) { try { q.blur(); } catch (_) {} }
   if (pendingImages.length && !planOverride) return doAskWithFiles(text);
   if (!text) return;
   const user = {kind:'user',text:planOverride ? ('确认执行计划：' + text) : (text || '识别这张单据')};
@@ -2046,7 +2096,7 @@ async function doAsk(text, planOverride) {
       turns.push({kind:'answer',answer:msg,error:true,steps:[]});
       save(); persist(); emitStage({ type: 'error', message: msg }); renderHistory();
     }
-  } finally { clearTimeout(watchdog); controller = null; setBusy(false); q.focus({preventScroll:true}); }
+  } finally { clearTimeout(watchdog); controller = null; setBusy(false); focusInputDesktop(); }
 }
 function setBusy(v) { busy = v; send.classList.toggle('is-stop',v); send.innerHTML = '<span>' + (v ? '■':'↑') + '</span>'; send.title = v ? '停止生成':'发送'; syncSendState(); }
 function syncSendState() {
@@ -2113,7 +2163,7 @@ function newChat() {
   turns = []; currentId = ''; convs.active = ''; activeDraft = null; activeActions = []; pendingImages = []; heroRect = null;
   renderThumbs(); try { sessionStorage.removeItem(KEY); } catch (_) {}
   $id('draftState').textContent = '草稿确认后写入';
-  renderSide(); renderHistory(); ctxNote(); q.value = ''; resizeInput(); q.focus({preventScroll:true}); closeSide();
+  renderSide(); renderHistory(); ctxNote(); q.value = ''; resizeInput(); focusInputDesktop(); closeSide();
 }
 send.onclick = () => { if (busy && controller) { controller._stopped = true; controller.abort(); } else doAsk(q.value); };
 q.addEventListener('input',resizeInput);
@@ -2197,7 +2247,7 @@ if (EMBED) {
       const cards = document.querySelectorAll('.agent-unified-card, .agent-draft-card, .agent-clarify-card');
       const card = cards.length ? cards[cards.length - 1] : null;
       if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      else q.focus({ preventScroll: true });
+      else focusInputDesktop();
     }
   });
 }
@@ -2442,8 +2492,8 @@ document.addEventListener('keydown', (e) => {
     q.value = urlPrompt;
     resizeInput();
     setTimeout(() => { if (!busy) doAsk(urlPrompt); }, 120);
-  } else if (!matchMedia('(pointer:coarse)').matches) {
-    q.focus({preventScroll:true});
+  } else if (!isTouchDevice()) {
+    focusInputDesktop();
   }
 })();
 })();
