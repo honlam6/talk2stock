@@ -134,7 +134,13 @@ def _t_month_stats(args, ctx):
 @register_tool(
     name="debts", domain="finance", core=True,
     desc="谁欠我钱、我欠谁钱（应收应付）",
-    args_schema=_obj_schema(),
+    args_schema={
+        "type": "object",
+        "properties": {
+            "type": {"type": "string", "description": "应收|应付，可空查全部"},
+            "limit": {"type": "integer", "description": "返回排行上限，可空"},
+        },
+    },
     examples=["谁欠我钱", "我欠供应商多少钱", "查看当前应收应付欠款总额"],
     domains=["finance"],
 )

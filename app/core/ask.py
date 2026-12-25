@@ -651,10 +651,30 @@ def _month_stats(args, erp):
                   f"现金流差额 {data['profit_cash']:,.2f} 元（销售净额-采购净额，非毛利）。")
 
 
-def _debts(_args, erp):
+def _debts(args, erp):
+    a = args or {}
+    type_raw = str(a.get("type") or "").strip().lower()
+    try:
+        limit = int(a.get("limit")) if a.get("limit") is not None else None
+        if limit is not None:
+            limit = min(max(limit, 1), 200)
+    except (TypeError, ValueError):
+        limit = None
     s = summary(erp)
-    data = {"receivable_top": s.get("debt_recv"), "receivable_total": s.get("debt_recv_total"),
-            "payable_top": s.get("debt_pay"), "payable_total": s.get("debt_pay_total")}
+    recv_list = list(s.get("debt_recv") or [])
+    pay_list = list(s.get("debt_pay") or [])
+    if limit is not None:
+        recv_list = recv_list[:limit]
+        pay_list = pay_list[:limit]
+    want_recv = type_raw not in ("应付", "payable", "采购")
+    want_pay = type_raw not in ("应收", "receivable", "销售")
+    data = {}
+    if want_recv:
+        data["receivable_top"] = recv_list
+        data["receivable_total"] = s.get("debt_recv_total")
+    if want_pay:
+        data["payable_top"] = pay_list
+        data["payable_total"] = s.get("debt_pay_total")
     try:
         from . import ledger as ledgermod
         ds = ledgermod.debt_summary()
@@ -666,10 +686,14 @@ def _debts(_args, erp):
             data["wait_bills"] = int(ops.get("wait_bills") or 0)
     except Exception:
         pass
-    recv = "；".join(f"{x['name']} {x['amount']:,.2f}" for x in (s.get("debt_recv") or [])[:4])
-    pay = "；".join(f"{x['name']} {x['amount']:,.2f}" for x in (s.get("debt_pay") or [])[:4])
-    tpl = (f"客户共欠我 {s.get('debt_recv_total'):,.2f} 元（{recv or '无'}）；"
-           f"我欠供应商 {s.get('debt_pay_total'):,.2f} 元（{pay or '无'}）。")
+    recv = "；".join(f"{x['name']} {x['amount']:,.2f}" for x in recv_list[:4])
+    pay = "；".join(f"{x['name']} {x['amount']:,.2f}" for x in pay_list[:4])
+    parts = []
+    if want_recv:
+        parts.append(f"客户共欠我 {s.get('debt_recv_total'):,.2f} 元（{recv or '无'}）")
+    if want_pay:
+        parts.append(f"我欠供应商 {s.get('debt_pay_total'):,.2f} 元（{pay or '无'}）")
+    tpl = "；".join(parts) + "。"
     return data, tpl
 
 
