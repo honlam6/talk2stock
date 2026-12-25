@@ -738,17 +738,17 @@ def _make_handler(name):
         if tsp is None:
             return error_envelope("未找到底层工具：%s" % target, "UNKNOWN_ACTION", tool=target)
         tprops = tsp.args_schema.get("properties") or {}
-        # 只读动作安全同义参数归一化（仅限语义等价分页/类型别名，不吞掉业务过滤条件）
+        # 只读动作安全同义参数归一化（仅限非空/正值语义等价别名，不破坏 D3 零值保真与业务过滤校验）
         if tsp.read_only:
-            if "limit" in payload and "limit" not in tprops:
+            if "limit" in payload and "limit" not in tprops and isinstance(payload.get("limit"), int) and payload.get("limit") > 0:
                 if "top" in tprops:
                     payload.setdefault("top", payload.pop("limit"))
                 elif target in ("low_stock", "procurement_suggest", "stock_warning_detail",
                                 "ops_summary", "account_balance", "today_stats", "stock_value"):
                     payload.pop("limit", None)
-            if "top" in payload and "top" not in tprops and "limit" in tprops:
+            if "top" in payload and "top" not in tprops and "limit" in tprops and isinstance(payload.get("top"), int) and payload.get("top") > 0:
                 payload.setdefault("limit", payload.pop("top"))
-            if "type" in payload and "type" not in tprops and "ftype" in tprops:
+            if "type" in payload and "type" not in tprops and "ftype" in tprops and str(payload.get("type") or "").strip():
                 payload.setdefault("ftype", payload.pop("type"))
         # 通用动作默认参数：stock 空参时确定性走按仓/阈值 TopN（不是按问句特判）
         if name == "erp_inventory" and action_s == "stock":

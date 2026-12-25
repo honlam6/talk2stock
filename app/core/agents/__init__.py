@@ -2245,15 +2245,6 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
         vague = askmod._vague_reply(text)
         if vague is not None:
             return vague
-        if is_out_of_scope(text):
-            ans = ("抱歉，我是 Talk2Stock 进销存智能体，只能处理 ERP 进销存业务"
-                   "（库存、单据、财务、报表、主数据等），无法完成写诗、闲聊等非业务请求。")
-            return {
-                "ok": True, "answer": ans, "steps": [], "drafts": [], "actions": [],
-                "action_slots": [], "clarifications": [], "grounded": True,
-                "route": "out_of_scope", "tokens": {"prompt": 0, "completion": 0, "estimated": False},
-                "meta": {"mode": "out_of_scope", "omni": True},
-            }
     erp = erp or get_client()
     prev_slots = _normalize_previous_slots(previous_actions, previous_action, previous_draft)
     omni_cfg = cfgmod.omni_config()
@@ -2353,6 +2344,37 @@ def _run_omni_ask_impl(text, erp=None, on_event=None, history=None, images=None,
             "clarifications": [],
             "partial_failures": [],
             "plan": None,
+        })
+
+    if not history and not prev_slots and is_out_of_scope(text):
+        ans = ("抱歉，我是 Talk2Stock 进销存智能体，只能处理 ERP 进销存业务"
+               "（库存、单据、财务、报表、主数据等），无法完成写诗、闲聊等非业务请求。")
+        fsm.transition(FSMState.REJECTED, "out_of_scope")
+        trace.record_route({"mode": "out_of_scope", "source": "oos_guard", "reject_code": "OUT_OF_SCOPE"})
+        _emit({
+            "type": "guard_reject",
+            "code": "OUT_OF_SCOPE",
+            "source": "oos_guard",
+            "reason": ans,
+            "latency_ms": int((time.monotonic() - trace.started_mono) * 1000),
+        })
+        return _finish({
+            "ok": True,
+            "tool": "oos_guard",
+            "answer": ans,
+            "data": {"refused": "OUT_OF_SCOPE"},
+            "route": "out_of_scope",
+            "grounded": True,
+            "steps": [],
+            "drafts": [],
+            "actions": [],
+            "action_slots": [],
+            "clarifications": [],
+            "partial_failures": [],
+            "plan": None,
+            "tokens": {"prompt": 0, "completion": 0, "estimated": False,
+                       "prompt_static_est": 0, "prompt_dynamic_est": 0},
+            "meta": {"mode": "out_of_scope", "omni": True},
         })
 
     if PRIVACY_DENY_RE.search(str(text or "")):
